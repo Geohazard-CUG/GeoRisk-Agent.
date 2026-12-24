@@ -1,0 +1,3325 @@
+[
+  {
+    "name": "ping",
+    "description": "Check connectivity to the QGIS plugin server. Returns pong if connected.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "diagnose",
+    "description": "Run diagnostic checks on the QGIS MCP stack. Reports QGIS version, plugin/server version match, processing providers, connected clients, and project status.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_qgis_instances",
+    "description": "List the configured QGIS instances: name, host, port, reachability, and - for each reachable one - which QGIS actually answered (version, process id, window title, profile). Use it to confirm a name maps to the window you mean before writing to it. Pass a name as the 'instance' argument of any other tool to target that QGIS window; omitting it targets the instance named 'default', or the first one listed when no instance is called 'default'.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_qgis_info",
+    "description": "Get QGIS version, profile path, and plugin count.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_project_info",
+    "description": "Get current project metadata: filename, title, CRS, layer count, and summary of layers.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "load_project",
+    "description": "Load a QGIS project from a .qgs/.qgz file path. Replaces the open project; unsaved changes to it are lost. Layers whose source is missing are kept as unavailable and listed in 'unavailable_layers'.",
+    "input_schema": {
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "create_new_project",
+    "description": "Create a new empty QGIS project and save it to the given path. Replaces the open project; unsaved changes to it are lost.",
+    "input_schema": {
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "save_project",
+    "description": "Save the current project. Optionally specify a new path.",
+    "input_schema": {
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "create_checkpoint",
+    "description": "Snapshot the whole project (layers, styles, labels, layouts, map themes, variables, and the features of memory layers) so restore_checkpoint can return to it. Take one before a sequence of changes you may want to undo. The user's project file is not touched. Data in files and databases is not copied, and uncommitted edits are listed under 'uncommitted_edits' because the checkpoint does not hold them. The last 20 are kept, until the plugin's server stops.",
+    "input_schema": {
+      "properties": {
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_checkpoints",
+    "description": "List the project checkpoints: id, name, creation time, layer count.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "restore_checkpoint",
+    "description": "Put the project back as it was at a checkpoint: every change since, and any uncommitted edit, is discarded. The project keeps its file name and is left unsaved. Memory layer features come back with new feature ids. Layers whose source is missing are kept as unavailable and listed in 'unavailable_layers'. export_session afterwards replays the restored state, not the undone steps.",
+    "input_schema": {
+      "properties": {
+        "checkpoint_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "checkpoint_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "export_session",
+    "description": "Every command that changed something in this QGIS since the plugin's server started (read-only calls left out), as a Python script that replays them from the QGIS Python console. Layer ids are remapped on replay. Returns the script, or writes it to 'path' and returns the path. clear: start a new journal afterwards. Commands from every connected client are in it; a restore_checkpoint rewinds it.",
+    "input_schema": {
+      "properties": {
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "clear": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_layers",
+    "description": "List layers in the current project with IDs, names, types, visibility, and type-specific info. Use limit/offset for pagination. Response includes total_count.",
+    "input_schema": {
+      "properties": {
+        "limit": {
+          "default": 50,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_vector_layer",
+    "description": "Add a vector layer (shapefile, GeoJSON, GeoPackage, etc.) to the project.",
+    "input_schema": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "provider": {
+          "default": "ogr",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_raster_layer",
+    "description": "Add a raster layer (GeoTIFF, etc.) to the project.",
+    "input_schema": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "provider": {
+          "default": "gdal",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "remove_layer",
+    "description": "Remove a layer from the project by its layer ID. This is irreversible.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "find_layer",
+    "description": "Find layers by name pattern. Supports fnmatch wildcards (e.g. 'roads*') and substring matching.",
+    "input_schema": {
+      "properties": {
+        "name_pattern": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name_pattern"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "create_memory_layer",
+    "description": "Create a new in-memory vector layer. geometry_type: Point, LineString, Polygon, MultiPoint, MultiLineString, MultiPolygon. fields: [{name, type}] where type is integer, double, string, date, datetime.",
+    "input_schema": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "geometry_type": {
+          "type": "string"
+        },
+        "crs": {
+          "default": "EPSG:4326",
+          "type": "string"
+        },
+        "fields": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name",
+        "geometry_type"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_layer_visibility",
+    "description": "Set a layer's visibility in the layer tree (show/hide on map).",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "visible": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "layer_id",
+        "visible"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "zoom_to_layer",
+    "description": "Zoom the map canvas to the full extent of the specified layer.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_layer_features",
+    "description": "Get features from a vector layer. Flat dicts: _fid + attributes at top level. expression filter (QGIS, e.g. \"name = 'Berlin'\", \"population > 1000000\"), limit (max 50, larger is refused; default 10), offset for paging, optional geometry in _geometry key. feature_count is the layer total; matched is the count after the expression filter.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "limit": {
+          "default": 10,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer"
+        },
+        "expression": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "include_geometry": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_field_statistics",
+    "description": "Compute aggregate statistics (count, sum, mean, min, max, stdev) for a numeric field. For non-numeric fields returns count and distinct values.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "field_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id",
+        "field_name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_features",
+    "description": "Add features to a vector layer. Each feature: {attributes: {field: value}, geometry_wkt: 'POINT(1 2)'}. geometry_wkt is in the layer's CRS, or in crs when given (it is then reprojected). A geometry type the layer cannot hold is refused; invalid geometry or 2D on a Z layer comes back in warnings. Returns count of added features.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "features": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "layer_id",
+        "features"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "update_features",
+    "description": "Update feature attributes. updates: [{fid: 1, attributes: {field: value}}]. Returns count of updated features.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "updates": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "layer_id",
+        "updates"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "delete_features",
+    "description": "Delete features by feature IDs or expression filter. Provide either fids (list of ints) or expression (string), not both. Returns requested and the measured deleted count.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "fids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "expression": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "update_feature_geometry",
+    "description": "Replace feature geometries. updates: [{fid: 1, geometry_wkt: 'POINT(1 2)'}]. WKT must be in the layer's CRS. Inside an edit session the change is undoable; otherwise it is written straight to the data source.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "updates": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "layer_id",
+        "updates"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "start_editing",
+    "description": "Open an edit session on a vector layer. Subsequent add/update/delete calls go to the undoable edit buffer instead of the data source, until commit_edits or rollback_edits.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "commit_edits",
+    "description": "Commit the layer's edit buffer to the data source and close the edit session.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "rollback_edits",
+    "description": "Discard every uncommitted change on a layer and close the edit session.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_edit_status",
+    "description": "Edit state of a layer: editable, modified, undo/redo availability, and the counts of pending added/deleted/changed features.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "undo_edits",
+    "description": "Undo the last edit operations on a layer (its own undo stack). Returns how many steps were actually undone.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "steps": {
+          "default": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "redo_edits",
+    "description": "Redo previously undone edit operations on a layer.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "steps": {
+          "default": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "select_features",
+    "description": "Select features in a layer by expression or feature IDs.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "expression": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "fids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_selection",
+    "description": "Get the current selection for a layer. Returns feature IDs and count.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "clear_selection",
+    "description": "Clear the selection on a layer.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_layer_style",
+    "description": "Set symbology. style_type: 'single' (one symbol), 'categorized' (unique values), 'graduated' (numeric ranges). field required for categorized/graduated. color_ramp: QGIS ramp name (e.g. 'Spectral', 'Viridis', 'Blues'). classes: graduated class count (default 5).",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "style_type": {
+          "type": "string"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "classes": {
+          "default": 5,
+          "type": "integer"
+        },
+        "color_ramp": {
+          "default": "Spectral",
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id",
+        "style_type"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_raster_style",
+    "description": "Set raster symbology. style_type: 'singleband_pseudocolor' (color ramp over one band), 'singleband_gray', 'multiband_color' (RGB), 'hillshade'. min_value/max_value default to the band statistics. color_ramp: QGIS ramp name (e.g. 'Viridis', 'Spectral', 'RdYlGn'). classification: continuous|equal_interval|quantile. interpolation: interpolated|discrete|exact. gradient (gray): black_to_white|white_to_black. contrast: none|stretch|clip|stretch_clip. hillshade uses band, azimuth, altitude, z_factor.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "style_type": {
+          "type": "string"
+        },
+        "band": {
+          "default": 1,
+          "type": "integer"
+        },
+        "color_ramp": {
+          "default": "Viridis",
+          "type": "string"
+        },
+        "classes": {
+          "default": 5,
+          "type": "integer"
+        },
+        "min_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "max_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "classification": {
+          "default": "continuous",
+          "type": "string"
+        },
+        "interpolation": {
+          "default": "interpolated",
+          "type": "string"
+        },
+        "gradient": {
+          "default": "black_to_white",
+          "type": "string"
+        },
+        "contrast": {
+          "default": "stretch",
+          "type": "string"
+        },
+        "red_band": {
+          "default": 1,
+          "type": "integer"
+        },
+        "green_band": {
+          "default": 2,
+          "type": "integer"
+        },
+        "blue_band": {
+          "default": 3,
+          "type": "integer"
+        },
+        "azimuth": {
+          "default": 315.0,
+          "type": "number"
+        },
+        "altitude": {
+          "default": 45.0,
+          "type": "number"
+        },
+        "z_factor": {
+          "default": 1.0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "layer_id",
+        "style_type"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_canvas_extent",
+    "description": "Get the current map canvas extent and CRS.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_canvas_extent",
+    "description": "Set the map canvas extent. Coordinates should be in the specified CRS (default: project CRS).",
+    "input_schema": {
+      "properties": {
+        "xmin": {
+          "type": "number"
+        },
+        "ymin": {
+          "type": "number"
+        },
+        "xmax": {
+          "type": "number"
+        },
+        "ymax": {
+          "type": "number"
+        },
+        "crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "xmin",
+        "ymin",
+        "xmax",
+        "ymax"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_canvas_screenshot",
+    "description": "Grab a fast screenshot of the current map canvas widget (no re-render). Returns the image inline. Much faster than render_map.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_3d_screenshot",
+    "description": "Capture an OPEN 3D Map View as an inline image. Reuses the open view's scene + camera, rendered via a print-layout 3D map item (the 2D get_canvas_screenshot cannot capture the OpenGL 3D view). Requires a 3D map view to be open in QGIS (View > 3D Map Views > New 3D Map View). view_index selects which view when several are open; dpi controls output resolution. Optional camera overrides (applied to the capture only, leaving the live view unchanged): pitch (0 = straight down/top-down, 90 = horizontal/edge-on; ~45 = balanced oblique), heading (compass degrees), distance (metres).",
+    "input_schema": {
+      "properties": {
+        "view_index": {
+          "default": 0,
+          "type": "integer"
+        },
+        "dpi": {
+          "default": 96,
+          "type": "integer"
+        },
+        "pitch": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "distance": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "heading": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_raster_info",
+    "description": "Get raster layer info: band count, dimensions, CRS, extent, per-band statistics, nodata values.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "execute_processing",
+    "description": "Execute a QGIS Processing algorithm. Use get_algorithm_help to discover parameters. Layer params accept layer IDs or file paths. Set OUTPUT to 'memory:' for temp layers. timeout: seconds before the algorithm is cancelled (default 55). Raise it for heavy raster work, or use start_processing_job, which runs in the background with no limit. load_results: add the algorithm's outputs to the project and list them in 'loaded_layers' (the processing.runAndLoadResults() behaviour). This is the only way to keep a 'TEMPORARY_OUTPUT'/'memory:' result, which is otherwise discarded when the run ends. Only vector and raster destinations are loaded, never file or folder ones. ellipsoid: ellipsoid for distance/area measurements (e.g. 'EPSG:7030' for WGS 84, 'NONE' for planimetric). Default is the open project's ellipsoid.",
+    "input_schema": {
+      "properties": {
+        "algorithm": {
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "load_results": {
+          "default": false,
+          "type": "boolean"
+        },
+        "ellipsoid": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "algorithm",
+        "parameters"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "start_processing_job",
+    "description": "Run a Processing algorithm as a QGIS background task, with no time limit, and return its job id at once. QGIS stays usable while it runs. Poll get_processing_job for progress and the result; cancel_processing_job stops it. Use it instead of execute_processing for anything that may take more than a minute. Same parameters as execute_processing. A 'TEMPORARY_OUTPUT'/'memory:' vector (feature sink) output needs load_results=True, since that memory layer ends with the job; temporary files stay on disk. Algorithms that must run on QGIS's main thread are refused: use execute_processing for those.",
+    "input_schema": {
+      "properties": {
+        "algorithm": {
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "load_results": {
+          "default": false,
+          "type": "boolean"
+        },
+        "ellipsoid": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "algorithm",
+        "parameters"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_processing_job",
+    "description": "State of a background job: 'running' (with progress 0-100), 'succeeded' (with result, loaded_layers and warnings, as execute_processing returns them), 'failed' (with error) or 'cancelled'. Omit job_id to list every job.",
+    "input_schema": {
+      "properties": {
+        "job_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "cancel_processing_job",
+    "description": "Ask a running background job to stop. Its state turns 'cancelled' once QGIS has stopped it; outputs it already wrote stay on disk.",
+    "input_schema": {
+      "properties": {
+        "job_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_processing_algorithms",
+    "description": "Search for processing algorithms by keyword and/or provider. Returns id, name, provider for each match.",
+    "input_schema": {
+      "properties": {
+        "search": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_algorithm_help",
+    "description": "Get detailed help for a processing algorithm: parameters (name, type, optional, default), outputs, and description.",
+    "input_schema": {
+      "properties": {
+        "algorithm_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "algorithm_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "create_processing_model",
+    "description": "Build QGIS Processing Model (.model3) from structured spec; save to user models folder, register in Processing Toolbox. Only call needed: algorithm discovery + param validation run in the plugin against the live registry, so do NOT call list_processing_algorithms or get_algorithm_help first. Pass keyword ('buffer') or full id ('native:buffer'); handler resolves it. Ambiguous hint returns candidate list to refine and retry. Bad param/output names reported with the valid set.\n\nSpec:\n  inputs: [{name, type, description?, default?, optional?, parent_layer? (for field/distance), options? (for enum)}]. Types: vector, feature_source, raster, field, number, integer, distance, string, boolean, extent, crs, point, file, folder, enum, multiple_layers.\n  steps: [{id, algorithm, description?, parameters: {ALG_PARAM: value}}]. algorithm = keyword or full id. Param values:\n    '@input_name'     = model input value\n    '$step_id.OUTPUT' = earlier step output\n    '=expression'     = QGIS expression at run time\n    else              = static literal (number/bool/string/list)\n  outputs: [{name, from_step, from_output, description?}] = exposed outputs; omit to expose the last step OUTPUT as 'Result'.\n\nName collision appends a suffix (name_2.model3, ...). Response returns the actual 'name', the 'requested_name', and 'resolved_steps' (which algorithm each hint mapped to).",
+    "input_schema": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "outputs": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "default": "",
+          "type": "string"
+        },
+        "group": {
+          "default": "Models",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "steps"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_processing_models",
+    "description": "List registered Processing models (the 'model' provider). Returns id, name, group for each. Use run_model to execute one.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "run_model",
+    "description": "Run a Processing model by registered id (e.g. 'model:myflow') or by a .model3 file path. 'parameters' maps the model's input names to values (layer ids/paths, numbers, etc.). ellipsoid: ellipsoid for distance/area measurements (e.g. 'EPSG:7030' for WGS 84, 'NONE' for planimetric); default is the project's.",
+    "input_schema": {
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "parameters": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ellipsoid": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_processing_providers",
+    "description": "List Processing providers (native, gdal, grass, saga, model, ...) with algorithm counts and active status. Use to diagnose missing algorithms.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "execute_processing_batch",
+    "description": "Run one algorithm once per parameter dict in 'parameters_list'. Returns a per-run result with index and success/error status. Use for applying the same operation over many inputs in a single round-trip. timeout: seconds for the whole batch (default 55); runs that would start after it has elapsed come back as 'skipped' with the completed ones intact, so raise it or split the list for big batches. ellipsoid: measurement ellipsoid for every run (e.g. 'EPSG:7030'); default is the project's.",
+    "input_schema": {
+      "properties": {
+        "algorithm": {
+          "type": "string"
+        },
+        "parameters_list": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ellipsoid": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "algorithm",
+        "parameters_list"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "raster_calculator",
+    "description": "Band math via the QGIS raster calculator. Reference loaded raster layers in the expression as 'LayerName@band' (e.g. '(\"dem@1\" > 1000) * 1'). Writes a GeoTIFF to output_path. Output grid, extent and CRS taken from reference_layer (layer id or name), defaulting to the first loaded file-based raster.",
+    "input_schema": {
+      "properties": {
+        "expression": {
+          "type": "string"
+        },
+        "output_path": {
+          "type": "string"
+        },
+        "reference_layer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "expression",
+        "output_path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "zonal_statistics",
+    "description": "Per-polygon stats from a raster (native:zonalstatisticsfb). stats int codes: 0=count 1=sum 2=mean 3=median 4=stdev 5=min 6=max 7=range 8=minority 9=majority 10=variety 11=variance (default [0,1,2]). New columns prefixed by 'prefix'. No output_path = in-memory layer.",
+    "input_schema": {
+      "properties": {
+        "polygon_layer": {
+          "type": "string"
+        },
+        "raster_layer": {
+          "type": "string"
+        },
+        "band": {
+          "default": 1,
+          "type": "integer"
+        },
+        "prefix": {
+          "default": "_",
+          "type": "string"
+        },
+        "stats": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "output_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "polygon_layer",
+        "raster_layer"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "sample_raster_values",
+    "description": "Sample raster pixel values at points. 'points' is a list of [x, y] in crs when given (reprojected to the raster), else in the raster's CRS. Omit 'band' to sample all bands. A null value is nodata when outside_extent is false; outside_extent true means the point is off the raster (often a CRS mix-up); transform_failed marks a point the raster's CRS cannot express.",
+    "input_schema": {
+      "properties": {
+        "raster_layer": {
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "band": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "raster_layer",
+        "points"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "export_layer",
+    "description": "Export vector/raster to disk; format from output_path extension (.gpkg, .shp, .geojson, .tif, ...). target_crs (e.g. 'EPSG:4326') reprojects on export. filter_expression (vector only) exports a subset matching a QGIS expression.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "output_path": {
+          "type": "string"
+        },
+        "target_crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "filter_expression": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "layer_id",
+        "output_path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "field_calculator",
+    "description": "Add (if missing) + populate a field from a QGIS expression, per feature, in-place. field_type: string|int|double|bool|date|datetime (default double). Example: expression='$area', field_name='area'. $area/$length use the project's ellipsoid and units (reported back as 'measurement'), not necessarily m2/m; the area()/length() functions are planimetric in the layer CRS (measurement.planimetric_units, squared for area()); length() of a string counts characters and reports no units. Returns updated and failed counts; failed features keep their old value and first_error says why. Refused while the layer has an open edit session.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "field_name": {
+          "type": "string"
+        },
+        "expression": {
+          "type": "string"
+        },
+        "field_type": {
+          "default": "double",
+          "type": "string"
+        },
+        "length": {
+          "default": 0,
+          "type": "integer"
+        },
+        "precision": {
+          "default": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "layer_id",
+        "field_name",
+        "expression"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_unique_values",
+    "description": "Return the distinct values of a field. Use 'limit' to cap results (-1 for all). Useful before building categorized symbology or filters.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "limit": {
+          "default": 1000,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "layer_id",
+        "field"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "spatial_join",
+    "description": "Join attributes by location (native:joinattributesbylocation). predicates int list: 0=intersects 1=contains 2=equals 3=touches 4=overlaps 5=within 6=crosses (default [0]). method: 0=one-to-many 1=first match (default) 2=largest overlap. First match keeps one arbitrary match per target feature and drops the others; use 0 when several can match. join_fields = copied columns (default all). No output_path = in-memory layer. Returns joined_count (target features that found a match, whatever the method) next to target_features. warnings/warning_count report features QGIS skipped, e.g. invalid geometries under the Processing setting that skips them; fix them first (native:fixgeometries) or those features never match.",
+    "input_schema": {
+      "properties": {
+        "target_layer": {
+          "type": "string"
+        },
+        "join_layer": {
+          "type": "string"
+        },
+        "predicates": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "join_fields": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "method": {
+          "default": 1,
+          "type": "integer"
+        },
+        "prefix": {
+          "default": "",
+          "type": "string"
+        },
+        "output_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "target_layer",
+        "join_layer"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "render_map",
+    "description": "Render the current map canvas to an image. Returns the image inline so you can see it. Optionally saves to a file path on disk.",
+    "input_schema": {
+      "properties": {
+        "width": {
+          "default": 800,
+          "type": "integer"
+        },
+        "height": {
+          "default": 600,
+          "type": "integer"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "execute_code",
+    "description": "Execute arbitrary PyQGIS code. Use for operations not covered by other tools. Has access to QgsProject, iface, and core QGIS classes. Returns stdout/stderr and elapsed seconds. timeout: seconds before the script is cancelled (default 55); a script that runs past it comes back with timed_out=True and the output printed so far, and its side effects stand. Raise timeout or split bulk work into several calls; QGIS is unresponsive while a script runs. A single blocking call (time.sleep, GDAL) cannot be interrupted before it returns. A script that raises or times out is a tool error carrying the traceback and output so far.",
+    "input_schema": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_active_layer",
+    "description": "Get the currently active (selected) layer in the QGIS layer panel.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_active_layer",
+    "description": "Set the active layer in the QGIS layer panel by layer ID.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_canvas_scale",
+    "description": "Get the current map canvas scale, rotation, and magnification factor.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_canvas_scale",
+    "description": "Set the map canvas scale and/or rotation. Provide scale as denominator (e.g. 50000 for 1:50000). Rotation in degrees (0-360).",
+    "input_schema": {
+      "properties": {
+        "scale": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "rotation": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_layer_labeling",
+    "description": "Get the labeling configuration of a vector layer: enabled state, field, font size, color.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_layer_labeling",
+    "description": "Configure labeling for a vector layer. Set enabled=false to disable labels. Set field_name to the attribute field to label with. Optional: font_size (float), color (hex like '#000000').",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "field_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "font_size": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "color": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_layer_crs",
+    "description": "Get the coordinate reference system (CRS) of a layer: EPSG code, description, whether geographic, and PROJ4 string.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_layer_crs",
+    "description": "Set the CRS of a layer (e.g. 'EPSG:4326'). This does NOT reproject data - it only changes how the layer's coordinates are interpreted.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "crs": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id",
+        "crs"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_bookmarks",
+    "description": "Get spatial bookmarks from the project. Each bookmark has a name, group, extent (xmin/ymin/xmax/ymax), and CRS.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_bookmark",
+    "description": "Add a spatial bookmark to the project for quick navigation. Provide a name and extent (xmin/ymin/xmax/ymax), in crs when given, else the project CRS.",
+    "input_schema": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "xmin": {
+          "type": "number"
+        },
+        "ymin": {
+          "type": "number"
+        },
+        "xmax": {
+          "type": "number"
+        },
+        "ymax": {
+          "type": "number"
+        },
+        "crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "group": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "xmin",
+        "ymin",
+        "xmax",
+        "ymax"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "remove_bookmark",
+    "description": "Remove a spatial bookmark by its ID.",
+    "input_schema": {
+      "properties": {
+        "bookmark_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "bookmark_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_map_themes",
+    "description": "Get map themes (visibility presets). Each theme stores which layers are visible.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_map_theme",
+    "description": "Create a map theme from the current layer visibility state. If a theme with this name exists, it will be updated.",
+    "input_schema": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "remove_map_theme",
+    "description": "Remove a map theme by name.",
+    "input_schema": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "apply_map_theme",
+    "description": "Apply a map theme - restores the layer visibility state saved in the theme.",
+    "input_schema": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_project_crs",
+    "description": "Set the project coordinate reference system (e.g. 'EPSG:4326', 'EPSG:3857'). This changes how layers are projected on the map canvas.",
+    "input_schema": {
+      "properties": {
+        "crs": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "crs"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "batch_commands",
+    "description": "Execute multiple commands in a single round-trip. Each command is {\"type\": \"<command_name>\", \"params\": {...}}. Destructive commands (batch, delete_features, execute_code, execute_connection_sql, import_layer_to_connection, reload_plugin, remove_layer, rollback_edits, set_setting) are not allowed in batch, call them individually.",
+    "input_schema": {
+      "properties": {
+        "commands": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "commands"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_layouts",
+    "description": "List all print layouts in the current project with names and page counts.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "export_layout",
+    "description": "Export a print layout to file. format: 'pdf', 'png', 'jpg', 'svg'. dpi: resolution (default 300).",
+    "input_schema": {
+      "properties": {
+        "layout_name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "format": {
+          "default": "pdf",
+          "type": "string"
+        },
+        "dpi": {
+          "default": 300,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "layout_name",
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_message_log",
+    "description": "Get QGIS message log entries. Filter by level ('info', 'warning', 'critical', 'success', 'none') and/or tag (e.g. 'QGIS MCP'). Returns newest first.",
+    "input_schema": {
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "default": 100,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_plugins",
+    "description": "List installed QGIS plugins with name, enabled status, and version. Set enabled_only=true to list only active plugins.",
+    "input_schema": {
+      "properties": {
+        "enabled_only": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_plugin_info",
+    "description": "Get detailed info for a specific plugin: name, enabled, version, description, author, path.",
+    "input_schema": {
+      "properties": {
+        "plugin_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin_name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "reload_plugin",
+    "description": "Reload a QGIS plugin by name. Cannot reload the MCP plugin itself. Useful during plugin development.",
+    "input_schema": {
+      "properties": {
+        "plugin_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin_name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_layer_tree",
+    "description": "Get the full layer tree structure with groups and layers. Returns recursive tree with type, name, visibility, and children.",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "create_layer_group",
+    "description": "Create a new layer group in the layer tree. Optionally specify a parent group name.",
+    "input_schema": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "move_layer_to_group",
+    "description": "Move a layer into a layer group by group name.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "group_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id",
+        "group_name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_layer_property",
+    "description": "Set a layer property. Supported properties: opacity (0.0-1.0), name (string), min_scale, max_scale (float), scale_visibility (bool).",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "property": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id",
+        "property",
+        "value"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_layer_extent",
+    "description": "Get the spatial extent (bounding box) and CRS of a layer.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_project_variables",
+    "description": "Get all project-level variables (key-value pairs set in Project Properties).",
+    "input_schema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_project_variable",
+    "description": "Set a project-level variable. Variables are accessible in expressions as @key.",
+    "input_schema": {
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "validate_expression",
+    "description": "Validate a QGIS expression. Returns whether it's valid, any parse errors, and referenced column names. Optionally test against a layer's fields.",
+    "input_schema": {
+      "properties": {
+        "expression": {
+          "type": "string"
+        },
+        "layer_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "expression"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_setting",
+    "description": "Read a QGIS setting by key path (e.g. 'qgis/sketching/sketching_enabled').",
+    "input_schema": {
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_setting",
+    "description": "Write a QGIS setting. Use with care - incorrect settings can affect QGIS behavior.",
+    "input_schema": {
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "transform_coordinates",
+    "description": "Transform coordinates between CRS. Accepts a point {x, y}, a point list [{x, y}, ...], or a bbox {xmin, ymin, xmax, ymax}. Returns the same format. x is always longitude/easting and y latitude/northing, including for EPSG:4326. A bbox that crosses the antimeridian comes back with xmin > xmax and crosses_antimeridian: true.",
+    "input_schema": {
+      "properties": {
+        "source_crs": {
+          "type": "string"
+        },
+        "target_crs": {
+          "type": "string"
+        },
+        "point": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "points": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "source_crs",
+        "target_crs"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_connections",
+    "description": "List the data source connections saved in QGIS (PostgreSQL, GeoPackage, SpatiaLite, MS SQL, Oracle, ...) - the Browser panel entries. Optionally filter by provider (e.g. 'postgres', 'ogr', 'spatialite'). Passwords are redacted from the URIs.",
+    "input_schema": {
+      "properties": {
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "create_postgresql_connection",
+    "description": "Validate and save a new PostgreSQL Browser-panel connection. Passwords are never accepted: credentials come from a QGIS Authentication Manager configuration, from the libpq service file (pg_service.conf), or both. connection_mode selects which parameters are required; when the user's intent is unclear, ask which mode applies before calling. endpoint_using_auth_manager: host, port, database, auth_config_id (port must be the actual database port supplied by the caller or user, this tool never assumes 5432). service_using_auth_manager: service (the name defined in pg_service.conf) and auth_config_id; database optionally overrides the service file's dbname. service_only: service; database optionally overrides dbname; do not pass auth_config_id. Parameters a mode does not use are rejected. Fails if name already exists or the database cannot be reached. ssl_mode is one of prefer (default), disable, allow, require, verify-ca, or verify-full.",
+    "input_schema": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "connection_mode": {
+          "enum": [
+            "endpoint_using_auth_manager",
+            "service_using_auth_manager",
+            "service_only"
+          ],
+          "type": "string"
+        },
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "port": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "database": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "auth_config_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ssl_mode": {
+          "default": "prefer",
+          "type": "string"
+        },
+        "service": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name",
+        "connection_mode"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_connection_tables",
+    "description": "List tables reachable through a saved connection. On providers with schemas (PostgreSQL), omit schema to get the schema list first, then pass one. Returns each table's geometry column, CRS, primary key and kind.",
+    "input_schema": {
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "connection": {
+          "type": "string"
+        },
+        "schema": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "provider",
+        "connection"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_layer_from_connection",
+    "description": "Load a table from a saved connection as a project layer. Pass table (+ schema), or sql to build a query layer executed by the database. For a SQL layer, geometry_column and primary_key may be needed for QGIS to map/identify the result.",
+    "input_schema": {
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "connection": {
+          "type": "string"
+        },
+        "table": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "schema": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sql": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "geometry_column": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "primary_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "provider",
+        "connection"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "import_layer_to_connection",
+    "description": "Write a loaded vector layer into a saved connection as a new table (PostgreSQL, GeoPackage, ...). Fails if the table exists unless overwrite=true.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "connection": {
+          "type": "string"
+        },
+        "table": {
+          "type": "string"
+        },
+        "schema": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "overwrite": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "layer_id",
+        "provider",
+        "connection",
+        "table"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "execute_connection_sql",
+    "description": "Run SQL directly on the database behind a saved connection (server-side, not a virtual layer - use execute_sql for that). Can modify the database: DDL/DML run as issued. limit caps returned rows (-1 for all).",
+    "input_schema": {
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "connection": {
+          "type": "string"
+        },
+        "sql": {
+          "type": "string"
+        },
+        "limit": {
+          "default": 100,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "provider",
+        "connection",
+        "sql"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_web_layer",
+    "description": "Add a web layer (XYZ, WMS, WFS) to the project. service: 'xyz', 'wms', 'wfs'. crs is optional and only meaningful for wms ('crs=' in the uri) and wfs ('srsname='): leave it unset to take whatever the service serves natively. XYZ tiles are always EPSG:3857, so requesting another CRS for them is an error rather than a silent no-op. The response reports the CRS the layer actually got.",
+    "input_schema": {
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "service": {
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "url",
+        "service"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_table_join",
+    "description": "Add a table join to a vector layer.",
+    "input_schema": {
+      "properties": {
+        "target_layer_id": {
+          "type": "string"
+        },
+        "join_layer_id": {
+          "type": "string"
+        },
+        "target_field": {
+          "type": "string"
+        },
+        "join_field": {
+          "type": "string"
+        },
+        "prefix": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target_layer_id",
+        "join_layer_id",
+        "target_field",
+        "join_field"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_field",
+    "description": "Add a new field to a vector layer. field_type: 'string', 'int', 'double', 'bool', 'date', 'datetime'.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "field_name": {
+          "type": "string"
+        },
+        "field_type": {
+          "type": "string"
+        },
+        "length": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "precision": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "layer_id",
+        "field_name",
+        "field_type"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "delete_field",
+    "description": "Delete a field from a vector layer.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "field_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id",
+        "field_name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "rename_field",
+    "description": "Rename a field in a vector layer.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "old_name": {
+          "type": "string"
+        },
+        "new_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id",
+        "old_name",
+        "new_name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "apply_style_qml",
+    "description": "Apply a QGIS QML style to a layer, from a file (path) or inline QML text (qml); pass exactly one. Use it for styles the other styling tools do not model (rule-based renderers, data-defined properties, SVG fills, blend modes). Rejected, with the previous style restored, if the XML is malformed, targets the other layer kind, or QGIS loads a different renderer than the QML declares. Tip: save_style_qml on a similar layer gives a template in this QGIS version's format.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "qml": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "save_style_qml",
+    "description": "Save a layer's style to a QGIS QML file.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layer_id",
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "create_layout",
+    "description": "Create a new print layout.",
+    "input_schema": {
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_layout_map",
+    "description": "Add a map item to a print layout at specified position and size (in millimeters).",
+    "input_schema": {
+      "properties": {
+        "layout_name": {
+          "type": "string"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "layout_name",
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "get_layout_info",
+    "description": "List items in a print layout (type, id, uuid, position, size) and page count.",
+    "input_schema": {
+      "properties": {
+        "layout_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layout_name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_layout_label",
+    "description": "Add a text label to a print layout (mm). text may contain [% expression %] for dynamic content. color is hex (e.g. '#000000').",
+    "input_schema": {
+      "properties": {
+        "layout_name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "x": {
+          "default": 10,
+          "type": "number"
+        },
+        "y": {
+          "default": 10,
+          "type": "number"
+        },
+        "width": {
+          "default": 100,
+          "type": "number"
+        },
+        "height": {
+          "default": 20,
+          "type": "number"
+        },
+        "font_size": {
+          "default": 12,
+          "type": "integer"
+        },
+        "color": {
+          "default": "#000000",
+          "type": "string"
+        }
+      },
+      "required": [
+        "layout_name",
+        "text"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_layout_legend",
+    "description": "Add a legend to a print layout, linked to a map item (defaults to the first map item). Position/size in mm.",
+    "input_schema": {
+      "properties": {
+        "layout_name": {
+          "type": "string"
+        },
+        "map_item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "x": {
+          "default": 10,
+          "type": "number"
+        },
+        "y": {
+          "default": 10,
+          "type": "number"
+        },
+        "width": {
+          "default": 80,
+          "type": "number"
+        },
+        "height": {
+          "default": 100,
+          "type": "number"
+        },
+        "title": {
+          "default": "Legend",
+          "type": "string"
+        }
+      },
+      "required": [
+        "layout_name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_layout_scalebar",
+    "description": "Add a scale bar to a print layout, linked to a map item. style e.g. 'Single Box', 'Double Box', 'Line Ticks Up', 'Numeric'.",
+    "input_schema": {
+      "properties": {
+        "layout_name": {
+          "type": "string"
+        },
+        "map_item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "x": {
+          "default": 10,
+          "type": "number"
+        },
+        "y": {
+          "default": 180,
+          "type": "number"
+        },
+        "width": {
+          "default": 80,
+          "type": "number"
+        },
+        "height": {
+          "default": 20,
+          "type": "number"
+        },
+        "style": {
+          "default": "Single Box",
+          "type": "string"
+        }
+      },
+      "required": [
+        "layout_name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_layout_picture",
+    "description": "Add a picture or SVG (logo, north arrow) to a print layout. path is an image or SVG file path. Position/size in mm.",
+    "input_schema": {
+      "properties": {
+        "layout_name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "x": {
+          "default": 10,
+          "type": "number"
+        },
+        "y": {
+          "default": 10,
+          "type": "number"
+        },
+        "width": {
+          "default": 30,
+          "type": "number"
+        },
+        "height": {
+          "default": 30,
+          "type": "number"
+        }
+      },
+      "required": [
+        "layout_name",
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "add_layout_table",
+    "description": "Add an attribute table for a vector layer to a print layout. max_rows caps the number of features shown. Position/size in mm.",
+    "input_schema": {
+      "properties": {
+        "layout_name": {
+          "type": "string"
+        },
+        "layer_id": {
+          "type": "string"
+        },
+        "x": {
+          "default": 10,
+          "type": "number"
+        },
+        "y": {
+          "default": 10,
+          "type": "number"
+        },
+        "width": {
+          "default": 180,
+          "type": "number"
+        },
+        "height": {
+          "default": 80,
+          "type": "number"
+        },
+        "max_rows": {
+          "default": 20,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "layout_name",
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "configure_atlas",
+    "description": "Configure a print layout's atlas: coverage_layer (vector layer id) drives one page per feature. Optional page_name_expression, filter_expression, sort_expression.",
+    "input_schema": {
+      "properties": {
+        "layout_name": {
+          "type": "string"
+        },
+        "coverage_layer": {
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "page_name_expression": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "filter_expression": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sort_expression": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "layout_name",
+        "coverage_layer"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "export_atlas",
+    "description": "Export a configured atlas. format 'pdf' writes a single multi-page file at output_path; image formats ('png','jpg','tif') write one file per feature into the output_path directory. Call configure_atlas first.",
+    "input_schema": {
+      "properties": {
+        "layout_name": {
+          "type": "string"
+        },
+        "output_path": {
+          "type": "string"
+        },
+        "format": {
+          "default": "pdf",
+          "type": "string"
+        },
+        "dpi": {
+          "default": 300,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "layout_name",
+        "output_path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "remove_layout",
+    "description": "Remove a print layout from the project.",
+    "input_schema": {
+      "properties": {
+        "layout_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "layout_name"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "execute_sql",
+    "description": "SQL across loaded layers via a virtual layer; reference layers by name in FROM/JOIN. as_layer=True registers the result as a new layer (set geometry_field for spatial output); else returns rows inline, capped by limit (default 1000, negative for all) with a truncated flag. layers limits sources by layer id.",
+    "input_schema": {
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "layers": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "as_layer": {
+          "default": false,
+          "type": "boolean"
+        },
+        "layer_name": {
+          "default": "sql_result",
+          "type": "string"
+        },
+        "geometry_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "uid_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "default": 1000,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "evaluate_expression",
+    "description": "Evaluate a standalone QGIS expression to a scalar value (e.g. aggregate('layer','sum','field'), @project_var, now()). Optional layer_id adds layer scope. Distinct from validate_expression (validate only) and field_calculator (per-feature).",
+    "input_schema": {
+      "properties": {
+        "expression": {
+          "type": "string"
+        },
+        "layer_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "expression"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "identify_features",
+    "description": "Identify features at a point [x, y] across layers (map-click analogue). The point and tolerance are in crs when given, else the project CRS; layers in another CRS are reprojected. tolerance (in those units) expands the search; 0 = exact hit. layer_ids limits the search (default: visible vector layers). limit caps features per layer. Layers the point cannot be transformed into are listed in skipped_layers.",
+    "input_schema": {
+      "properties": {
+        "point": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "tolerance": {
+          "default": 0.0,
+          "type": "number"
+        },
+        "layer_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "limit": {
+          "default": 10,
+          "type": "integer"
+        },
+        "crs": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "point"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "duplicate_layer",
+    "description": "Duplicate a layer (including its style) under a new name.",
+    "input_schema": {
+      "properties": {
+        "layer_id": {
+          "type": "string"
+        },
+        "new_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "layer_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_layer_order",
+    "description": "Reorder layer tree nodes; tree order is draw order. layer_ids is the ordered list of layer ids from top (drawn last) to bottom; unlisted layers keep their slots. Clears any custom draw order (it freezes a snapshot list - layers added later would silently draw behind everything).",
+    "input_schema": {
+      "properties": {
+        "layer_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "layer_ids"
+      ],
+      "type": "object"
+    }
+  }
+]

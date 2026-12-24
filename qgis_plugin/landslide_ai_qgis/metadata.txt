@@ -1,0 +1,14 @@
+[general]
+name=Landslide AI Agent
+description=Run the Landslide AI Agent workflow inside a QGIS dock and load prediction rasters without switching applications.
+about=This local development plugin connects a QGIS dock to the existing Landslide AI Agent backend. The backend uses the project virtual environment and the QGIS MCP server.
+version=0.15.4
+qgisMinimumVersion=3.28
+icon=icon.svg
+experimental=True
+deprecated=False
+supportsQt6=True
+category=Plugins
+hasProcessingProvider=no
+changelog=0.15.4 - Enlarge the default legend box so all category rows remain inside the frame with the increased legend font.
+
