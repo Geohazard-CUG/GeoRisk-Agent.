@@ -163,9 +163,30 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .icon-btn svg{width:16px;height:16px}
 
 .rail-proj{padding:10px 10px 8px;flex-shrink:0}
+.proj-row{display:flex;align-items:center;gap:6px}
 .proj-sel{
-  display:flex;align-items:center;gap:7px;height:34px;padding:0 9px;border-radius:9px;
+  flex:1;min-width:0;display:flex;align-items:center;gap:7px;height:34px;padding:0 9px;border-radius:9px;
   background:var(--bg-soft);border:1px solid var(--border-soft);
+}
+.proj-add-btn{
+  appearance:none;border:1px solid var(--border-soft);background:var(--bg-soft);color:var(--ink-2);
+  width:34px;height:34px;border-radius:9px;cursor:pointer;flex-shrink:0;
+  display:inline-flex;align-items:center;justify-content:center;transition:all .14s;
+}
+.proj-add-btn:hover{border-color:var(--border-hi);background:var(--accent-bg);color:var(--accent-ink)}
+.proj-add-btn svg{width:15px;height:15px}
+.hist-scope-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 12px 2px;flex-shrink:0;
+}
+.scope-seg{display:inline-flex;background:var(--bg-soft);border-radius:7px;padding:2px;gap:2px}
+.scope-seg button{
+  appearance:none;border:0;background:transparent;color:var(--ink-3);
+  height:22px;padding:0 8px;border-radius:5px;font:600 11px var(--sans);cursor:pointer;
+}
+.scope-seg button.active{background:var(--bg-elev);color:var(--ink);box-shadow:var(--shadow-xs)}
+.thread-owner{
+  font:600 10px/1.2 var(--mono);color:var(--ink-4);background:var(--bg-soft);
+  padding:1px 5px;border-radius:4px;flex-shrink:0;
 }
 .proj-sel svg{width:14px;height:14px;color:var(--accent);flex-shrink:0}
 .proj-sel select{
@@ -640,8 +661,43 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 }
 .modal-bg.open{display:flex}
 .modal{
-  width:100%;max-width:440px;background:var(--bg-elev);border:1px solid var(--border);
+  width:100%;max-width:460px;background:var(--bg-elev);border:1px solid var(--border);
   border-radius:18px;padding:20px 22px;box-shadow:var(--shadow-md);
+}
+.modal.wide{max-width:740px;max-height:86dvh;display:flex;flex-direction:column;overflow:hidden}
+.modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px;flex-shrink:0}
+.modal-body{flex:1;min-height:0;overflow-y:auto;padding-right:2px}
+.modal-tabs{display:flex;gap:6px;margin-bottom:14px;border-bottom:1px solid var(--border-soft);padding-bottom:10px;flex-shrink:0}
+.ready-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:14px}
+.ready-item{
+  padding:9px 11px;border-radius:10px;background:var(--bg-soft);border:1px solid var(--border-soft);
+  display:flex;align-items:flex-start;justify-content:space-between;gap:8px;
+}
+.ready-item b{display:block;font-size:12.4px;color:var(--ink)}
+.ready-item span{display:block;font-size:11px;color:var(--ink-3);margin-top:2px}
+.sec-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0 8px}
+.sec-head h4{font-size:13px;font-weight:700;color:var(--ink);display:flex;align-items:center;gap:7px}
+.sec-head small{font-size:11.5px;color:var(--ink-3);font-weight:500}
+.adopted-card{
+  background:var(--bg-elev);border:1px solid var(--border);border-radius:14px;padding:14px 16px;
+  box-shadow:var(--shadow-xs);display:flex;flex-direction:column;gap:10px;
+}
+.adopted-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ver-list{display:flex;flex-direction:column;gap:6px}
+.ver-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:8px 11px;border-radius:10px;background:var(--bg-soft);border:1px solid var(--border-soft);font-size:12px;
+}
+.ver-row.active{border-color:var(--border-hi);background:var(--accent-bg)}
+.ver-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.ver-badge{
+  font:700 11px/1.2 var(--mono);padding:2px 7px;border-radius:6px;
+  background:var(--accent-bg);color:var(--accent-ink);border:1px solid var(--border-hi);
+}
+.empty-banner{
+  margin:12px 0 0;padding:12px 14px;border-radius:12px;
+  background:var(--amber-bg);border:1px solid rgba(217,119,6,.28);color:var(--ink-2);
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.4px;
 }
 .modal h3{font-size:15.5px;font-weight:700;margin-bottom:4px}
 .modal p{font-size:12px;color:var(--ink-3);margin-bottom:14px}
@@ -701,11 +757,16 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     </div>
 
     <div class="rail-proj hide-col">
-      <div class="proj-sel">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-        <select id="projSelect" aria-label="切换研究区项目">
-          <option value="demo_zigui">三峡库区秭归示范区</option>
-        </select>
+      <div class="proj-row">
+        <div class="proj-sel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+          <select id="projSelect" aria-label="切换研究区项目">
+            <option value="demo_zigui">三峡库区秭归示范区</option>
+          </select>
+        </div>
+        <button type="button" class="proj-add-btn" id="btnManageProjects" title="新建研究区与导入空间数据">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
       </div>
     </div>
 
@@ -740,6 +801,14 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 
     <div class="rail-sep hide-col"></div>
 
+    <div class="hist-scope-bar hidden hide-col" id="histScopeBar">
+      <span style="font-size:11px;font-weight:600;color:var(--ink-4)">对话视图</span>
+      <div class="scope-seg">
+        <button type="button" class="active" data-scope="mine">我的</button>
+        <button type="button" data-scope="all">全部成员</button>
+      </div>
+    </div>
+
     <div class="rail-history hide-col" id="threadList"></div>
 
     <div class="rail-foot">
@@ -764,6 +833,10 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         <button type="button" data-theme-set="dark">☾ 深色</button>
       </div>
     </div>
+    <button type="button" class="up-item hidden" id="btnOpenAdminUsers">
+      <span>用户管理</span>
+      <span class="chip-tag ct-sky" style="font-size:10.5px">管理员</span>
+    </button>
     <button type="button" class="up-item" id="btnOpenSettings">
       <span>模型与视觉配置</span>
       <span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--ink-3)">
@@ -832,6 +905,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           <span class="tb-title">知识库</span>
         </div>
         <div class="tb-r">
+          <button type="button" class="ghost-btn" id="btnKbSync">重建索引</button>
           <button type="button" class="ghost-btn primary" id="btnOpenUpload">+ 上传文档</button>
         </div>
       </header>
@@ -868,6 +942,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           <span class="tb-title" id="delivTitle">成果</span>
         </div>
         <div class="tb-r">
+          <button type="button" class="ghost-btn" onclick="openProjectModal('data')">数据管理</button>
           <button type="button" class="ghost-btn" onclick="switchNav('map')">打开地图</button>
         </div>
       </header>
@@ -881,10 +956,21 @@ input:-webkit-autofill,textarea:-webkit-autofill{
               <button type="button" class="tp" data-dl="layer">专题图层</button>
             </div>
           </div>
+
+          <div class="sec-head">
+            <h4>已采纳正式成果 <span class="chip-tag ct-teal" id="adoptedCountChip">0</span></h4>
+            <small>不可变归档版本（v1 / v2…），不会被后续试算覆盖</small>
+          </div>
+          <div id="adoptedContainer" style="display:flex;flex-direction:column;gap:10px"></div>
+
+          <div class="sec-head" style="margin-top:8px">
+            <h4>待采纳产出（最新运行草稿） <span class="chip-tag ct-amber" id="draftCountChip">0</span></h4>
+            <small>仅由地灾分析工具落盘产生，确认无误后可采纳为正式版本</small>
+          </div>
           <div class="list-card">
             <table class="list-table">
               <thead>
-                <tr><th>成果名称</th><th>类型</th><th class="col-sub">摘要</th><th class="col-sub">更新时间</th><th style="text-align:right">操作</th></tr>
+                <tr><th>产出名称</th><th>类型</th><th class="col-sub">摘要与状态</th><th class="col-sub">更新时间</th><th style="text-align:right">操作</th></tr>
               </thead>
               <tbody id="delivTableBody"></tbody>
             </table>
@@ -1033,6 +1119,124 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     <div style="display:flex;justify-content:flex-end;gap:8px">
       <button type="button" class="ghost-btn" id="btnCloseSettings">取消</button>
       <button type="button" class="ghost-btn primary" id="btnSaveSettings">保存配置</button>
+    </div>
+  </div>
+</div>
+
+<!-- Study Area & Spatial Data Manager Modal -->
+<div class="modal-bg" id="projectModal">
+  <div class="modal wide" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <div>
+        <h3 style="margin-bottom:2px">研究区与空间数据管理</h3>
+        <p style="margin-bottom:0" id="projModalSub">管理当前研究区栅格/矢量数据，或新建独立研究区项目</p>
+      </div>
+      <button type="button" class="icon-btn" id="btnCloseProjectModal">✕</button>
+    </div>
+    <div class="modal-tabs">
+      <button type="button" class="tp active" data-pmtab="data">当前研究区数据导入</button>
+      <button type="button" class="tp" data-pmtab="list">全部研究区 / 新建</button>
+    </div>
+    <div class="modal-body">
+      <div id="pmTabData">
+        <div class="ready-grid" id="projReadyGrid"></div>
+        <div style="padding:12px 14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:14px">
+          <div style="font-size:12.5px;font-weight:700;margin-bottom:8px">导入真实空间图层（支持 GeoTIFF 栅格 / GeoJSON 矢量，单文件 ≤ 100 MB）</div>
+          <div style="display:grid;grid-template-columns:130px 1fr 1fr auto;gap:8px;align-items:center">
+            <select id="upLayerCat" style="height:34px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);padding:0 8px;font-size:12px">
+              <option value="raster">栅格 (.tif)</option>
+              <option value="vector">矢量 (.geojson)</option>
+            </select>
+            <select id="upLayerSlot" style="height:34px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);padding:0 8px;font-size:12px"></select>
+            <input id="upLayerFile" type="file" accept=".tif,.tiff,.geojson,.json" style="font-size:12px;width:100%">
+            <button type="button" class="ghost-btn primary" id="btnUploadLayer">导入</button>
+          </div>
+          <div id="upLayerMsg" style="font-size:11.8px;color:var(--accent-ink);margin-top:6px;min-height:16px"></div>
+        </div>
+        <div class="list-card">
+          <table class="list-table">
+            <thead><tr><th>已导入图层</th><th>类别</th><th>坐标系 / 规模</th><th style="text-align:right">操作</th></tr></thead>
+            <tbody id="projInventoryBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="pmTabList" class="hidden">
+        <div style="padding:12px 14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:14px">
+          <div style="font-size:12.5px;font-weight:700;margin-bottom:8px">新建空白研究区</div>
+          <div style="display:grid;grid-template-columns:1.2fr 1fr 1fr auto;gap:8px;align-items:center">
+            <input id="newProjName" class="note-in" placeholder="研究区名称（如：巴东县城滑坡区）" autocomplete="off">
+            <input id="newProjRegion" class="note-in" placeholder="所在区域（选填）" autocomplete="off">
+            <input id="newProjDesc" class="note-in" placeholder="项目说明（选填）" autocomplete="off">
+            <button type="button" class="ghost-btn primary" id="btnCreateProj">创建并进入</button>
+          </div>
+          <div id="newProjMsg" style="font-size:11.8px;color:var(--accent-ink);margin-top:6px;min-height:16px"></div>
+        </div>
+        <div class="list-card">
+          <table class="list-table">
+            <thead><tr><th>研究区名称</th><th>空间数据</th><th>创建人</th><th style="text-align:right">操作</th></tr></thead>
+            <tbody id="projListBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Adopt Deliverable Modal -->
+<div class="modal-bg" id="adoptModal">
+  <div class="modal" role="dialog" aria-modal="true">
+    <h3>采纳为正式成果</h3>
+    <p>系统将为当前最新产出生成不可变归档版本（v1 / v2…），后续重新试算不会覆盖已归档版本。</p>
+    <div class="fld">
+      <div class="fld-hd"><label for="adoptTitle">成果名称</label></div>
+      <input id="adoptTitle" type="text" style="font-family:var(--sans)" autocomplete="off">
+    </div>
+    <div class="fld">
+      <div class="fld-hd"><label for="adoptNote">版本备注（选填）</label></div>
+      <input id="adoptNote" type="text" style="font-family:var(--sans)" placeholder="例如：五折空间验证通过，纳入中期汇报定稿" autocomplete="off">
+    </div>
+    <div id="adoptMsg" style="font-size:12px;color:var(--rose);min-height:18px;margin-bottom:8px"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px">
+      <button type="button" class="ghost-btn" id="btnCloseAdopt">取消</button>
+      <button type="button" class="ghost-btn primary" id="btnConfirmAdopt">确认采纳并归档</button>
+    </div>
+  </div>
+</div>
+
+<!-- Admin Users Modal -->
+<div class="modal-bg" id="adminUsersModal">
+  <div class="modal wide" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <div>
+        <h3 style="margin-bottom:2px">用户与权限管理</h3>
+        <p style="margin-bottom:0">仅管理员可见；密码策略要求至少 14 位且含大写、小写、数字和符号</p>
+      </div>
+      <button type="button" class="icon-btn" id="btnCloseAdminUsers">✕</button>
+    </div>
+    <div class="modal-body">
+      <div style="padding:12px 14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:14px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <span style="font-size:12.5px;font-weight:700">新增成员账号</span>
+          <button type="button" class="ghost-btn" style="height:25px;font-size:11px;padding:0 8px" id="btnGenStrongPw">生成高强度密码</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1.4fr 110px auto;gap:8px;align-items:center">
+          <input id="nuName" class="note-in" placeholder="账号名（如 zhangsan）" autocomplete="off" data-1p-ignore>
+          <input id="nuPass" class="note-in" type="text" placeholder="初始密码（≥14位四类字符）" autocomplete="off" data-1p-ignore>
+          <select id="nuRole" style="height:34px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);padding:0 8px;font-size:12px">
+            <option value="user">普通成员</option>
+            <option value="admin">管理员</option>
+          </select>
+          <button type="button" class="ghost-btn primary" id="btnCreateUser">创建账号</button>
+        </div>
+        <div id="nuMsg" style="font-size:11.8px;color:var(--accent-ink);margin-top:6px;min-height:16px"></div>
+      </div>
+      <div class="list-card">
+        <table class="list-table">
+          <thead><tr><th>账号</th><th>角色</th><th>状态</th><th style="text-align:right">管理操作</th></tr></thead>
+          <tbody id="adminUsersBody"></tbody>
+        </table>
+      </div>
     </div>
   </div>
 </div>
@@ -2287,28 +2491,43 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       if(!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       const cat = KB_CAT_META[d.kb_id] || { name: d.kb_id, cls: "ct-teal" };
+      const fname = d.filename || d.rel_path || "知识库文档";
       const text = d.content || d.text || (Array.isArray(d.pages) ? d.pages.map(p => `[第 ${p.page_num} 页]\n${p.text}`).join("\n\n") : "");
       const bodyHtml = text ? `<div class="bubble" style="max-width:100%">${renderMd(text)}</div>` : `<div class="sheet-pre">（当前文档暂无提取文本，请下载原件查看）</div>`;
       wrap.innerHTML = `
         <div class="sheet">
           <div class="sheet-hd">
             <div>
-              <h2>${escHtml(d.filename || d.rel_path || "知识库文档")}</h2>
+              <h2>${escHtml(fname)}</h2>
               <div class="sheet-meta">${cat.name} · 共 ${d.page_count || 1} 页</div>
             </div>
-            <div style="display:flex;gap:6px">
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="ghost-btn primary" id="btnAskFromReader">基于此文档提问</button>
               <a class="ghost-btn" href="${API}/kb/file/${encodeURIComponent(S.activeDocId)}" download>下载原件</a>
             </div>
           </div>
           ${bodyHtml}
         </div>
       `;
+      document.getElementById("btnAskFromReader")?.addEventListener("click", () => {
+        const docId = S.activeDocId;
+        openNewChat();
+        openRightPanel("doc", { docId });
+        document.getElementById("cmdInput").value = `请精读《${fname}》，总结其中的核心要求与关键参数，并标注原文页码。`;
+        autoResizeInput(); syncSendButton();
+        document.getElementById("cmdInput").focus();
+      });
     }catch(err){
       wrap.innerHTML = `<div class="sheet"><p style="color:var(--rose)">读取原文失败：${escHtml(err.message)}</p></div>`;
     }
   }
 
   async function loadReportPreview(){
+    if(S.adoptedPreviewTarget){
+      const { deliverableId, version } = S.adoptedPreviewTarget;
+      const r = await fetch(`${API}/projects/${S.projectId}/deliverables/adopted/${encodeURIComponent(deliverableId)}/v${version}/preview`);
+      if(r.ok) return await r.json();
+    }
     const r = await fetch(`${API}/projects/${S.projectId}/report-preview`);
     if(r.ok) S.reportPreview = await r.json();
     return S.reportPreview;
@@ -2331,15 +2550,21 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       }
       return `<p>${escHtml(b.text)}</p>`;
     }).join("");
+    const metaLine = rp.is_adopted
+      ? `<span class="ver-badge">已采纳正式版 ${escHtml(rp.version_label || "")}</span> · 采纳人：${escHtml(rp.adopted_by || "—")} · ${fmtTime(rp.adopted_at)}${rp.note ? ` · 备注：${escHtml(rp.note)}` : ""}`
+      : `<span class="chip-tag ct-amber" style="margin-right:4px">最新运行草稿</span> 更新时间：${fmtTime(rp.updated_at)}`;
     wrap.innerHTML = `
       <div class="sheet">
         <div class="sheet-hd">
           <div>
             <h2>${escHtml(rp.filename || "地质灾害评价报告.docx")}</h2>
-            <div class="sheet-meta">更新时间：${fmtTime(rp.updated_at)}</div>
+            <div class="sheet-meta">${metaLine}</div>
           </div>
-          <div style="display:flex;gap:6px">
-            <button type="button" class="ghost-btn" onclick="document.getElementById('cmdInput').value='请结合当前评价报告优化防治建议章节';document.getElementById('cmdInput').focus()">修订章节</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${rp.is_adopted
+              ? `<button type="button" class="ghost-btn" onclick="S.adoptedPreviewTarget=null;renderReportPreview()">查看最新草稿</button>`
+              : `<button type="button" class="ghost-btn" onclick="openAdoptModal('report_docx','地质灾害评价报告.docx')">采纳为正式成果</button>`
+            }
             <a class="ghost-btn primary" href="${escHtml(rp.download_url)}" download>下载 Word</a>
           </div>
         </div>
@@ -2351,7 +2576,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   async function renderChartsPreview(){
     const wrap = document.getElementById("panelDocWrap");
     wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">正在加载模型精度图表…</p></div>`;
-    const rp = S.reportPreview || await loadReportPreview();
+    const rp = await loadReportPreview();
     const m = rp?.evaluation?.models?.[0];
     const kpiHtml = m ? `
       <div class="kpi-row">
@@ -2443,7 +2668,8 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         <td class="col-sub"><span class="chip-tag ct-teal">${st}</span></td>
         <td style="text-align:right;white-space:nowrap">
           <button type="button" class="ghost-btn" style="height:27px;padding:0 9px;font-size:11.5px;margin-right:4px" data-read-doc="${escHtml(d.doc_id)}">阅读</button>
-          <button type="button" class="ghost-btn primary" style="height:27px;padding:0 9px;font-size:11.5px" data-ask-doc="${escHtml(d.filename)}" data-ask-id="${escHtml(d.doc_id)}">提问</button>
+          <button type="button" class="ghost-btn primary" style="height:27px;padding:0 9px;font-size:11.5px;margin-right:4px" data-ask-doc="${escHtml(d.filename)}" data-ask-id="${escHtml(d.doc_id)}">提问</button>
+          <button type="button" class="ghost-btn danger" style="height:27px;padding:0 8px;font-size:11.5px" data-del-doc="${escHtml(d.doc_id)}" data-del-name="${escHtml(d.filename)}">删除</button>
         </td>
       </tr>`;
     }).join("");
@@ -2463,7 +2689,25 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       autoResizeInput(); syncSendButton();
       document.getElementById("cmdInput").focus();
     }));
+    tb.querySelectorAll("[data-del-doc]").forEach(b => b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const id = b.dataset.delDoc, name = b.dataset.delName;
+      if(!confirm(`确认从知识库永久删除《${name}》吗？`)) return;
+      const r = await fetch(`${API}/kb/documents/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if(r.ok){
+        if(S.activeDocId === id){ S.activeDocId = null; closeRightPanel(); }
+        await refreshKbDocs();
+        showToast(`已删除《${name}》`);
+      } else {
+        const err = await r.json().catch(() => ({}));
+        showToast(err.detail || "删除失败");
+      }
+    }));
   }
+  document.getElementById("btnKbSync").addEventListener("click", async () => {
+    const r = await fetch(`${API}/kb/sync`, { method: "POST" });
+    if(r.ok){ await refreshKbDocs(); showToast("知识库索引已刷新"); }
+  });
   document.querySelectorAll("#kbTabs .tp").forEach(b => b.addEventListener("click", () => {
     S.kbCat = b.dataset.kb;
     document.querySelectorAll("#kbTabs .tp").forEach(x => x.classList.toggle("active", x === b));
@@ -2503,38 +2747,139 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     }
   });
 
+  S.deliverableDrafts = [];
+  S.deliverableAdopted = [];
+  S.adoptedPreviewTarget = null;
+  S.pendingAdoptKey = null;
+
   async function refreshDeliverables(){
     try{
       const r = await fetch(`${API}/projects/${S.projectId}/deliverables`);
       if(!r.ok) return;
-      S.deliverables = (await r.json()).deliverables || [];
-      document.getElementById("delivCountBadge").textContent = String(S.deliverables.length);
+      const d = await r.json();
+      S.deliverableDrafts = d.drafts || d.deliverables || [];
+      S.deliverableAdopted = d.adopted || [];
+      S.deliverables = S.deliverableDrafts;
+      const badgeCnt = S.deliverableAdopted.length || S.deliverableDrafts.length;
+      document.getElementById("delivCountBadge").textContent = String(badgeCnt);
       document.getElementById("delivTitle").textContent = `成果 · ${S.projectName}`;
       renderDelivTable();
     }catch{}
   }
+
+  window.openAdoptModal = function(sourceKey, defaultTitle){
+    S.pendingAdoptKey = sourceKey;
+    document.getElementById("adoptTitle").value = defaultTitle || "";
+    document.getElementById("adoptNote").value = "";
+    document.getElementById("adoptMsg").textContent = "";
+    document.getElementById("adoptModal").classList.add("open");
+    document.getElementById("adoptNote").focus();
+  };
+  document.getElementById("btnCloseAdopt").addEventListener("click", () => document.getElementById("adoptModal").classList.remove("open"));
+  document.getElementById("adoptModal").addEventListener("click", (e) => { if(e.target.id === "adoptModal") e.target.classList.remove("open"); });
+  document.getElementById("btnConfirmAdopt").addEventListener("click", async () => {
+    if(!S.pendingAdoptKey) return;
+    const title = document.getElementById("adoptTitle").value.trim();
+    const note = document.getElementById("adoptNote").value.trim();
+    const msgEl = document.getElementById("adoptMsg");
+    msgEl.textContent = "";
+    const r = await fetch(`${API}/projects/${S.projectId}/deliverables/adopt`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_key: S.pendingAdoptKey, title, note, session_id: S.sessionId }),
+    });
+    if(r.ok){
+      const res = await r.json();
+      document.getElementById("adoptModal").classList.remove("open");
+      await refreshDeliverables();
+      showToast(`已采纳为正式成果 ${res.version?.version_label || ""}`);
+    } else {
+      const err = await r.json().catch(() => ({}));
+      msgEl.textContent = err.detail || "采纳失败";
+    }
+  });
+
   function renderDelivTable(){
-    const rows = S.deliverables.filter(d => S.dlCat === "all" || d.kind === S.dlCat);
+    const adoptedRows = S.deliverableAdopted.filter(d => S.dlCat === "all" || d.kind === S.dlCat);
+    const draftRows = S.deliverableDrafts.filter(d => S.dlCat === "all" || d.kind === S.dlCat);
+    document.getElementById("adoptedCountChip").textContent = String(adoptedRows.length);
+    document.getElementById("draftCountChip").textContent = String(draftRows.length);
+
+    const adEl = document.getElementById("adoptedContainer");
+    if(!adoptedRows.length){
+      adEl.innerHTML = `<div class="list-card" style="padding:18px;text-align:center;color:var(--ink-3);font-size:12.4px">暂无已采纳正式成果。在下方草稿或对话产出卡片点击「采纳为正式成果」，即可固定为 v1 / v2 不可变版本。</div>`;
+    } else {
+      adEl.innerHTML = adoptedRows.map(item => {
+        const cls = item.kind === "report" ? "ct-sky" : item.kind === "layer" ? "ct-amber" : "ct-rose";
+        const versHtml = (item.versions || []).map(v => {
+          const isAct = S.adoptedPreviewTarget && S.adoptedPreviewTarget.deliverableId === item.deliverable_id && S.adoptedPreviewTarget.version === v.version;
+          return `<div class="ver-row ${isAct ? "active" : ""}">
+            <div class="ver-meta">
+              <span class="ver-badge">${escHtml(v.version_label)}</span>
+              <b>${escHtml(v.note || v.summary)}</b>
+              <span style="color:var(--ink-3)">采纳人：${escHtml(v.adopted_by || "—")} · ${fmtTime(v.adopted_at)}</span>
+            </div>
+            <div style="display:flex;gap:5px;flex-shrink:0">
+              ${item.kind === "report" ? `<button type="button" class="ghost-btn" style="height:26px;padding:0 9px;font-size:11.5px" data-ad-prev="${escHtml(item.deliverable_id)}" data-ad-ver="${v.version}">预览</button>` : ""}
+              ${v.download_url ? `<a class="ghost-btn" style="height:26px;padding:0 9px;font-size:11.5px" href="${escHtml(v.download_url)}" download>下载</a>` : ""}
+              <button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" data-ad-del="${escHtml(item.deliverable_id)}" data-ad-ver="${v.version}">删除</button>
+            </div>
+          </div>`;
+        }).join("");
+        return `<div class="adopted-card">
+          <div class="adopted-top">
+            <div style="display:flex;align-items:center;gap:8px">
+              <b style="font-size:13.6px">${escHtml(item.title)}</b>
+              <span class="chip-tag ${cls}">${escHtml(item.kind_label)}</span>
+              <span style="font-size:11.5px;color:var(--ink-3)">共 ${(item.versions || []).length} 个归档版本</span>
+            </div>
+          </div>
+          <div class="ver-list">${versHtml}</div>
+        </div>`;
+      }).join("");
+      adEl.querySelectorAll("[data-ad-prev]").forEach(b => b.addEventListener("click", () => {
+        S.adoptedPreviewTarget = { deliverableId: b.dataset.adPrev, version: Number(b.dataset.adVer) };
+        S.activeDelivAction = "adopted:" + b.dataset.adPrev;
+        openRightPanel("report");
+      }));
+      adEl.querySelectorAll("[data-ad-del]").forEach(b => b.addEventListener("click", async () => {
+        const did = b.dataset.adDel, ver = Number(b.dataset.adVer);
+        if(!confirm(`确认删除已归档版本 v${ver} 吗？`)) return;
+        const r = await fetch(`${API}/projects/${S.projectId}/deliverables/adopted/${encodeURIComponent(did)}/v${ver}`, { method: "DELETE" });
+        if(r.ok){
+          if(S.adoptedPreviewTarget && S.adoptedPreviewTarget.deliverableId === did && S.adoptedPreviewTarget.version === ver){
+            S.adoptedPreviewTarget = null; closeRightPanel();
+          }
+          await refreshDeliverables();
+          showToast(`已删除归档版本 v${ver}`);
+        }
+      }));
+    }
+
     const tb = document.getElementById("delivTableBody");
-    if(!rows.length){
-      tb.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--ink-3);padding:24px">暂无成果记录</td></tr>`;
+    if(!draftRows.length){
+      tb.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--ink-3);padding:24px">当前研究区暂无待采纳的工具产出，可在对话或地图中运行空间统计、易发性评价或 InSAR 识别</td></tr>`;
       return;
     }
-    tb.innerHTML = rows.map(d => {
+    tb.innerHTML = draftRows.map(d => {
       const cls = d.kind === "report" ? "ct-sky" : d.kind === "layer" ? "ct-amber" : "ct-rose";
-      const isAct = S.nav === "deliverables" && Boolean(S.panelTab) && S.activeDelivAction === d.action;
+      const isAct = S.nav === "deliverables" && Boolean(S.panelTab) && !S.adoptedPreviewTarget && S.activeDelivAction === d.action;
+      const stateBadge = d.already_adopted
+        ? `<span class="chip-tag ct-teal" style="margin-left:5px">已采纳 v${d.latest_version}</span>`
+        : `<span class="chip-tag ct-amber" style="margin-left:5px">待采纳草稿</span>`;
       return `<tr class="${isAct ? "row-active" : ""}" data-dl-row="${d.action}">
         <td><b>${escHtml(d.name)}</b></td>
         <td><span class="chip-tag ${cls}">${escHtml(d.kind_label)}</span></td>
-        <td class="col-sub" style="color:var(--ink-2)">${escHtml(d.summary)}</td>
+        <td class="col-sub" style="color:var(--ink-2)">${escHtml(d.summary)}${stateBadge}</td>
         <td class="col-sub" style="color:var(--ink-3);white-space:nowrap">${fmtTime(d.updated_at)}</td>
         <td style="text-align:right;white-space:nowrap">
           <button type="button" class="ghost-btn" style="height:27px;padding:0 9px;font-size:11.5px;margin-right:4px" data-dl-open="${d.action}">预览</button>
+          <button type="button" class="ghost-btn primary" style="height:27px;padding:0 9px;font-size:11.5px;margin-right:4px" data-dl-adopt="${escHtml(d.source_key)}" data-dl-name="${escHtml(d.name)}">采纳</button>
           ${d.download_url ? `<a class="ghost-btn" style="height:27px;padding:0 9px;font-size:11.5px" href="${escHtml(d.download_url)}" download>下载</a>` : ""}
         </td>
       </tr>`;
     }).join("");
     function openDeliverablePreview(act){
+      S.adoptedPreviewTarget = null;
       S.activeDelivAction = act;
       if(act === "report"){ openRightPanel("report"); }
       else if(act === "dossier"){ openRightPanel("map").then(() => setTimeout(() => openDossier(), 80)); }
@@ -2549,6 +2894,10 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       e.stopPropagation();
       openDeliverablePreview(b.dataset.dlOpen);
     }));
+    tb.querySelectorAll("[data-dl-adopt]").forEach(b => b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openAdoptModal(b.dataset.dlAdopt, b.dataset.dlName);
+    }));
   }
   document.querySelectorAll("#delivTabs .tp").forEach(b => b.addEventListener("click", () => {
     S.dlCat = b.dataset.dl;
@@ -2556,10 +2905,12 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     renderDelivTable();
   }));
 
+  S.sessionScope = "mine";
+
   /* ---------- Multi-Session Management & Real DSH Chat ---------- */
   async function refreshSessions(){
     try{
-      const r = await fetch(`${DSH}/sessions`);
+      const r = await fetch(`${DSH}/sessions?scope=${encodeURIComponent(S.sessionScope)}`);
       if(!r.ok) return;
       const d = await r.json();
       S.sessionMeta = d.meta || {};
@@ -2585,6 +2936,11 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       }, 150);
     }catch{}
   }
+  document.querySelectorAll("#histScopeBar [data-scope]").forEach(btn => btn.addEventListener("click", () => {
+    S.sessionScope = btn.dataset.scope;
+    document.querySelectorAll("#histScopeBar [data-scope]").forEach(x => x.classList.toggle("active", x === btn));
+    refreshSessions();
+  }));
 
   S.sessionCache = new Map();
   S.sessionInflight = new Map();
@@ -2646,7 +3002,8 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       const ds = new Date(ts).toDateString();
       const grp = ds === todayStr ? "今天" : ds === yestStr ? "昨天" : "更早";
       const title = m.title || item.title || item.preview || `会话 ${sid.replace(/^session-/, "").slice(0, 8)}`;
-      buckets[grp].push({ sid, title });
+      const owner = S.sessionScope === "all" && m.owner && m.owner !== S.userName ? m.owner : "";
+      buckets[grp].push({ sid, title, owner });
     }
     let html = "";
     for(const [grp, arr] of Object.entries(buckets)){
@@ -2654,6 +3011,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       html += `<div class="hist-group">${grp}</div>` + arr.map(x => `
         <div class="thread-row ${S.nav === "chat" && S.sessionId === x.sid ? "active" : ""}" data-sid="${escHtml(x.sid)}">
           <span class="thread-title">${escHtml(x.title)}</span>
+          ${x.owner ? `<span class="thread-owner">${escHtml(x.owner)}</span>` : ""}
           <button type="button" class="thread-del" data-del-sid="${escHtml(x.sid)}" title="从列表移除">✕</button>
         </div>
       `).join("");
@@ -2696,7 +3054,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     document.getElementById("chatInner").innerHTML = `
       <div class="home-empty">
         <h1>需要分析什么地质灾害问题？</h1>
-        <p class="sub">当前研究区：${escHtml(S.projectName)}</p>
+        <p class="sub">当前研究区：${escHtml(S.projectName)}${S.projectHasData === false ? ` · <button type="button" class="cite" onclick="openProjectModal('data')">尚未导入空间图层，点击导入</button>` : ""}</p>
         <div class="starter-grid">
           <button type="button" class="starter" data-starter="请查询 T/CAGHP 团体标准中的滑坡易发性分级与安全系数要求，并检索秭归示范区历史项目排查简报，给出带原文页码的对比结论。">
             <div class="starter-hd">
@@ -2762,6 +3120,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         if(ed.source && typeof ed.source === "object" && ed.source.kind && ed.source.kind !== "user") continue;
         const rawTxt = extractTextFromBlocks(ed.content || ed.message?.content || ed.text);
         const txt = rawTxt
+          .replace(/^\[\[GEORISK_PROJECT:[^\]]+\]\]\s*/g, "")
           .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
           .replace(/<available_skills>[\s\S]*?<\/available_skills>/gi, "")
           .trim();
@@ -2994,10 +3353,11 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     if(S.turnGeneratedReport && S.reportInfo?.exists){
       S.streamingBubble.insertAdjacentHTML("beforeend", `
         <div class="deliv-card">
-          <div class="dc-l"><div class="dc-ic">W</div><div><b>${escHtml(S.reportInfo.filename || "地质灾害评价报告.docx")}</b><span>已结合最新空间评价与复核清单生成</span></div></div>
-          <div style="display:flex;gap:6px">
-            <button type="button" class="ghost-btn" onclick="openRightPanel('report')">在线预览</button>
-            <a class="ghost-btn primary" href="${escHtml(S.reportInfo.download_url)}" download>下载</a>
+          <div class="dc-l"><div class="dc-ic">W</div><div><b>${escHtml(S.reportInfo.filename || "地质灾害评价报告.docx")}</b><span>最新运行草稿 · 确认无误后可采纳为正式版本</span></div></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="ghost-btn" onclick="S.adoptedPreviewTarget=null;openRightPanel('report')">在线预览</button>
+            <button type="button" class="ghost-btn primary" onclick="openAdoptModal('report_docx','${escHtml(S.reportInfo.filename || "地质灾害评价报告.docx")}')">采纳为正式成果</button>
+            <a class="ghost-btn" href="${escHtml(S.reportInfo.download_url)}" download>下载</a>
           </div>
         </div>
       `);
@@ -3072,13 +3432,13 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       S.sessionCache.delete(S.sessionId);
       return S.sessionId;
     }
-    const r = await fetch(`${DSH}/sessions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agentPreset: "georisk" }) });
+    const r = await fetch(`${DSH}/sessions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agentPreset: "georisk", projectId: S.projectId }) });
     if(!r.ok) throw new Error("创建会话失败");
     const d = await r.json();
     S.sessionId = d.sessionId;
     const cleanTitle = String(firstTitle || "新对话").replace(/\s+/g, " ").slice(0, 22);
     document.getElementById("chatTitle").textContent = cleanTitle;
-    await persistSessionMeta({ title: cleanTitle });
+    await persistSessionMeta({ title: cleanTitle, projectId: S.projectId });
     ensureSse(S.sessionId);
     refreshSessions();
     return S.sessionId;
@@ -3099,7 +3459,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       renderChatHeaderActions();
       const r = await fetch(`${DSH}/sessions/${encodeURIComponent(sid)}/prompt`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: clean }),
+        body: JSON.stringify({ text: clean, projectId: S.projectId, projectName: S.projectName }),
       });
       if(!r.ok){
         const err = await r.json().catch(() => ({}));
@@ -3126,6 +3486,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       ]);
       if(pr.ok){
         const pd = await pr.json();
+        S.projectsList = pd.projects || [];
         const sel = document.getElementById("projSelect");
         if(pd.projects?.length){
           sel.innerHTML = pd.projects.map(p => {
@@ -3135,7 +3496,12 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           }).join("");
         }
       }
-      if(lr.ok){ const ld = await lr.json(); if(ld.project?.bounds_wgs84) S.bounds = ld.project.bounds_wgs84; }
+      if(lr.ok){
+        const ld = await lr.json();
+        const b = ld.project?.bounds_wgs84 || ld.project?.bounds;
+        S.projectHasData = Boolean((ld.rasters?.length || 0) + (ld.vectors?.length || 0));
+        if(Array.isArray(b) && b.length === 4) S.bounds = b;
+      }
       if(rr.ok) S.reportInfo = await rr.json();
       await Promise.all([
         ...S.rasterLayers.filter(r => r.active).map(loadRasterLayer),
@@ -3187,9 +3553,15 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       if(authRes?.ok){
         const a = await authRes.json();
         const uname = a?.name ? String(a.name) : "团队成员";
+        S.userName = uname;
+        S.userRole = a.role === "admin" ? "admin" : "user";
+        const isAdmin = S.userRole === "admin";
         document.getElementById("avatarInitial").textContent = uname.trim().slice(0, 1).toUpperCase() || "U";
         document.getElementById("umName").textContent = uname;
-        document.getElementById("umRole").textContent = a.role === "admin" ? "管理员" : "团队成员";
+        document.getElementById("umRole").textContent = isAdmin ? "管理员" : "团队成员";
+        document.getElementById("btnOpenAdminUsers").classList.toggle("hidden", !isAdmin);
+        document.getElementById("btnOpenSettings").classList.toggle("hidden", !isAdmin);
+        document.getElementById("histScopeBar").classList.toggle("hidden", !isAdmin);
       }
       if(modRes?.ok){
         const d = await modRes.json();
@@ -3197,7 +3569,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         S.hasDeepSeekKey = Boolean(ok); S.hasVlmKey = Boolean(d.hasVlmKey);
         document.getElementById("modelDot").className = ok ? "dot-ok" : "dot-warn";
         document.getElementById("modelLabel").textContent = ok ? "已就绪" : "待配置";
-        document.getElementById("avatarWarnDot").classList.toggle("show", !ok);
+        document.getElementById("avatarWarnDot").classList.toggle("show", S.userRole === "admin" && !ok);
         document.getElementById("dsKeyState").textContent = ok ? "● 已配置" : "未配置";
         document.getElementById("vlmKeyState").textContent = d.hasVlmKey ? "● 已配置" : "未启用";
         if(d.vlmModel) document.getElementById("inpVlmModel").value = d.vlmModel;
@@ -3247,19 +3619,320 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     fetch(`${API}/projects/${S.projectId}/roi`, { method: "DELETE" }).catch(() => {});
     scheduleRender({ overlay: true });
   });
-  document.getElementById("projSelect").addEventListener("change", (e) => {
-    S.projectId = e.target.value; S.savedRoi = null; S.lastStats = null; S.insarGrid = null; S.reportPreview = null;
+  async function switchProject(pid){
+    S.projectId = pid; S.savedRoi = null; S.lastStats = null; S.insarGrid = null; S.reportPreview = null; S.adoptedPreviewTarget = null;
     document.getElementById("ctxBar").classList.remove("show");
     S.rasterLayers.forEach(r => { r.img = null; r.meta = null; });
     S.vectorLayers.forEach(v => { v.data = null; });
-    refreshSpatial().then(() => { fitBounds(S.bounds); if(!S.hasMessages) renderEmptyHome(); });
-    refreshDeliverables();
+    fetch(`${API}/projects/active`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ project_id: pid }),
+    }).catch(() => {});
+    await refreshSpatial();
+    fitBounds(S.bounds);
+    if(!S.hasMessages) renderEmptyHome();
+    await refreshDeliverables();
+  }
+  document.getElementById("projSelect").addEventListener("change", (e) => switchProject(e.target.value));
+
+  /* ---------- Study Area & Spatial Data Manager ---------- */
+  const projectModal = document.getElementById("projectModal");
+  let projSpecsCache = {
+    raster_specs: [
+      { id: "elevation", label: "高程 DEM" },
+      { id: "slope", label: "坡度 Slope" },
+      { id: "aspect", label: "坡向 Aspect" },
+      { id: "lithology", label: "工程地质岩组" },
+      { id: "dist_to_fault", label: "距断裂带距离" },
+      { id: "dist_to_river", label: "距水系距离" },
+      { id: "rainfall", label: "年均降雨量" },
+      { id: "ndvi", label: "植被指数 NDVI" },
+      { id: "twi", label: "地形湿度指数 TWI" },
+      { id: "land_use", label: "土地利用" },
+      { id: "landslide_locations", label: "历史滑坡样本栅格" },
+      { id: "insar_los_vel", label: "InSAR LOS 形变速率" },
+      { id: "insar_coherence", label: "InSAR 相干系数" },
+      { id: "optical_rgb", label: "高分光学影像 RGB" },
+    ],
+    vector_specs: [
+      { id: "landslides", label: "历史滑坡隐患点" },
+      { id: "faults", label: "活动断裂带" },
+      { id: "townships", label: "乡镇行政区界" },
+    ],
+  };
+
+  function syncLayerSlotOptions(){
+    const cat = document.getElementById("upLayerCat").value;
+    const sel = document.getElementById("upLayerSlot");
+    const prev = sel.value;
+    const specs = cat === "raster" ? projSpecsCache.raster_specs : projSpecsCache.vector_specs;
+    sel.innerHTML = (specs || []).map(sp => `<option value="${escHtml(sp.id)}">${escHtml(sp.label)} (${escHtml(sp.id)})</option>`).join("")
+      + `<option value="__custom__">自定义图层标识…</option>`;
+    if(prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+  }
+  syncLayerSlotOptions();
+  document.getElementById("upLayerCat").addEventListener("change", syncLayerSlotOptions);
+
+  async function loadProjectInventory(){
+    document.getElementById("projModalSub").textContent = `当前研究区：${S.projectName}（ID: ${S.projectId}）`;
+    const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/inventory`);
+    if(!r.ok) return;
+    const d = await r.json();
+    projSpecsCache = { raster_specs: d.raster_specs || [], vector_specs: d.vector_specs || [] };
+    syncLayerSlotOptions();
+
+    document.getElementById("projReadyGrid").innerHTML = (d.readiness || []).map(rd => `
+      <div class="ready-item">
+        <div><b>${escHtml(rd.label)}</b><span>${escHtml(rd.hint)}</span></div>
+        <span class="chip-tag ${rd.ready ? "ct-teal" : "ct-amber"}">${rd.ready ? "已就绪" : "待导入"}</span>
+      </div>
+    `).join("");
+
+    const allRows = [
+      ...(d.rasters || []).map(x => ({ ...x, cat: "raster", catLabel: "栅格", info: x.valid ? `${x.crs} · ${x.width}×${x.height} · ${Math.max(1, Math.round(x.size_bytes/1024))} KB` : `解析异常: ${x.error}` })),
+      ...(d.vectors || []).map(x => ({ ...x, cat: "vector", catLabel: "矢量", info: x.valid ? `${x.feature_count} 个要素 · ${(x.geometry_types || []).join("/")} · ${Math.max(1, Math.round(x.size_bytes/1024))} KB` : `解析异常: ${x.error}` })),
+    ];
+    const tb = document.getElementById("projInventoryBody");
+    if(!allRows.length){
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">当前研究区尚未导入空间图层，请使用上方表单上传 GeoTIFF / GeoJSON</td></tr>`;
+    } else {
+      tb.innerHTML = allRows.map(row => `<tr>
+        <td><b>${escHtml(row.filename)}</b></td>
+        <td><span class="chip-tag ${row.cat === "raster" ? "ct-sky" : "ct-teal"}">${row.catLabel}</span></td>
+        <td style="color:var(--ink-3);font-size:12px">${escHtml(row.info)}</td>
+        <td style="text-align:right"><button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" data-del-layer="${row.cat}:${escHtml(row.id)}">删除</button></td>
+      </tr>`).join("");
+      tb.querySelectorAll("[data-del-layer]").forEach(b => b.addEventListener("click", async () => {
+        const [cat, lid] = b.dataset.delLayer.split(":");
+        if(!confirm(`确认删除图层 ${lid} 吗？`)) return;
+        const dr = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/layers/${cat}/${encodeURIComponent(lid)}`, { method: "DELETE" });
+        if(dr.ok){ await loadProjectInventory(); await refreshSpatial(); showToast(`已删除图层 ${lid}`); }
+      }));
+    }
+  }
+
+  async function loadProjectListTab(){
+    const r = await fetch(`${API}/projects`);
+    if(!r.ok) return;
+    const d = await r.json();
+    const tb = document.getElementById("projListBody");
+    tb.innerHTML = (d.projects || []).map(p => {
+      const isCur = p.project_id === S.projectId;
+      const isDefault = p.project_id === d.default_project;
+      return `<tr class="${isCur ? "row-active" : ""}">
+        <td><b>${escHtml(p.name || p.project_id)}</b><div style="font-size:11px;color:var(--ink-3)">${escHtml(p.project_id)}${p.region ? ` · ${escHtml(p.region)}` : ""}</div></td>
+        <td style="font-size:12px;color:var(--ink-2)">栅格 ${p.raster_count || 0} · 矢量 ${p.vector_count || 0}</td>
+        <td style="font-size:12px;color:var(--ink-3)">${escHtml(p.created_by || "系统示范")}</td>
+        <td style="text-align:right;white-space:nowrap">
+          ${isCur ? `<span class="chip-tag ct-teal" style="margin-right:4px">当前</span>` : `<button type="button" class="ghost-btn" style="height:26px;padding:0 9px;font-size:11.5px;margin-right:4px" data-sw-proj="${escHtml(p.project_id)}">切换</button>`}
+          ${!isDefault ? `<button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" data-del-proj="${escHtml(p.project_id)}" data-del-pname="${escHtml(p.name || p.project_id)}">删除</button>` : ""}
+        </td>
+      </tr>`;
+    }).join("");
+    tb.querySelectorAll("[data-sw-proj]").forEach(b => b.addEventListener("click", async () => {
+      await switchProject(b.dataset.swProj);
+      await loadProjectInventory();
+      await loadProjectListTab();
+      showToast(`已切换研究区：${S.projectName}`);
+    }));
+    tb.querySelectorAll("[data-del-proj]").forEach(b => b.addEventListener("click", async () => {
+      const pid = b.dataset.delProj, pname = b.dataset.delPname;
+      if(!confirm(`确认永久删除研究区「${pname}」及其所有数据与成果吗？`)) return;
+      const dr = await fetch(`${API}/projects/${encodeURIComponent(pid)}`, { method: "DELETE" });
+      if(dr.ok){
+        if(S.projectId === pid) await switchProject("demo_zigui");
+        await refreshSpatial();
+        await loadProjectListTab();
+        showToast(`已删除研究区「${pname}」`);
+      } else {
+        const err = await dr.json().catch(() => ({}));
+        showToast(err.detail || "删除失败");
+      }
+    }));
+  }
+
+  function switchProjModalTab(tab){
+    document.querySelectorAll("[data-pmtab]").forEach(x => x.classList.toggle("active", x.dataset.pmtab === tab));
+    document.getElementById("pmTabData").classList.toggle("hidden", tab !== "data");
+    document.getElementById("pmTabList").classList.toggle("hidden", tab !== "list");
+    if(tab === "data") loadProjectInventory();
+    else loadProjectListTab();
+  }
+  document.querySelectorAll("[data-pmtab]").forEach(b => b.addEventListener("click", () => switchProjModalTab(b.dataset.pmtab)));
+
+  window.openProjectModal = function(tab = "data"){
+    document.getElementById("upLayerMsg").textContent = "";
+    document.getElementById("newProjMsg").textContent = "";
+    projectModal.classList.add("open");
+    switchProjModalTab(tab);
+  };
+  document.getElementById("btnManageProjects").addEventListener("click", () => openProjectModal("list"));
+  document.getElementById("btnCloseProjectModal").addEventListener("click", () => projectModal.classList.remove("open"));
+  projectModal.addEventListener("click", (e) => { if(e.target === projectModal) projectModal.classList.remove("open"); });
+
+  document.getElementById("btnCreateProj").addEventListener("click", async () => {
+    const name = document.getElementById("newProjName").value.trim();
+    const region = document.getElementById("newProjRegion").value.trim();
+    const description = document.getElementById("newProjDesc").value.trim();
+    const msgEl = document.getElementById("newProjMsg");
+    if(!name){ msgEl.textContent = "请输入研究区名称"; return; }
+    msgEl.textContent = "正在创建…";
+    const r = await fetch(`${API}/projects`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, region, description }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if(r.ok && d.project){
+      document.getElementById("newProjName").value = "";
+      document.getElementById("newProjRegion").value = "";
+      document.getElementById("newProjDesc").value = "";
+      msgEl.textContent = `已创建研究区「${d.project.name}」`;
+      await switchProject(d.project.project_id);
+      switchProjModalTab("data");
+      showToast(`已创建并进入「${d.project.name}」，可开始导入空间数据`);
+    } else {
+      msgEl.textContent = d.detail || "创建失败";
+    }
+  });
+
+  document.getElementById("btnUploadLayer").addEventListener("click", async () => {
+    const cat = document.getElementById("upLayerCat").value;
+    let lid = document.getElementById("upLayerSlot").value;
+    const fInput = document.getElementById("upLayerFile");
+    const file = fInput.files?.[0];
+    const msgEl = document.getElementById("upLayerMsg");
+    if(!file){ msgEl.textContent = "请先选择本地文件"; return; }
+    if(lid === "__custom__"){
+      lid = prompt("请输入自定义图层英文标识（如 custom_dem）：", file.name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_-]/g, "_")) || "";
+      if(!lid.trim()) return;
+    }
+    msgEl.textContent = `正在上传并校验 ${file.name}…`;
+    const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/upload-layer?category=${encodeURIComponent(cat)}&layer_id=${encodeURIComponent(lid.trim())}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+    const d = await r.json().catch(() => ({}));
+    if(r.ok){
+      fInput.value = "";
+      msgEl.textContent = `导入成功：${d.filename}${d.crs ? ` (${d.crs}, ${d.width}×${d.height})` : ` (${d.feature_count} 个要素)`}`;
+      await loadProjectInventory();
+      await refreshSpatial();
+      fitBounds(S.bounds);
+      showToast(`已导入图层 ${d.filename}`);
+    } else {
+      msgEl.textContent = d.detail || "导入失败";
+    }
+  });
+
+  /* ---------- Admin User Management Modal ---------- */
+  const adminUsersModal = document.getElementById("adminUsersModal");
+  function genStrongPassword(){
+    const u = "ABCDEFGHJKLMNPQRSTUVWXYZ", l = "abcdefghijkmnopqrstuvwxyz", d = "23456789", s = "!@#$%^&*-_";
+    const all = u + l + d + s;
+    const arr = [u[Math.floor(Math.random()*u.length)], l[Math.floor(Math.random()*l.length)], d[Math.floor(Math.random()*d.length)], s[Math.floor(Math.random()*s.length)]];
+    while(arr.length < 16) arr.push(all[Math.floor(Math.random()*all.length)]);
+    return arr.sort(() => Math.random() - 0.5).join("");
+  }
+  document.getElementById("btnGenStrongPw").addEventListener("click", () => {
+    document.getElementById("nuPass").value = genStrongPassword();
+  });
+
+  async function loadAdminUsers(){
+    const tb = document.getElementById("adminUsersBody");
+    tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:18px">正在加载用户列表…</td></tr>`;
+    const r = await fetch(`${DSH}/admin/users`);
+    if(!r.ok){
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--rose);padding:18px">无权限或加载失败 (HTTP ${r.status})</td></tr>`;
+      return;
+    }
+    const d = await r.json();
+    const users = d.users || [];
+    tb.innerHTML = users.map(u => {
+      const isMe = u.name === S.userName;
+      const isAdm = u.role === "admin";
+      return `<tr>
+        <td><b>${escHtml(u.name)}</b>${isMe ? ` <span class="chip-tag ct-teal" style="font-size:10px">当前账号</span>` : ""}</td>
+        <td><span class="chip-tag ${isAdm ? "ct-sky" : "ct-teal"}">${isAdm ? "管理员" : "普通成员"}</span></td>
+        <td><span class="chip-tag ${u.disabled ? "ct-rose" : "ct-teal"}">${u.disabled ? "已禁用" : "正常"}</span></td>
+        <td style="text-align:right;white-space:nowrap">
+          ${!isMe ? `
+            <button type="button" class="ghost-btn" style="height:26px;padding:0 8px;font-size:11.5px;margin-right:4px" data-u-role="${escHtml(u.name)}" data-next-role="${isAdm ? "user" : "admin"}">${isAdm ? "降为成员" : "设为管理员"}</button>
+            <button type="button" class="ghost-btn" style="height:26px;padding:0 8px;font-size:11.5px;margin-right:4px" data-u-pw="${escHtml(u.name)}">重置密码</button>
+            <button type="button" class="ghost-btn ${u.disabled ? "" : "danger"}" style="height:26px;padding:0 8px;font-size:11.5px" data-u-dis="${escHtml(u.name)}" data-next-dis="${!u.disabled}">${u.disabled ? "启用" : "禁用"}</button>
+          ` : `<span style="font-size:11.5px;color:var(--ink-4)">本人账号请在左下角改密</span>`}
+        </td>
+      </tr>`;
+    }).join("");
+
+    tb.querySelectorAll("[data-u-role]").forEach(b => b.addEventListener("click", async () => {
+      const uname = b.dataset.uRole, role = b.dataset.nextRole;
+      const res = await fetch(`${DSH}/admin/users/${encodeURIComponent(uname)}/role`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role }),
+      });
+      const jd = await res.json().catch(() => ({}));
+      if(res.ok){ await loadAdminUsers(); showToast(`已更新 ${uname} 角色为${role === "admin" ? "管理员" : "普通成员"}`); }
+      else showToast(jd.message || "操作失败");
+    }));
+    tb.querySelectorAll("[data-u-dis]").forEach(b => b.addEventListener("click", async () => {
+      const uname = b.dataset.uDis, disabled = b.dataset.nextDis === "true";
+      const res = await fetch(`${DSH}/admin/users/${encodeURIComponent(uname)}/status`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ disabled }),
+      });
+      const jd = await res.json().catch(() => ({}));
+      if(res.ok){ await loadAdminUsers(); showToast(`已${disabled ? "禁用" : "启用"}账号 ${uname}`); }
+      else showToast(jd.message || "操作失败");
+    }));
+    tb.querySelectorAll("[data-u-pw]").forEach(b => b.addEventListener("click", async () => {
+      const uname = b.dataset.uPw;
+      const suggested = genStrongPassword();
+      const np = prompt(`为账号「${uname}」设置新密码（≥14位，含大小写+数字+符号）：`, suggested);
+      if(!np) return;
+      const res = await fetch(`${DSH}/admin/users/${encodeURIComponent(uname)}/password`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: np }),
+      });
+      const jd = await res.json().catch(() => ({}));
+      if(res.ok) showToast(`已重置 ${uname} 密码，请妥善发送给对方`);
+      else showToast(jd.message || "重置密码失败");
+    }));
+  }
+
+  document.getElementById("btnOpenAdminUsers").addEventListener("click", () => {
+    userPop.classList.remove("open");
+    document.getElementById("nuMsg").textContent = "";
+    adminUsersModal.classList.add("open");
+    loadAdminUsers();
+  });
+  document.getElementById("btnCloseAdminUsers").addEventListener("click", () => adminUsersModal.classList.remove("open"));
+  adminUsersModal.addEventListener("click", (e) => { if(e.target === adminUsersModal) adminUsersModal.classList.remove("open"); });
+  document.getElementById("btnCreateUser").addEventListener("click", async () => {
+    const username = document.getElementById("nuName").value.trim();
+    const password = document.getElementById("nuPass").value;
+    const role = document.getElementById("nuRole").value;
+    const msgEl = document.getElementById("nuMsg");
+    if(!username || !password){ msgEl.textContent = "请输入账号名与初始密码"; return; }
+    msgEl.textContent = "正在创建…";
+    const r = await fetch(`${DSH}/admin/users`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password, role }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if(r.ok){
+      document.getElementById("nuName").value = "";
+      document.getElementById("nuPass").value = "";
+      msgEl.textContent = `已创建账号「${username}」（${role === "admin" ? "管理员" : "普通成员"}）`;
+      await loadAdminUsers();
+    } else {
+      msgEl.textContent = d.message || "创建失败";
+    }
   });
 
   window.addEventListener("keydown", (e) => {
     if(e.key === "Escape"){
       layerPop.classList.remove("open"); userPop.classList.remove("open");
       settingsModal.classList.remove("open"); uploadModal.classList.remove("open");
+      projectModal.classList.remove("open"); adminUsersModal.classList.remove("open");
+      document.getElementById("adoptModal").classList.remove("open");
       if(S.drawing){ S.drawing = false; S.drawRect = null; mapRoot.classList.remove("drawing"); document.getElementById("btnDraw").classList.remove("active"); scheduleRender({ overlay: true }); }
       if(S.lensOn){ S.lensOn = false; mapRoot.classList.remove("lens-mode"); document.getElementById("btnLens").classList.remove("active"); scheduleRender({ overlay: true }); }
     }

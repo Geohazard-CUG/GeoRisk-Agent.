@@ -149,3 +149,104 @@ def test_spatial_http_api_and_mcp_tool_registry(demo_settings: GeoRiskSettings) 
         "map_get_roi",
     }
     assert expected.issubset(names), f"Missing MCP tools: {expected - names}"
+
+
+def test_project_creation_layer_upload_and_kb_delete(demo_settings: GeoRiskSettings) -> None:
+    import base64
+
+    app = create_app(demo_settings)
+    client = TestClient(app)
+
+    # 1. Create blank study area project
+    cr = client.post(
+        "/api/projects",
+        json={"name": "巴东测试研究区", "project_id": "proj_badong_qa", "region": "湖北巴东"},
+        headers={"x-georisk-user": "yusong", "x-georisk-role": "admin"},
+    )
+    assert cr.status_code == 200
+    assert cr.json()["project"]["created_by"] == "yusong"
+
+    inv0 = client.get("/api/projects/proj_badong_qa/inventory").json()
+    assert len(inv0["rasters"]) == 0
+    assert any(r["id"] == "spatial_stats" and not r["ready"] for r in inv0["readiness"])
+
+    # 2. Upload real GeoTIFF + GeoJSON into the new project
+    sample_tif = (demo_settings.projects_root / "demo_zigui" / "rasters" / "elevation.tif").read_bytes()
+    sample_slope = (demo_settings.projects_root / "demo_zigui" / "rasters" / "slope.tif").read_bytes()
+    sample_vec = (demo_settings.projects_root / "demo_zigui" / "vectors" / "landslides.geojson").read_bytes()
+
+    up1 = client.post("/api/projects/proj_badong_qa/upload-layer?category=raster&layer_id=elevation", content=sample_tif)
+    assert up1.status_code == 200 and up1.json()["width"] > 0
+    up2 = client.post("/api/projects/proj_badong_qa/upload-layer?category=raster&layer_id=slope", content=sample_slope)
+    assert up2.status_code == 200
+    up3 = client.post("/api/projects/proj_badong_qa/upload-layer?category=vector&layer_id=landslides", content=sample_vec)
+    assert up3.status_code == 200 and up3.json()["feature_count"] > 0
+
+    inv1 = client.get("/api/projects/proj_badong_qa/inventory").json()
+    assert len(inv1["rasters"]) == 2
+    assert len(inv1["vectors"]) == 1
+    assert any(r["id"] == "spatial_stats" and r["ready"] for r in inv1["readiness"])
+    assert inv1["project"]["bounds"] is not None
+
+    # 3. Active project binding & delete layer / project
+    assert client.post("/api/projects/active", json={"project_id": "proj_badong_qa"}).status_code == 200
+    assert client.delete("/api/projects/proj_badong_qa/layers/vector/landslides").status_code == 200
+    assert client.delete(
+        "/api/projects/proj_badong_qa",
+        headers={"x-georisk-user": "yusong", "x-georisk-role": "admin"},
+    ).status_code == 200
+
+    # 4. KB upload + delete round-trip
+    up_kb = client.post(
+        "/api/kb/upload",
+        json={
+            "kb_id": "projects",
+            "filename": "qa_temp_note.md",
+            "content_base64": base64.b64encode("# 临时测试\n巴东滑坡安全系数".encode("utf-8")).decode("ascii"),
+        },
+    )
+    assert up_kb.status_code == 200
+    doc_id = up_kb.json()["document"]["doc_id"]
+    assert client.delete(f"/api/kb/documents/{doc_id}").status_code == 200
+
+
+def test_deliverables_draft_and_multiversion_adoption(demo_settings: GeoRiskSettings) -> None:
+    store = ProjectStore(demo_settings)
+    risk = RiskAssessmentWrapper(store)
+    risk.run_susceptibility("demo_zigui", model_name="random_forest", n_estimators=20)
+    risk.generate_report("demo_zigui", include_confirmed_insar=False)
+
+    app = create_app(demo_settings)
+    client = TestClient(app)
+
+    d0 = client.get("/api/projects/demo_zigui/deliverables").json()
+    assert any(x["source_key"] == "report_docx" and not x["already_adopted"] for x in d0["drafts"])
+    assert len(d0["adopted"]) == 0
+
+    # Adopt v1 & v2
+    a1 = client.post(
+        "/api/projects/demo_zigui/deliverables/adopt",
+        json={"source_key": "report_docx", "title": "秭归滑坡评价报告", "note": "初稿定版"},
+        headers={"x-georisk-user": "yusong", "x-georisk-role": "admin"},
+    )
+    assert a1.status_code == 200 and a1.json()["version"]["version"] == 1
+    assert a1.json()["version"]["adopted_by"] == "yusong"
+
+    a2 = client.post(
+        "/api/projects/demo_zigui/deliverables/adopt",
+        json={"source_key": "report_docx", "title": "秭归滑坡评价报告", "note": "复核修订版"},
+        headers={"x-georisk-user": "chao", "x-georisk-role": "user"},
+    )
+    assert a2.status_code == 200 and a2.json()["version"]["version"] == 2
+
+    # Preview & download v1 independently
+    p1 = client.get("/api/projects/demo_zigui/deliverables/adopted/report_docx/v1/preview")
+    assert p1.status_code == 200 and p1.json()["is_adopted"] is True and p1.json()["version"] == 1
+    dl1 = client.get("/api/projects/demo_zigui/deliverables/adopted/report_docx/v1/download")
+    assert dl1.status_code == 200 and len(dl1.content) > 1000
+
+    # Delete v1, keep v2
+    del1 = client.delete("/api/projects/demo_zigui/deliverables/adopted/report_docx/v1")
+    assert del1.status_code == 200
+    d1 = client.get("/api/projects/demo_zigui/deliverables").json()
+    assert len(d1["adopted"][0]["versions"]) == 1 and d1["adopted"][0]["versions"][0]["version"] == 2

@@ -5,12 +5,13 @@ import os
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from .config import GeoRiskSettings
+from .deliverables import DeliverablesService, FIGURE_LABELS, parse_docx_blocks
 from .insar_detect import InSARLandslideEngine
 from .kb import KBService
 from .project_store import ProjectStore
@@ -32,7 +33,7 @@ class ReviewPayload(BaseModel):
     candidate_id: str
     decision: str
     notes: str = ""
-    reviewer: str = "专家复核"
+    reviewer: str = ""
 
 
 class KBUploadPayload(BaseModel):
@@ -40,6 +41,33 @@ class KBUploadPayload(BaseModel):
     filename: str
     content_base64: str
     subdir: str = ""
+
+
+class CreateProjectPayload(BaseModel):
+    name: str
+    project_id: str | None = None
+    region: str = ""
+    description: str = ""
+
+
+class ActiveProjectPayload(BaseModel):
+    project_id: str
+
+
+class AdoptDeliverablePayload(BaseModel):
+    source_key: str
+    title: str | None = None
+    note: str = ""
+    session_id: str | None = None
+
+
+def _actor_name(request: Request, fallback: str = "团队成员") -> str:
+    val = (request.headers.get("x-georisk-user") or "").strip()
+    return val or fallback
+
+
+def _actor_role(request: Request) -> str:
+    return (request.headers.get("x-georisk-role") or "user").strip().lower()
 
 
 def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
@@ -50,6 +78,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     stats = SpatialStatsEngine(store)
     risk = RiskAssessmentWrapper(store)
     insar = InSARLandslideEngine(cfg, store)
+    deliverables = DeliverablesService(store)
 
     app = FastAPI(title="GeoRisk-Agent Spatial & KB API", version="0.1.0")
     app.add_middleware(
@@ -72,7 +101,89 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
 
     @app.get("/api/projects")
     def list_projects() -> dict[str, Any]:
-        return {"default_project": cfg.default_project, "projects": store.list_projects()}
+        return {
+            "default_project": cfg.default_project,
+            "active_project": store.get_active_project(),
+            "projects": store.list_projects(),
+        }
+
+    @app.post("/api/projects")
+    def create_project(body: CreateProjectPayload, request: Request) -> dict[str, Any]:
+        try:
+            meta = store.create_project(
+                name=body.name,
+                project_id=body.project_id,
+                region=body.region,
+                description=body.description,
+                created_by=_actor_name(request),
+            )
+            return {"ok": True, "project": meta}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/projects/active")
+    def set_active_project(body: ActiveProjectPayload) -> dict[str, Any]:
+        try:
+            pid = store.set_active_project(body.project_id)
+            return {"ok": True, "active_project": pid}
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.delete("/api/projects/{project_id}")
+    def delete_project(project_id: str, request: Request) -> dict[str, Any]:
+        try:
+            meta = store.get_project_meta(project_id)
+            actor = _actor_name(request, "")
+            role = _actor_role(request)
+            if role != "admin" and meta.get("created_by") and actor and meta.get("created_by") != actor:
+                raise HTTPException(status_code=403, detail="仅管理员或创建人可删除研究区")
+            return store.delete_project(project_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/projects/{project_id}/inventory")
+    def project_inventory(project_id: str) -> dict[str, Any]:
+        try:
+            return store.data_inventory(project_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/projects/{project_id}/upload-layer")
+    async def upload_project_layer(
+        project_id: str,
+        request: Request,
+        category: str = Query(...),
+        layer_id: str = Query(...),
+    ) -> dict[str, Any]:
+        raw_bytes = await request.body()
+        try:
+            res = store.save_uploaded_layer(
+                project_id,
+                category=category,
+                layer_id=layer_id,
+                raw_bytes=raw_bytes,
+            )
+            store.push_map_event(
+                project_id,
+                event_type="layer_uploaded",
+                message=f"已导入{('栅格' if category == 'raster' else '矢量')}图层 {layer_id}",
+            )
+            return res
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/projects/{project_id}/layers/{category}/{layer_id}")
+    def delete_project_layer(project_id: str, category: str, layer_id: str) -> dict[str, Any]:
+        try:
+            return store.delete_layer(project_id, category, layer_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/layers")
     def list_layers(project_id: str) -> dict[str, Any]:
@@ -210,14 +321,15 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         return json.loads(cand_path.read_text(encoding="utf-8"))
 
     @app.post("/api/projects/{project_id}/review")
-    def post_review(project_id: str, body: ReviewPayload) -> dict[str, Any]:
+    def post_review(project_id: str, body: ReviewPayload, request: Request) -> dict[str, Any]:
         try:
+            reviewer = body.reviewer.strip() or _actor_name(request, "专家复核")
             return insar.submit_review(
                 project_id,
                 candidate_id=body.candidate_id,
                 decision=body.decision,
                 notes=body.notes,
-                reviewer=body.reviewer,
+                reviewer=reviewer,
             )
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -312,6 +424,26 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         meta = kb.store.get_document_meta(body.kb_id, rel)
         return {"ok": True, "document": meta, "sync": sync_res.get(body.kb_id, {})}
 
+    @app.delete("/api/kb/documents/{doc_id}")
+    def kb_delete_document(doc_id: str) -> dict[str, Any]:
+        meta = kb.store.get_document_by_id(doc_id)
+        if not meta:
+            raise HTTPException(status_code=404, detail="文档不存在")
+        root = (cfg.kb_root / meta["kb_id"]).resolve()
+        target = (root / meta["rel_path"]).resolve()
+        if not str(target).startswith(str(root)):
+            raise HTTPException(status_code=400, detail="非法文档路径")
+        if target.is_file():
+            target.unlink()
+        kb.store.delete_document_by_id(doc_id)
+        kb.sync(meta["kb_id"])
+        return {"ok": True, "deleted_doc_id": doc_id, "filename": meta["filename"]}
+
+    @app.post("/api/kb/sync")
+    def kb_sync_endpoint(kb_id: str | None = None) -> dict[str, Any]:
+        res = kb.sync(kb_id)
+        return {"ok": True, "sync": res}
+
     @app.get("/api/kb/search")
     def kb_search(kb_id: str, q: str, limit: int = 10) -> dict[str, Any]:
         try:
@@ -330,15 +462,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         return FileResponse(path, filename=meta["filename"])
 
     def _find_latest_report(project_id: str) -> Path | None:
-        pdir = store.project_dir(project_id)
-        reports_dir = pdir / "outputs" / "susceptibility_run" / "reports"
-        if not reports_dir.is_dir():
-            return None
-        preferred = reports_dir / "地质灾害评价报告.docx"
-        if preferred.is_file():
-            return preferred
-        docx_files = sorted(reports_dir.glob("*.docx"), key=lambda p: p.stat().st_mtime, reverse=True)
-        return docx_files[0] if docx_files else None
+        return deliverables.find_latest_report(project_id)
 
     @app.get("/api/projects/{project_id}/figures/{filename}")
     def get_project_figure(project_id: str, filename: str) -> FileResponse:
@@ -354,40 +478,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     def report_preview(project_id: str) -> dict[str, Any]:
         pdir = store.project_dir(project_id)
         report_docx = _find_latest_report(project_id)
-        blocks: list[dict[str, Any]] = []
-        if report_docx is not None:
-            try:
-                from docx import Document
-                from docx.oxml.table import CT_Tbl
-                from docx.oxml.text.paragraph import CT_P
-                from docx.table import Table
-                from docx.text.paragraph import Paragraph
-
-                doc = Document(str(report_docx))
-                for child in doc.element.body.iterchildren():
-                    if isinstance(child, CT_P):
-                        para = Paragraph(child, doc)
-                        txt = para.text.strip()
-                        if not txt:
-                            continue
-                        style_name = (para.style.name or "").lower() if para.style else ""
-                        if "heading 1" in style_name or "title" in style_name:
-                            blocks.append({"type": "h1", "text": txt})
-                        elif "heading 2" in style_name or "heading 3" in style_name:
-                            blocks.append({"type": "h2", "text": txt})
-                        else:
-                            blocks.append({"type": "p", "text": txt})
-                    elif isinstance(child, CT_Tbl):
-                        tbl = Table(child, doc)
-                        rows = []
-                        for row in tbl.rows:
-                            rows.append([cell.text.strip() for cell in row.cells])
-                        if rows:
-                            blocks.append({"type": "table", "rows": rows[:40]})
-                    if len(blocks) >= 120:
-                        break
-            except Exception as exc:
-                blocks = [{"type": "p", "text": f"报告在线解析失败（可直接下载原文件查看）：{exc}"}]
+        blocks = parse_docx_blocks(report_docx) if report_docx is not None else []
 
         eval_path = pdir / "outputs" / "susceptibility_run" / "reports" / "evaluation_summary.json"
         evaluation = json.loads(eval_path.read_text(encoding="utf-8")) if eval_path.is_file() else None
@@ -395,23 +486,18 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         fig_dir = pdir / "outputs" / "susceptibility_run" / "figures"
         figures = []
         if fig_dir.is_dir():
-            label_map = {
-                "04_roc_pr_curves.png": "ROC / PR 验证曲线",
-                "03_feature_importance.png": "致灾因子重要性排序",
-                "02_class_fractions.png": "五级易发性面积占比",
-                "01_validation_calibration.png": "概率校准与验证诊断",
-            }
-            for fn in ("04_roc_pr_curves.png", "03_feature_importance.png", "02_class_fractions.png", "01_validation_calibration.png"):
+            for fn, label in FIGURE_LABELS.items():
                 fp = fig_dir / fn
                 if fp.is_file():
                     figures.append({
                         "filename": fn,
-                        "label": label_map.get(fn, fn),
+                        "label": label,
                         "url": f"/georisk/api/projects/{project_id}/figures/{fn}?v={int(fp.stat().st_mtime)}",
                     })
 
         return {
             "exists": report_docx is not None,
+            "is_adopted": False,
             "filename": report_docx.name if report_docx else None,
             "updated_at": int(report_docx.stat().st_mtime) if report_docx else None,
             "download_url": f"/georisk/api/projects/{project_id}/report-download" if report_docx else None,
@@ -422,64 +508,60 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
 
     @app.get("/api/projects/{project_id}/deliverables")
     def project_deliverables(project_id: str) -> dict[str, Any]:
-        pdir = store.project_dir(project_id)
-        items: list[dict[str, Any]] = []
-        report_docx = _find_latest_report(project_id)
-        if report_docx is not None:
-            items.append({
-                "id": "report_docx",
-                "name": report_docx.name,
-                "kind": "report",
-                "kind_label": "评估报告",
-                "summary": f"Word 评价报告（{round(report_docx.stat().st_size / 1024)} KB）",
-                "updated_at": int(report_docx.stat().st_mtime),
-                "download_url": f"/georisk/api/projects/{project_id}/report-download",
-                "action": "report",
-            })
-        cand_path = pdir / "outputs" / "insar_candidates.geojson"
-        if cand_path.is_file():
-            fc = json.loads(cand_path.read_text(encoding="utf-8"))
-            feats = fc.get("features", [])
-            conf = sum(1 for f in feats if (f.get("properties") or {}).get("review_status") == "confirmed")
-            pend = sum(1 for f in feats if (f.get("properties") or {}).get("review_status", "pending") == "pending")
-            items.append({
-                "id": "insar_candidates",
-                "name": "InSAR 活动滑坡复核台账.geojson",
-                "kind": "inventory",
-                "kind_label": "隐患台账",
-                "summary": f"共 {len(feats)} 处候选靶区（已确认 {conf} 处 · 待复核 {pend} 处）",
-                "updated_at": int(cand_path.stat().st_mtime),
-                "download_url": f"/georisk/api/projects/{project_id}/geojson/output%3Ainsar_candidates",
-                "action": "dossier",
-            })
-        stats_path = pdir / "outputs" / "last_stats_roi.geojson"
-        if stats_path.is_file():
-            items.append({
-                "id": "last_stats_roi",
-                "name": "多 GIS 联合空间统计区.geojson",
-                "kind": "inventory",
-                "kind_label": "空间统计",
-                "summary": "最近一次多图层联合空间统计边界与汇总结果",
-                "updated_at": int(stats_path.stat().st_mtime),
-                "download_url": f"/georisk/api/projects/{project_id}/geojson/output%3Alast_stats_roi",
-                "action": "stats",
-            })
-        ov_dir = pdir / "outputs" / "overlays"
-        if ov_dir.is_dir():
-            ov_names = sorted(p.stem for p in ov_dir.glob("*.png"))
-            if ov_names:
-                latest_ts = max(int(p.stat().st_mtime) for p in ov_dir.glob("*.png"))
-                items.append({
-                    "id": "spatial_overlays",
-                    "name": "专题空间栅格图层组",
-                    "kind": "layer",
-                    "kind_label": "专题图层",
-                    "summary": "已发布图层：" + " / ".join(ov_names),
-                    "updated_at": latest_ts,
-                    "download_url": None,
-                    "action": "map",
-                })
-        return {"project_id": project_id, "deliverables": items}
+        try:
+            return deliverables.list_deliverables(project_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/projects/{project_id}/deliverables/adopt")
+    def adopt_deliverable(
+        project_id: str,
+        body: AdoptDeliverablePayload,
+        request: Request,
+    ) -> dict[str, Any]:
+        try:
+            return deliverables.adopt_draft(
+                project_id,
+                source_key=body.source_key,
+                title=body.title,
+                note=body.note,
+                adopted_by=_actor_name(request),
+                session_id=body.session_id,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/projects/{project_id}/deliverables/adopted/{deliverable_id}/v{version}/preview")
+    def preview_adopted_deliverable(project_id: str, deliverable_id: str, version: int) -> dict[str, Any]:
+        try:
+            return deliverables.preview_adopted_report(project_id, deliverable_id, version)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/projects/{project_id}/deliverables/adopted/{deliverable_id}/v{version}/download")
+    def download_adopted_deliverable(project_id: str, deliverable_id: str, version: int) -> FileResponse:
+        try:
+            fp, dl_name = deliverables.get_adopted_primary_file(project_id, deliverable_id, version)
+            return FileResponse(fp, filename=dl_name)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/projects/{project_id}/deliverables/adopted/{deliverable_id}/v{version}/figures/{filename}")
+    def get_adopted_figure(project_id: str, deliverable_id: str, version: int, filename: str) -> FileResponse:
+        try:
+            fp = deliverables.get_adopted_figure(project_id, deliverable_id, version, filename)
+            return FileResponse(fp, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.delete("/api/projects/{project_id}/deliverables/adopted/{deliverable_id}/v{version}")
+    def delete_adopted_deliverable(project_id: str, deliverable_id: str, version: int) -> dict[str, Any]:
+        try:
+            return deliverables.delete_adopted_version(project_id, deliverable_id, version)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/report-status")
     def report_status(project_id: str) -> dict[str, Any]:

@@ -239,6 +239,13 @@ class KBStore:
                 )
         return doc_id
 
+    def delete_document_by_id(self, doc_id: str) -> bool:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM kb_chunks_fts WHERE doc_id=?", (doc_id,))
+            conn.execute("DELETE FROM kb_chunks WHERE doc_id=?", (doc_id,))
+            cur = conn.execute("DELETE FROM kb_documents WHERE doc_id=?", (doc_id,))
+            return cur.rowcount > 0
+
     def delete_missing_documents(self, kb_id: str, valid_rel_paths: set[str]) -> int:
         removed = 0
         with self._connect() as conn:

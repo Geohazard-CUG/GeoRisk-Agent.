@@ -85,17 +85,21 @@ function readBodyJson(req, maxBytes = 256 * 1024) {
   });
 }
 
-function proxyToTileServer(req, res, host, port, targetPath) {
+function proxyToTileServer(req, res, host, port, targetPath, actor = null) {
+  const fwdHeaders = { ...req.headers, host: `${host}:${port}` };
+  delete fwdHeaders["x-georisk-user"];
+  delete fwdHeaders["x-georisk-role"];
+  if (actor && actor.authenticated && actor.name) {
+    fwdHeaders["x-georisk-user"] = String(actor.name);
+    fwdHeaders["x-georisk-role"] = String(actor.role || "user");
+  }
   const upstream = http.request(
     {
       host,
       port,
       path: targetPath,
       method: req.method,
-      headers: {
-        ...req.headers,
-        host: `${host}:${port}`,
-      },
+      headers: fwdHeaders,
     },
     (upRes) => {
       const headers = { ...upRes.headers };
@@ -388,7 +392,98 @@ export async function apply(ctx, config = {}) {
 
   const dshHome = process.env.DSH_HOME || path.join(repoRoot, ".dsh");
   const sessionMetaPath = path.join(dshHome, "georisk-sessions-meta.json");
+  const manageUsersScript = path.join(repoRoot, "scripts", "manage-users.sh");
   const historyCache = new Map();
+  const actorCache = new Map();
+
+  function fetchLocalAuthEndpoint(req, authPath) {
+    return new Promise((resolve) => {
+      const port = req.socket?.localPort || Number(process.env.GEORISK_WEB_PORT || 18780);
+      const localReq = http.get(
+        {
+          host: "127.0.0.1",
+          port,
+          path: authPath,
+          timeout: 1500,
+          headers: {
+            cookie: req.headers.cookie || "",
+            accept: "application/json",
+          },
+        },
+        (localRes) => {
+          const chunks = [];
+          localRes.on("data", (c) => chunks.push(c));
+          localRes.on("end", () => {
+            try {
+              const json = JSON.parse(Buffer.concat(chunks).toString("utf-8") || "{}");
+              resolve({ status: localRes.statusCode || 500, data: json });
+            } catch {
+              resolve({ status: localRes.statusCode || 500, data: {} });
+            }
+          });
+        }
+      );
+      localReq.on("error", () => resolve({ status: 500, data: {} }));
+      localReq.on("timeout", () => {
+        localReq.destroy();
+        resolve({ status: 504, data: {} });
+      });
+    });
+  }
+
+  async function resolveActor(req, { bypassCache = false } = {}) {
+    const cookie = String(req.headers.cookie || "");
+    if (!cookie) return { authenticated: false, name: "", role: "user", disabled: false };
+    const key = crypto.createHash("sha256").update(cookie).digest("hex").slice(0, 24);
+    const now = Date.now();
+    if (!bypassCache) {
+      const hit = actorCache.get(key);
+      if (hit && now - hit.ts < 4000) return hit.actor;
+    }
+    const { status, data } = await fetchLocalAuthEndpoint(req, "/auth/status");
+    const actor =
+      status === 200 && data && data.authenticated
+        ? {
+            authenticated: true,
+            name: String(data.name || ""),
+            role: String(data.role || "user").toLowerCase(),
+            disabled: Boolean(data.disabled),
+          }
+        : { authenticated: false, name: "", role: "user", disabled: false };
+    if (actorCache.size > 200) actorCache.clear();
+    actorCache.set(key, { ts: now, actor });
+    return actor;
+  }
+
+  function runManageUsers(args, stdinText = null) {
+    return new Promise((resolve, reject) => {
+      const childProc = spawn(manageUsersScript, args, {
+        cwd: repoRoot,
+        env: { ...process.env, GEORISK_DSH_HOME: dshHome },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      let out = "";
+      let err = "";
+      childProc.stdout.on("data", (c) => { out += c.toString("utf-8"); });
+      childProc.stderr.on("data", (c) => { err += c.toString("utf-8"); });
+      childProc.on("error", reject);
+      childProc.on("close", (code) => {
+        if (code === 0) resolve({ stdout: out.trim(), stderr: err.trim() });
+        else reject(new Error((err || out || `退出码 ${code}`).trim()));
+      });
+      if (stdinText !== null) {
+        childProc.stdin.write(stdinText);
+      }
+      childProc.stdin.end();
+    });
+  }
+
+  function canAccessSession(actor, sessionId, allMeta) {
+    if (!actor || !actor.authenticated || actor.disabled) return false;
+    if (actor.role === "admin") return true;
+    const owner = allMeta?.[sessionId]?.owner;
+    return Boolean(owner && owner === actor.name);
+  }
 
   function findSessionLogFile(sessionId) {
     if (!sessionId || !/^[A-Za-z0-9._-]+$/.test(sessionId)) return null;
@@ -414,7 +509,16 @@ export async function apply(ctx, config = {}) {
       if (t === "user/message") {
         if (ed.synthetic || ed.internal || ed.source === "system") continue;
         if (ed.source && typeof ed.source === "object" && ed.source.kind && ed.source.kind !== "user") continue;
-        out.push({ type: t, data: { content: ed.content, source: ed.source } });
+        const cleanContent = Array.isArray(ed.content)
+          ? ed.content.map((b) =>
+              b && b.type === "text" && typeof b.text === "string"
+                ? { ...b, text: b.text.replace(/^\[\[GEORISK_PROJECT:[^\]]+\]\]\s*/g, "") }
+                : b
+            )
+          : typeof ed.content === "string"
+          ? ed.content.replace(/^\[\[GEORISK_PROJECT:[^\]]+\]\]\s*/g, "")
+          : ed.content;
+        out.push({ type: t, data: { content: cleanContent, source: ed.source } });
       } else if (t === "tool/call") {
         const tn = ed.name || ed.toolCall?.name;
         if (tn) out.push({ type: t, data: { name: tn } });
@@ -545,14 +649,15 @@ export async function apply(ctx, config = {}) {
           return;
         }
 
-        // Proxy Python georisk_core spatial & KB HTTP API
+        // Proxy Python georisk_core spatial & KB HTTP API with verified actor headers
         if (pathname.startsWith("/georisk/api/")) {
+          const actor = await resolveActor(req);
           const upstreamPath = pathname.slice("/georisk".length) + (parsed.search || "");
-          proxyToTileServer(req, res, tileHost, tilePort, upstreamPath);
+          proxyToTileServer(req, res, tileHost, tilePort, upstreamPath, actor);
           return;
         }
 
-        // In-process DSH Harness Session & Model Bridge
+        // In-process DSH Harness Session, Admin & Model Bridge
         if (pathname.startsWith("/georisk/dsh/")) {
           const sub = pathname.slice("/georisk/dsh".length);
           const ac = new AbortController();
@@ -563,6 +668,12 @@ export async function apply(ctx, config = {}) {
           });
 
           try {
+            const actor = await resolveActor(req, { bypassCache: sub.startsWith("/admin/") || sub === "/config" });
+            if (!actor.authenticated || actor.disabled) {
+              sendJson(res, 401, { error: "unauthorized", message: "请先登录" });
+              return;
+            }
+
             if (sub === "/models" && req.method === "GET") {
               const catalog = await ctx.sessionController.modelCatalog();
               sendJson(res, 200, {
@@ -570,11 +681,16 @@ export async function apply(ctx, config = {}) {
                 hasDeepSeekKey: Boolean(process.env.DEEPSEEK_API_KEY),
                 hasVlmKey: Boolean(process.env.GEORISK_VLM_API_KEY && process.env.GEORISK_VLM_BASE_URL),
                 vlmModel: process.env.GEORISK_VLM_MODEL || "qwen-vl-max",
+                canEditConfig: actor.role === "admin",
               });
               return;
             }
 
             if (sub === "/config" && req.method === "POST") {
+              if (actor.role !== "admin") {
+                sendJson(res, 403, { error: "forbidden", message: "仅管理员可修改全局模型与视觉配置" });
+                return;
+              }
               const body = await readBodyJson(req);
               const envUpdates = {};
               const creds = ctx.get?.("credentials");
@@ -616,8 +732,126 @@ export async function apply(ctx, config = {}) {
               return;
             }
 
+            // ===== ADMIN USER MANAGEMENT (admin-only, backed by official dsh-auth-gate) =====
+            if (sub === "/admin/users" && req.method === "GET") {
+              if (actor.role !== "admin") {
+                sendJson(res, 403, { error: "forbidden", message: "仅管理员可查看用户列表" });
+                return;
+              }
+              const upstream = await fetchLocalAuthEndpoint(req, "/auth/users");
+              sendJson(res, upstream.status, upstream.data);
+              return;
+            }
+
+            if (sub === "/admin/users" && req.method === "POST") {
+              if (actor.role !== "admin") {
+                sendJson(res, 403, { error: "forbidden", message: "仅管理员可创建用户" });
+                return;
+              }
+              const body = await readBodyJson(req);
+              const username = String(body.username || "").trim();
+              const password = String(body.password || "");
+              const role = body.role === "admin" ? "admin" : "user";
+              if (!/^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/.test(username)) {
+                sendJson(res, 400, { error: "invalid_username", message: "账号仅允许字母/数字/._-，长度 2~32 位" });
+                return;
+              }
+              if (password.length < 14) {
+                sendJson(res, 400, { error: "weak_password", message: "密码需至少 14 位，并包含大写、小写、数字与符号" });
+                return;
+              }
+              try {
+                const args = ["user", "add", username, "--password-stdin"];
+                if (role === "admin") args.push("--admin");
+                await runManageUsers(args, `${password}\n`);
+                actorCache.clear();
+                sendJson(res, 200, { ok: true, username, role });
+              } catch (err) {
+                sendJson(res, 400, { error: "create_user_failed", message: err.message });
+              }
+              return;
+            }
+
+            const roleMatch = sub.match(/^\/admin\/users\/([^/]+)\/role$/);
+            if (roleMatch && req.method === "POST") {
+              if (actor.role !== "admin") {
+                sendJson(res, 403, { error: "forbidden", message: "仅管理员可调整角色" });
+                return;
+              }
+              const target = decodeURIComponent(roleMatch[1]);
+              const body = await readBodyJson(req);
+              const nextRole = body.role === "admin" ? "admin" : "user";
+              if (target === actor.name && nextRole !== "admin") {
+                sendJson(res, 400, { error: "self_demote_blocked", message: "不能撤销当前登录管理员自身的权限" });
+                return;
+              }
+              try {
+                await runManageUsers(["user", "role", target, nextRole]);
+                actorCache.clear();
+                sendJson(res, 200, { ok: true, username: target, role: nextRole });
+              } catch (err) {
+                sendJson(res, 400, { error: "role_update_failed", message: err.message });
+              }
+              return;
+            }
+
+            const statusMatch = sub.match(/^\/admin\/users\/([^/]+)\/status$/);
+            if (statusMatch && req.method === "POST") {
+              if (actor.role !== "admin") {
+                sendJson(res, 403, { error: "forbidden", message: "仅管理员可启停账号" });
+                return;
+              }
+              const target = decodeURIComponent(statusMatch[1]);
+              const body = await readBodyJson(req);
+              const disabled = Boolean(body.disabled);
+              if (target === actor.name && disabled) {
+                sendJson(res, 400, { error: "self_disable_blocked", message: "不能禁用当前正在使用的管理员账号" });
+                return;
+              }
+              try {
+                await runManageUsers(["user", disabled ? "disable" : "enable", target]);
+                actorCache.clear();
+                sendJson(res, 200, { ok: true, username: target, disabled });
+              } catch (err) {
+                sendJson(res, 400, { error: "status_update_failed", message: err.message });
+              }
+              return;
+            }
+
+            const pwdMatch = sub.match(/^\/admin\/users\/([^/]+)\/password$/);
+            if (pwdMatch && req.method === "POST") {
+              if (actor.role !== "admin") {
+                sendJson(res, 403, { error: "forbidden", message: "仅管理员可重置他人密码" });
+                return;
+              }
+              const target = decodeURIComponent(pwdMatch[1]);
+              const body = await readBodyJson(req);
+              const password = String(body.password || "");
+              if (target === actor.name) {
+                sendJson(res, 400, { error: "use_self_password", message: "修改本人密码请使用左下角「修改登录密码」" });
+                return;
+              }
+              if (password.length < 14) {
+                sendJson(res, 400, { error: "weak_password", message: "新密码需至少 14 位，并包含大写、小写、数字与符号" });
+                return;
+              }
+              try {
+                await runManageUsers(["user", "passwd", target, "--password-stdin"], `${password}\n`);
+                actorCache.clear();
+                sendJson(res, 200, { ok: true, username: target });
+              } catch (err) {
+                sendJson(res, 400, { error: "reset_password_failed", message: err.message });
+              }
+              return;
+            }
+
             if (sub === "/session-meta" && req.method === "GET") {
-              sendJson(res, 200, { meta: readSessionMeta() });
+              const all = readSessionMeta();
+              const visible = {};
+              for (const [sid, entry] of Object.entries(all)) {
+                if (actor.role === "admin" || entry.owner === actor.name) visible[sid] = entry;
+              }
+              sendJson(res, 200, { meta: visible });
               return;
             }
 
@@ -630,8 +864,13 @@ export async function apply(ctx, config = {}) {
               }
               const all = readSessionMeta();
               const prev = all[sid] || {};
+              if (prev.owner && prev.owner !== actor.name && actor.role !== "admin") {
+                sendJson(res, 403, { error: "forbidden", message: "无权修改其他成员的会话" });
+                return;
+              }
               all[sid] = {
                 ...prev,
+                owner: prev.owner || actor.name,
                 ...(typeof body.title === "string" ? { title: body.title.slice(0, 80) } : {}),
                 ...(typeof body.projectId === "string" ? { projectId: body.projectId } : {}),
                 ...(typeof body.dot === "string" ? { dot: body.dot } : {}),
@@ -646,14 +885,43 @@ export async function apply(ctx, config = {}) {
             }
 
             if (sub === "/sessions" && req.method === "GET") {
+              const scope = parsed.searchParams.get("scope") === "all" && actor.role === "admin" ? "all" : "mine";
               const list = await ctx.sessionController.list({}, ac.signal);
-              sendJson(res, 200, { ...list, meta: readSessionMeta() });
+              const allMeta = readSessionMeta();
+              const rawItems = list.sessions || list.items || [];
+              const filtered = rawItems.filter((item) => {
+                const sid = item.sessionId || item.id;
+                const m = allMeta[sid] || {};
+                if (m.hidden) return false;
+                if (scope === "all") return true;
+                if (m.owner) return m.owner === actor.name;
+                // Legacy unowned sessions stay visible only to admin
+                return actor.role === "admin";
+              });
+              const visibleMeta = {};
+              for (const item of filtered) {
+                const sid = item.sessionId || item.id;
+                if (allMeta[sid]) visibleMeta[sid] = allMeta[sid];
+              }
+              sendJson(res, 200, {
+                ...list,
+                sessions: filtered,
+                items: filtered,
+                meta: visibleMeta,
+                scope,
+                actor: { name: actor.name, role: actor.role },
+              });
               return;
             }
 
             const historyMatch = sub.match(/^\/sessions\/([^/]+)\/history$/);
             if (historyMatch && req.method === "GET") {
               const sessionId = decodeURIComponent(historyMatch[1]);
+              const allMeta = readSessionMeta();
+              if (!canAccessSession(actor, sessionId, allMeta)) {
+                sendJson(res, 403, { error: "forbidden", message: "无权查看该会话" });
+                return;
+              }
               const fastEvents = await readSessionHistoryFast(sessionId);
               if (fastEvents !== null) {
                 sendJson(res, 200, { sessionId, events: fastEvents, fast: true });
@@ -695,6 +963,17 @@ export async function apply(ctx, config = {}) {
                 cwd: repoRoot,
                 agentPreset: body.agentPreset || "georisk",
               });
+              const sid = created.sessionId || created.id;
+              if (sid) {
+                const all = readSessionMeta();
+                all[sid] = {
+                  ...(all[sid] || {}),
+                  owner: actor.name,
+                  projectId: typeof body.projectId === "string" ? body.projectId : "demo_zigui",
+                  updatedAt: Date.now(),
+                };
+                writeSessionMeta(all);
+              }
               sendJson(res, 200, created);
               return;
             }
@@ -702,12 +981,32 @@ export async function apply(ctx, config = {}) {
             const promptMatch = sub.match(/^\/sessions\/([^/]+)\/prompt$/);
             if (promptMatch && req.method === "POST") {
               const sessionId = decodeURIComponent(promptMatch[1]);
+              const allMeta = readSessionMeta();
+              if (!canAccessSession(actor, sessionId, allMeta)) {
+                sendJson(res, 403, { error: "forbidden", message: "无权操作该会话" });
+                return;
+              }
               const body = await readBodyJson(req);
-              const text = String(body.text || "").trim();
-              if (!text) {
+              const rawText = String(body.text || "").trim();
+              if (!rawText) {
                 sendJson(res, 400, { error: "empty_prompt", message: "请输入分析问题或指令" });
                 return;
               }
+              const projectId = typeof body.projectId === "string" && body.projectId.trim() ? body.projectId.trim() : "";
+              const projectName = typeof body.projectName === "string" && body.projectName.trim() ? body.projectName.trim() : projectId;
+              if (projectId && /^[A-Za-z0-9][A-Za-z0-9_-]{1,62}$/.test(projectId)) {
+                try {
+                  const activeFile = path.join(repoRoot, "data", "projects", ".active_project");
+                  if (fs.existsSync(path.join(repoRoot, "data", "projects", projectId))) {
+                    fs.writeFileSync(activeFile, projectId, "utf-8");
+                  }
+                } catch {
+                  // ignore best-effort active project sync
+                }
+              }
+              const text = projectId
+                ? `[[GEORISK_PROJECT:${projectId}|${projectName}]]\n${rawText}`
+                : rawText;
               const reqId = `gr_${crypto.randomUUID()}`;
               const receipt = await ctx.sessionController.prompt(
                 {
@@ -726,6 +1025,11 @@ export async function apply(ctx, config = {}) {
             const cancelMatch = sub.match(/^\/sessions\/([^/]+)\/cancel$/);
             if (cancelMatch && req.method === "POST") {
               const sessionId = decodeURIComponent(cancelMatch[1]);
+              const allMeta = readSessionMeta();
+              if (!canAccessSession(actor, sessionId, allMeta)) {
+                sendJson(res, 403, { error: "forbidden" });
+                return;
+              }
               const receipt = await ctx.sessionController.cancel({ sessionId });
               sendJson(res, 200, receipt);
               return;
@@ -733,6 +1037,12 @@ export async function apply(ctx, config = {}) {
 
             const streamMatch = sub.match(/^\/sessions\/([^/]+)\/stream$/);
             if (streamMatch && req.method === "GET") {
+              const streamSid = decodeURIComponent(streamMatch[1]);
+              const allMeta = readSessionMeta();
+              if (!canAccessSession(actor, streamSid, allMeta)) {
+                sendJson(res, 403, { error: "forbidden" });
+                return;
+              }
               const sessionId = decodeURIComponent(streamMatch[1]);
               res.writeHead(200, {
                 "Content-Type": "text/event-stream; charset=utf-8",
