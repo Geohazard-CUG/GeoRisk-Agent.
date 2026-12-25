@@ -63,27 +63,63 @@ def render_raster_to_overlay_png(
                 {"code": 5, "label": "极高易发", "color": "#f43f5e"},
             ]
         elif mode == "insar":
-            # Diverging palette: vivid crimson-orange subsidence, near-clear stable, sky uplift
-            v = np.clip(band / 45.0, -1.0, 1.0)
-            neg = valid & (v < -0.18)
-            pos = valid & (v > 0.18)
-            stable = valid & (~neg) & (~pos)
-            rgba[stable] = (45, 212, 191, 18)
-            intensity_neg = np.clip((-v[neg] - 0.18) / 0.82, 0.0, 1.0)
-            rgba[neg, 0] = (245 + 10 * intensity_neg).astype(np.uint8)
-            rgba[neg, 1] = (158 - 118 * intensity_neg).astype(np.uint8)
-            rgba[neg, 2] = (42 + 48 * intensity_neg).astype(np.uint8)
-            rgba[neg, 3] = (135 + 105 * intensity_neg).astype(np.uint8)
-            intensity_pos = np.clip((v[pos] - 0.18) / 0.82, 0.0, 1.0)
-            rgba[pos, 0] = 56
-            rgba[pos, 1] = (175 + 40 * intensity_pos).astype(np.uint8)
-            rgba[pos, 2] = 248
-            rgba[pos, 3] = (110 + 95 * intensity_pos).astype(np.uint8)
+            # Continuous Sentinel-1 SBAS-InSAR diverging palette (mm/yr):
+            # vivid crimson/orange subsidence -> emerald-teal stable -> sky-blue uplift
+            # Ensures continuous coherent field visibility inside both full-layer & X-Ray lens.
+            v = band
+            s_strong = valid & (v <= -22.0)
+            s_mod = valid & (v > -22.0) & (v <= -8.0)
+            s_mild = valid & (v > -8.0) & (v <= -3.0)
+            stable = valid & (v > -3.0) & (v < 3.0)
+            u_mild = valid & (v >= 3.0) & (v < 8.0)
+            u_strong = valid & (v >= 8.0)
+
+            # Stable coherent background: crisp translucent teal-emerald
+            t_st = np.clip((v[stable] + 3.0) / 6.0, 0.0, 1.0)
+            rgba[stable, 0] = (20 + 18 * t_st).astype(np.uint8)
+            rgba[stable, 1] = (176 + 26 * t_st).astype(np.uint8)
+            rgba[stable, 2] = (158 + 30 * t_st).astype(np.uint8)
+            rgba[stable, 3] = 112
+
+            # Mild creep (-8 ~ -3 mm/yr): lime-amber
+            t_m = np.clip((-v[s_mild] - 3.0) / 5.0, 0.0, 1.0)
+            rgba[s_mild, 0] = (120 + 125 * t_m).astype(np.uint8)
+            rgba[s_mild, 1] = (212 - 22 * t_m).astype(np.uint8)
+            rgba[s_mild, 2] = (72 - 44 * t_m).astype(np.uint8)
+            rgba[s_mild, 3] = (145 + 45 * t_m).astype(np.uint8)
+
+            # Moderate subsidence (-22 ~ -8 mm/yr): bright amber -> orange-red
+            t_md = np.clip((-v[s_mod] - 8.0) / 14.0, 0.0, 1.0)
+            rgba[s_mod, 0] = (248 + 7 * t_md).astype(np.uint8)
+            rgba[s_mod, 1] = (182 - 110 * t_md).astype(np.uint8)
+            rgba[s_mod, 2] = (28 + 38 * t_md).astype(np.uint8)
+            rgba[s_mod, 3] = (195 + 38 * t_md).astype(np.uint8)
+
+            # Strong subsidence (<= -22 mm/yr): vivid crimson-magenta hotspot
+            t_str = np.clip((-v[s_strong] - 22.0) / 25.0, 0.0, 1.0)
+            rgba[s_strong, 0] = (244 + 11 * t_str).astype(np.uint8)
+            rgba[s_strong, 1] = (63 - 45 * t_str).astype(np.uint8)
+            rgba[s_strong, 2] = (94 + 48 * t_str).astype(np.uint8)
+            rgba[s_strong, 3] = (232 + 20 * t_str).astype(np.uint8)
+
+            # Uplift (+3 ~ +8 mm/yr & >= +8 mm/yr): cyan -> azure
+            t_um = np.clip((v[u_mild] - 3.0) / 5.0, 0.0, 1.0)
+            rgba[u_mild, 0] = (46 + 10 * t_um).astype(np.uint8)
+            rgba[u_mild, 1] = (196 - 12 * t_um).astype(np.uint8)
+            rgba[u_mild, 2] = (224 + 24 * t_um).astype(np.uint8)
+            rgba[u_mild, 3] = (135 + 45 * t_um).astype(np.uint8)
+
+            t_us = np.clip((v[u_strong] - 8.0) / 12.0, 0.0, 1.0)
+            rgba[u_strong, 0] = (38 - 10 * t_us).astype(np.uint8)
+            rgba[u_strong, 1] = (165 - 40 * t_us).astype(np.uint8)
+            rgba[u_strong, 2] = 248
+            rgba[u_strong, 3] = (185 + 45 * t_us).astype(np.uint8)
+
             legend = [
-                {"label": "强沉降 (<-30 mm/yr)", "color": "#f43f5e"},
-                {"label": "中形变 (-15~-30)", "color": "#f97316"},
-                {"label": "基本稳定", "color": "#2dd4bf"},
-                {"label": "抬升 (>+15 mm/yr)", "color": "#38bdf8"},
+                {"label": "强沉降 (<-22 mm/yr)", "color": "#f43f5e"},
+                {"label": "中形变 (-8~-22)", "color": "#f97316"},
+                {"label": "基本稳定", "color": "#14b8a6"},
+                {"label": "抬升 (>+3 mm/yr)", "color": "#38bdf8"},
             ]
         else:
             # Continuous terrain / slope ramp

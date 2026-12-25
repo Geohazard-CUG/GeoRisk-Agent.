@@ -151,6 +151,39 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         meta, _, _ = _ensure_overlay(project_id, layer_id)
         return meta
 
+    @app.get("/api/projects/{project_id}/insar-grid")
+    def get_insar_grid(project_id: str) -> JSONResponse:
+        """Lightweight quantized InSAR LOS velocity grid (0.1 mm/yr units) for 60fps cursor readout."""
+        import numpy as np
+        import rasterio
+        from rasterio.warp import transform_bounds
+
+        pdir = store.project_dir(project_id)
+        src_path = pdir / "rasters" / "insar_los_vel.tif"
+        if not src_path.is_file():
+            raise HTTPException(status_code=404, detail="InSAR 栅格不存在")
+        with rasterio.open(src_path) as src:
+            arr = src.read(1).astype(np.float64)
+            h, w = arr.shape
+            b = src.bounds
+            wgs = (
+                transform_bounds(src.crs, "EPSG:4326", b.left, b.bottom, b.right, b.top)
+                if src.crs
+                else (b.left, b.bottom, b.right, b.top)
+            )
+            vals = np.where(np.isfinite(arr), np.round(arr * 10.0), -32768).astype(np.int16).ravel().tolist()
+        return JSONResponse(
+            content={
+                "bounds_wgs84": [round(float(x), 6) for x in wgs],
+                "width": w,
+                "height": h,
+                "scale": 0.1,
+                "nodata": -32768,
+                "values": vals,
+            },
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
+
     @app.get("/api/projects/{project_id}/chips/{filename}")
     def get_candidate_chip(project_id: str, filename: str) -> FileResponse:
         pdir = store.project_dir(project_id)
