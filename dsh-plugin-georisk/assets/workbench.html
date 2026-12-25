@@ -2182,8 +2182,11 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
     kb_ls: "查看文档目录",
     kb_search: "检索规范与资料",
     kb_read: "精读原文条款",
+    gis_list_projects: "查询研究区",
+    gis_create_project: "创建研究区",
     gis_list_layers: "检查空间图层",
     gis_joint_stats: "多图层空间统计",
+    risk_prepare_dataset: "检查评价因子",
     risk_run_susceptibility: "运行易发性评价模型",
     risk_generate_report: "生成 Word 评估报告",
     insar_detect_anomalies: "提取 InSAR 形变靶区",
@@ -4619,6 +4622,9 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
   S.loadSeq = 0;
   S.sseSid = null;
 
+  S.lastStreamEventAt = 0;
+  S.busyReconcileTimer = null;
+
   function ensureSse(sid){
     if(!sid) return;
     if(S.sse && S.sseSid === sid && S.sse.readyState !== 2) return;
@@ -4626,7 +4632,87 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
     S.sseSid = sid;
     S.sse = new EventSource(`${DSH}/sessions/${encodeURIComponent(sid)}/stream`);
     S.sse.onmessage = (e) => { try{ handleDshFrame(JSON.parse(e.data)); }catch{} };
+    S.sse.onerror = () => {
+      if(S.busy && S.sessionId === sid){
+        setTimeout(() => reconcileBusySession(sid), 1500);
+      }
+    };
   }
+
+  function isTurnFinishedInRecords(events){
+    if(!Array.isArray(events) || !events.length) return false;
+    let lastUserIdx = -1, lastAsstIdx = -1, lastTurnEndIdx = -1, lastTurnStartIdx = -1;
+    for(let i = 0; i < events.length; i++){
+      const ev = events[i];
+      const ed = ev?.data || ev || {};
+      if(ev?.type === "user/message" || ev?.type === "prompt/received"){
+        if(!ed.synthetic && !ed.internal && ed.source !== "system") lastUserIdx = i;
+      } else if(ev?.type === "turn/start"){
+        lastTurnStartIdx = i;
+        if(ed.content && !ed.synthetic && !ed.internal && ed.source !== "system") lastUserIdx = i;
+      } else if(ev?.type === "assistant/message"){
+        const txt = extractTextFromBlocks(ed.content || ed.message?.content);
+        if(txt) lastAsstIdx = i;
+      } else if(ev?.type === "turn/end" || ev?.type === "turn/error" || ev?.type === "agent/error"){
+        lastTurnEndIdx = i;
+      }
+    }
+    if(lastTurnEndIdx >= 0 && lastTurnEndIdx >= lastTurnStartIdx && lastTurnEndIdx > lastUserIdx) return true;
+    return lastAsstIdx > lastUserIdx && lastTurnStartIdx <= lastAsstIdx && (Date.now() - S.lastStreamEventAt > 12000);
+  }
+
+  async function reconcileBusySession(sid, prefetchedEvents = null){
+    if(!sid || !S.busy || S.sessionId !== sid) return;
+    try{
+      const events = Array.isArray(prefetchedEvents) ? prefetchedEvents : await fetchSessionHistory(sid, { force: true });
+      if(!S.busy || S.sessionId !== sid) return;
+      if(isTurnFinishedInRecords(events)){
+        setBusy(false);
+        S.streamingBubble = null; S.streamingText = ""; S.turnArtifacts = [];
+        renderSessionEvents(sid, events);
+        renderChatHeaderActions();
+        const curMeta = S.sessionMeta[sid] || {};
+        if(!curMeta.titleLocked && curMeta.titleSource !== "ai"){
+          autoRefineSessionTitle(sid, {});
+        }
+        pollEvents().catch(() => {});
+        refreshSessions(); refreshDeliverables(); refreshCostBadge();
+      }
+    }catch{}
+  }
+
+  function startBusyWatchdog(){
+    if(S.busyReconcileTimer) clearInterval(S.busyReconcileTimer);
+    S.busyReconcileTimer = setInterval(() => {
+      if(!S.busy || !S.sessionId){
+        clearInterval(S.busyReconcileTimer); S.busyReconcileTimer = null;
+        return;
+      }
+      if(Date.now() - (S.lastStreamEventAt || 0) >= 7000){
+        if(!S.sse || S.sse.readyState === 2) ensureSse(S.sessionId);
+        reconcileBusySession(S.sessionId);
+      }
+    }, 5000);
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if(!document.hidden && S.sessionId){
+      ensureSse(S.sessionId);
+      if(S.busy) reconcileBusySession(S.sessionId);
+    }
+  });
+  window.addEventListener("pageshow", () => {
+    if(S.sessionId){
+      ensureSse(S.sessionId);
+      if(S.busy) reconcileBusySession(S.sessionId);
+    }
+  });
+  window.addEventListener("online", () => {
+    if(S.sessionId){
+      ensureSse(S.sessionId);
+      if(S.busy) reconcileBusySession(S.sessionId);
+    }
+  });
 
   async function fetchSessionHistory(sid, { force = false } = {}){
     if(!force && S.sessionCache.has(sid)) return S.sessionCache.get(sid);
@@ -5491,7 +5577,12 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
     document.getElementById("sendIconStop").classList.toggle("hidden", !S.busy);
     btn.title = S.busy ? "停止生成" : "发送";
   }
-  function setBusy(v){ S.busy = v; syncSendButton(); }
+  function setBusy(v){
+    S.busy = v;
+    if(v){ S.lastStreamEventAt = Date.now(); startBusyWatchdog(); }
+    else if(S.busyReconcileTimer){ clearInterval(S.busyReconcileTimer); S.busyReconcileTimer = null; }
+    syncSendButton();
+  }
   cmdInput.addEventListener("input", () => { autoResizeInput(); syncSendButton(); });
 
   function ensureTurnBubble(){
@@ -5521,8 +5612,11 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
   function recordTurnTool(rawName, callId){
     const tname = String(rawName || "").replace(/^mcp__georisk__/, "").trim();
     if(!tname) return;
-    if(callId && S.seenToolIds.has(String(callId))) return;
-    if(callId) S.seenToolIds.add(String(callId));
+    if(callId){
+      const key = String(callId);
+      if(S.seenToolIds.has(key)) return;
+      S.seenToolIds.add(key);
+    }
     if(tname.includes("report") || tname.includes("susceptibility")) S.turnGeneratedReport = true;
     if(tname.includes("gis_") || tname.includes("insar_") || tname.includes("landslide_")) S.turnUsedMap = true;
     if(tname.startsWith("kb_")) S.turnUsedKb = true;
@@ -5629,6 +5723,11 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
   }
 
   function handleDshFrame(payload){
+    S.lastStreamEventAt = Date.now();
+    if(payload.kind === "snapshot" && Array.isArray(payload.records)){
+      if(S.busy && S.sessionId) reconcileBusySession(S.sessionId, payload.records);
+      return;
+    }
     if(payload.kind === "stream" && payload.frame){
       const f = payload.frame;
       if(f.type === "start"){ setBusy(true); ensureTurnBubble(); }
@@ -5637,8 +5736,12 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
         if(c.type === "text-delta" || c.type === "text_delta" || c.type === "text"){
           const piece = c.text || c.delta || "";
           if(piece){ S.streamingText += piece; renderTurnBubble(); }
-        } else if(c.type === "tool-call-delta" || c.type === "tool_use" || c.type === "tool_call"){
+        } else if(c.type === "tool_use" || c.type === "tool_call"){
           if(c.name) recordTurnTool(c.name, c.id || c.toolCallId);
+        } else if(c.type === "tool-call-delta"){
+          // Only count once per distinct callId; skip arg-chunk deltas without callId to avoid inflating step counts
+          const cid = c.id || c.toolCallId;
+          if(c.name && cid) recordTurnTool(c.name, cid);
         }
       } else if(f.type === "end"){ if(S.streamingText) renderTurnBubble(); pollEvents(); }
       return;
