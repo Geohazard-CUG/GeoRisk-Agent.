@@ -1,9 +1,9 @@
-# Landslide AI Agent
+# 滑坡风险评价智能体
 
-一个基于 DeepSeek、QGIS MCP 和本地机器学习模块的滑坡易发性 ChatGeoAI
-工作流。用户可以用自然语言发起任务，系统完成数据检查、样本构建、空间
-交叉验证、概率校准、模型训练、整区预测、五级分类、评价图表和 QGIS
-专题图导出。
+一个基于 DeepSeek、QGIS MCP 和本地机器学习模块的滑坡风险评价智能体。
+用户可以用自然语言发起任务，系统完成数据检查、样本构建、空间
+交叉验证、概率校准、模型训练、整区预测、五级分类和评价图表；
+专题图统一在 QGIS“布局预览/出图设计器”中制作和导出。
 
 项目同时保留两种输入方式：
 
@@ -20,10 +20,13 @@
 - 对随机森林等分类模型进行先验加权 Platt 概率校准。
 - 输出连续发生概率栅格和五级易发性分类栅格。
 - 生成 ROC、PR、可靠性曲线、Brier Score、ECE 和特征重要性图表。
-- 通过 QGIS MCP 向现有工程加载图层、设置样式、创建版面并导出地图。
+- 通过 QGIS“布局预览/出图设计器”配置打印布局并导出专题图。
 - 对当前或指定 QGIS 栅格执行绿→红五级离散渲染。
-- 支持任意数量的制图叠加图层，不需要为每种数据新增一个工具。
 - 支持随机森林、逻辑回归和可选的 XGBoost。
+- 每次准备工程数据集时，自动在项目 `input/因子映射.xlsx` 预填当前文件夹的实际文件；支持标准因子、`custom` 自定义因子和 `ignore` 忽略，修改保存后重新读取。
+- 支持在制图完成后按需统计灾害点并输出统计表、统计图和叠加专题图；没有灾害点时明确提示，不生成零统计。
+- 回答按“当前系统成果 → geopaper 本地知识库 → Tavily 联网检索”的顺序取用资料并保留可信来源链接。
+- 对话中的外部工程数据文件夹只会触发“命名 → 新建并切换项目 → 准备工程数据集”，不会直接污染当前项目。
 - 预留实例分割模型接口。
 
 ## 系统架构
@@ -79,9 +82,6 @@ Landslide_AI_Agent/
 │   ├── visualization.py
 │   ├── mapping.py
 │   ├── map_catalog.py
-│   ├── map_specs.py
-│   ├── map_styles.py
-│   ├── map_cli.py
 │   └── models/
 └── tests/
 ```
@@ -123,10 +123,12 @@ D:\QGIS_AI\Projects\<项目名>\
 在 QGIS 插件中点击顶部的“项目”按钮，或“配置 → 研究项目管理...”：
 
 - “新建项目”会创建上述目录，可复制一个已有的 `standard/formal` 数据
-  目录；也可以建立空白项目，再通过“准备当前项目数据”把标准化结果直接
+  目录；也可以建立空白项目，再通过“准备工程数据集”把标准化结果直接
   写入项目的 `data/standard/formal`。
 - “打开项目”列出最近项目和 `Projects/` 中扫描到的项目，也可选择任意
   含有效 `project.json` 的文件夹。
+- “移除所选项目”只从可见列表移除记录，不删除项目文件夹；以后从
+  “打开其他项目...”重新打开即可恢复。
 
 一个 agent 进程始终只绑定一个项目。插件切换项目时会检查 QGIS 未保存
 修改并询问是否写入当前项目的 `project.qgz`，随后打开目标项目的
@@ -209,6 +211,10 @@ QGIS_MCP_REPO=https://github.com/nkarasiak/qgis-mcp/archive/refs/heads/main.zip
 # 可选：geopaper 知识库只读服务（默认值如下）
 GEOPAPER_KNOWLEDGE_URL=http://127.0.0.1:5000
 # GEOPAPER_KNOWLEDGE_TIMEOUT=10
+
+# 可选：系统成果和本地知识库均无答案时用于联网检索
+TAVILY_API_KEY=your_tavily_api_key
+# TAVILY_TIMEOUT=15
 ```
 
 不要把真实 API Key 提交到 Git。
@@ -267,7 +273,6 @@ QGIS + DeepSeek 智能体启动成功！
 list_available_models
 list_mappable_layers
 run_susceptibility_workflow
-export_susceptibility_layout
 render_qgis_raster
 execute_qgis_python
 ```
@@ -336,28 +341,61 @@ GEOPAPER_KNOWLEDGE_TIMEOUT=10
 ```text
 请调用 run_susceptibility_workflow，使用 random_forest 完成滑坡易发性分析，
 进行空间交叉验证和发生概率校准，使用 quantile 生成五级分类，
-生成评价图表并在 QGIS 中导出专题图。
+并生成评价图表。
 ```
 
-## 准备当前项目数据
+## 准备工程数据集
 
 独立项目如果没有在创建时复制标准化数据，可在该项目的“功能 → 快速任务
-→ 准备当前项目数据...”中准备一次，输出固定为项目的
+→ 准备工程数据集...”中准备一次，输出固定为项目的
 `data/standard/formal/`。空白目录会自动启用，已有数据时不会覆盖。
 
 如果项目还没有统一网格，在 QGIS 助手的“功能 → 快速任务 →
-准备当前项目数据...”中直接选择保存原始数据的文件夹：
+准备工程数据集...”中选择**工程数据文件夹**。系统会自动生成或复用当前
+项目内的 `input/因子映射.xlsx`，直接列出该文件夹顶层的实际文件：
 
-1. 系统只扫描当前层，按大小写容错的标准文件名自动识别因子；
+1. 已按标准文件名识别的文件自动填好标准因子代码；
+2. 未识别或疑似错拼的文件以黄色标记，等待填写标准因子代码、`custom` 或
+   `ignore`；
+3. 重复映射的文件以橙色标记，必须只保留一个，或把另一个改为自定义因子/
+   忽略；
+4. 已有项目映射表默认直接复用，不覆盖用户修改；只有点击“重新生成...”
+   并确认后才按当前文件夹重新预填。
+
+点击“打开映射表”可用 Excel/WPS 编辑并保存；回到窗口点击“重新读取”，
+系统会重新校验并刷新状态。全部识别且核心因子齐全时可直接开始；仍有
+待处理、错误、重复或缺少核心因子时会明确列出并阻止开始。映射表只解释
+实际栅格文件的对应关系，不会把表格本身作为因子：
+
+1. 系统只扫描该文件夹顶层，不递归子目录；
 2. 核心因子为滑坡标签、高程和坡度，三者必须同时存在；滑坡标签接受
    `landslide_locations.tif`、`landslide_label.tif` 和
    `landslide_locations.shp`；
 3. 其余标准因子可缺失；错拼只显示疑似建议，不静默改名，同一因子有
    多个候选文件时由用户确认保留项；
-4. 未定义栅格可填写自定义名称，并选择连续型（默认）或分类型；标准因子
-   的类型由因子角色固定，界面会显示其实际处理类型。土地利用、岩性按
+4. 未定义栅格可在映射表中改为 `custom`，填写自定义名称并选择连续型
+   （默认）或分类型；标准因子的类型由因子角色固定。土地利用、岩性按
    分类型处理，坡向自动区分角度编码与连续值；
 5. 目标网格默认优先采用高程，其次坡度，也可在高级选项覆盖。
+
+主窗口不再显示大表格；“目标网格、水系、行政边界和灾害点数据”收在
+“更多选项...”中。项目自动生成的映射表包含“因子映射”“填写说明”“检查
+摘要”三张工作表，因此不需要另外维护一份固定的样例 Excel。
+
+同一窗口还可选择可选的灾害点 `landslide_point.shp`，或由系统自动发现
+数据文件夹顶层同名点文件。点数据会复制到当前项目 `input/`；若已有不同
+点文件则拒绝覆盖。制图过程不会自动统计灾害点，只有在制图完成后用户明确
+要求“查看灾害点统计情况”时才调用。它读取最新
+`prediction/susceptibility_class.tif`，输出
+`landslide_point_statistics.csv/json/png` 和 `landslide_point_map.png`；
+没有灾害点时不生成零统计。示例目录中的 `landslide_point.shp` 是从滑坡
+标签 `label=1` 像元派生的合成功能演示点，不是实地调查数据。
+
+在对话中输入“把桌面上的某工程数据文件夹，作为新研究区数据输入，项目命名
+为……”时，插件会先要求确认名称，新建并切换到新项目，再打开以该目录为
+数据源的数据准备窗口，并在新项目中自动生成 `input/因子映射.xlsx`。若在
+数据准备窗口选择了当前项目外且未授权的文件夹，也会转入同一新建项目流程。
+外部目录只记录为新项目的授权源数据，不会绑到当前项目。
 
 滑坡标签栅格必须为 0/1 单波段栅格；Shapefile 标签按要素覆盖范围栅格化
 为 1，其余网格为 0。土地利用
@@ -394,6 +432,7 @@ GEOPAPER_KNOWLEDGE_TIMEOUT=10
       "type": "categorical"
     }
   ],
+  "landslide_point_path": "原始数据/landslide_point.shp",
   "output_dir": "data/standard/formal"
 }
 ```
@@ -423,8 +462,8 @@ yes
 ├── reports/
 │   ├── classification_area_statistics.csv
 │   ├── model_metrics.csv
-│   └── evaluation_summary.json
-└── qgis_maps/
+│   ├── evaluation_summary.json
+│   └── report_layout.png
 ```
 
 省略 `output_root` 时，每次运行都会在项目 `output/` 下生成形如
@@ -563,72 +602,15 @@ Brier Score、Log Loss 和 ECE。多模型报告写入：
 .tiff
 ```
 
-先扫描目录：
+可先扫描目录：
 
 ```text
 请调用 list_mappable_layers 扫描 input 目录。
 ```
 
-加载多个叠加图层时使用统一的 `overlays` 数组。相对路径按当前项目根
-解析，例如 `input/river.shp` 指 `<项目>/input/river.shp`：
-
-```json
-[
-  {
-    "source": "input/river.shp",
-    "name": "水系",
-    "style": "water",
-    "opacity": 0.88,
-    "z_order": 20,
-    "show_in_legend": true
-  },
-  {
-    "source": "input/road.shp",
-    "name": "道路",
-    "style": "road",
-    "opacity": 0.9,
-    "z_order": 30,
-    "show_in_legend": true
-  }
-]
-```
-
-内置样式：
-
-```text
-water
-river_line
-boundary
-road
-landslide_point
-context
-raster_gray
-hillshade
-raster_pseudocolor
-```
-
-自定义样式示例：
-
-```json
-{
-  "source": "input/other_layer.gpkg",
-  "name": "其他图层",
-  "style": {
-    "geometry": "polygon",
-    "fill_color": "#7EC8E3",
-    "outline_color": "#1F6F9F",
-    "line_width": 0.5,
-    "opacity": 0.8
-  },
-  "extra": {
-    "layer_name": "actual_gpkg_layer_name"
-  }
-}
-```
-
-每个图层保留原始 CRS，QGIS 会动态转换到项目 CRS。当前制图基线为
-EPSG:4547。新增业务图层通常只需要新增配置项或样式预设，不需要新增
-Agent 工具。
+使用“功能 → 地图与成果 → 图层管理（加载/移除）...”将数据加入当前工程。
+图层保留原始 CRS，QGIS 会动态转换到项目 CRS；设置样式和叠放顺序后，
+在“布局预览”中生成或刷新专题图即可。系统不再提供旧版自动叠加制图入口。
 
 ## QGIS 栅格分级渲染
 
@@ -680,7 +662,8 @@ QGIS 插件面板中的“出图设计器”提供可视化布局配置：
 
 点击“生成并打开布局设计器”后，系统会创建 QGIS 打印布局并打开原生
 布局设计器。可继续拖拽元素、调整字体、添加图片或指北针、修改图例，
-最后从 QGIS 原生设计器导出 PNG、PDF、SVG 等成果。
+最后导出 PNG、PDF、SVG 等成果。生成评价报告或风险简报时，当前布局会
+自动导出为成果目录下的 `reports/report_layout.png`，并作为报告配图。
 
 所有布局参数保存在 QGIS 设置中，下次打开时自动恢复。
 
@@ -734,40 +717,6 @@ QGIS 加载插件后会自动显示完整工作台：左侧是智能体，右侧
 
 执行结果会返回代码、目的、超时、检查点和 QGIS Python 控制台输出。工程
 不会自动保存。
-
-## 经纬网
-
-版面默认添加 EPSG:4326 经纬网，地图和栅格仍使用 EPSG:4547：
-
-```json
-{
-  "enabled": true,
-  "crs": "EPSG:4326",
-  "interval_x": 0.1,
-  "interval_y": 0.1,
-  "precision": 2,
-  "line_color": "#6B7280",
-  "line_width": 0.2,
-  "opacity": 0.42,
-  "text_color": "#374151",
-  "font_size": 7
-}
-```
-
-经纬度标注位于地图框外侧，经度显示在上、下边框，纬度显示在左、右边框。
-可以通过传入 `{"enabled": false}` 关闭经纬网，或者调整间隔、精度和颜色。
-
-## 命令行叠加制图
-
-```powershell
-uv run python -m landslide_ai_agent.map_cli `
-  --project "D:\QGIS_AI\Projects\秭归" `
-  --overlay-json '{"source":"input/river.shp","name":"水系","style":"water"}'
-```
-
-`--project` 与 `--output-root` 必须二选一：前者使用项目最新完成的易发性
-成果，并把相对图层路径解析到该项目内；后者用于指定某一次已完成的分析
-成果目录，此时叠加图层应传绝对路径。多个图层可重复传入 `--overlay-json`。
 
 ## 测试
 
@@ -868,6 +817,11 @@ $env:PROJ_DATA = $env:PROJ_LIB
   只有删除用户数据、清空要素/字段/图层/布局或重置工程等操作需要输入
   `yes` 确认。
 - 原始 `.prj` 不会被强制改写。
+- 外部原始数据文件夹不能直接作为已有项目的输入；只能通过插件命名、新建并
+  切换项目后作为新项目授权源。准备工程数据集不会移动或改写原目录。
+- 联网检索位于当前系统结果和 geopaper 之后；包含 Windows/UNC 本地路径或
+  `file://` 的查询会在联网前被拦截。Tavily Key 只存本机 `.env`，不进入
+  聊天、日志、成果或 Git。
 
 ## 当前限制
 

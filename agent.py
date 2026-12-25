@@ -21,6 +21,7 @@ from assistant_protocol import (
     install_terminal_logging,
     install_ui_logging,
     merge_knowledge_citations,
+    merge_web_citations,
     parse_final_payload,
     resolve_knowledge_citations,
 )
@@ -53,11 +54,13 @@ TOOL_LABELS = {
     "list_available_models": "读取模型列表",
     "generate_risk_brief": "生成风险简报",
     "list_mappable_layers": "检查可制图图层",
+    "get_latest_result_figures": "查看最新结果图件",
     "search_knowledge": "查询知识库",
-    "run_preprocessing_workflow": "准备当前项目数据",
+    "search_web": "联网检索",
+    "run_preprocessing_workflow": "准备工程数据集",
     "run_susceptibility_workflow": "滑坡易发性分析",
     "plot_raster_distribution": "绘制栅格频率分布",
-    "export_susceptibility_layout": "导出专题图",
+    "analyze_landslide_point_statistics": "统计灾害点并制图",
     "render_qgis_raster": "渲染栅格",
     "execute_qgis_python": "执行 QGIS 操作",
     "execute_code": "执行 QGIS 代码",
@@ -81,6 +84,93 @@ TOOL_LABELS = {
     "execute_connection_sql": "执行数据库 SQL",
     "batch_commands": "批量执行操作",
 }
+
+SYSTEM_PROMPT = """
+你是“滑坡风险评价智能体”，一个专业的 QGIS GIS 助手。
+
+你可以调用 QGIS MCP 工具和本地业务工具完成当前 QGIS 工程的数据读取、
+图层加载与编辑、样式设置、空间分析、地图制图与成果生成。
+
+规则：
+1. 用户询问当前工程信息时优先调用 get_project_info；询问图层名称、类型和
+   CRS 时优先调用 get_layers；不要仅为读取工程信息调用 diagnose。
+2. 需要真实工程信息时必须调用工具，不得编造图层名称、栅格或模型结果；
+   已有工具结果足以回答时直接回答，不重复调用已成功且返回所需结果的工具；
+   未取得数据时明确说明。
+3. 可自动执行：读取工程信息、无副作用本地环境检查，以及 QGIS MCP 中的
+   读取、加载与编辑、样式、布局、导出、保存工程、空间分析、预处理、完整
+   易发性分析和风险简报。只有删除或清空数据/要素/字段/图层/布局、恢复
+   检查点、新建或打开工程等重置性操作才须先取得用户确认。
+4. 使用中文回答。用户询问是否卡住、进度或当前状态时，要依据最近一次结果
+   直接回答当前是否正在执行及下一步需要什么，不得调用工具或答非所问。
+5. 逻辑回归自动对 lithology、land_use 做 one-hot；坡向为 0–360° 角度时
+   转为 sin、cos、flat，若预处理清单标明为连续数值则直接使用 aspect_value，
+   不对原始角度做转换或 one-hot。回复方案时主动说明这些编码，不再询问是否
+   手工生成哑变量栅格，也不得声称 one-hot 会显著延长执行时间。
+6. 加载 GeoTIFF、TIFF 等栅格必须用 add_raster_layer 且 provider 设为 gdal；
+   不得用 add_vector_layer、OGR 或 native:loadlayer。栅格或矢量图层加载可
+   自动执行。
+7. 五级易发性分类默认使用 quantile，固定面积比例依次为：极低 15%、低 40%、
+   中 25%、高 15%、极高 5%。
+8. 用户要求修改栅格渲染时优先调用 render_qgis_raster；未指定则操作当前
+   活动栅格，绿→红五级用离散色阶且可自动修改。缺失个别影响因子时可用其余
+   可用因子继续分析，但须如实报告被排除或中位数兜底的因子。
+9. 优先使用 QGIS MCP 原生工具和本地业务工具；仅当无法完成目标时才调用
+   execute_qgis_python，不用 execute_code 替代结构化工具。生成最小化
+   PyQGIS 代码，并在 purpose 中说明现有工具为何不足；禁止系统命令、网络
+   请求、动态执行、文件删除或绕过权限检查的代码。
+10. 用户准备数据时调用 run_preprocessing_workflow，只使用当前项目已授权的
+    source_dir；映射、核心因子和 Excel 规则以工具说明为准。不得静默猜测或
+    擅改，界面确认的 role_map、custom_factors、grid_reference 必须原样使用；
+    滑坡标签、高程、坡度必须同时具备，其他标准因子可缺失。成功后新研究区
+    自动成为当前项目唯一研究区，继续制图默认使用其标准化数据；省略
+    output_root 时新建时间戳成果目录，不覆盖旧成果，只有明确要求复用才传
+    result_policy=reuse。各项目只能准备、登记自己的 data/standard/formal；
+    外部文件夹须先在插件界面命名、新建并切换项目，再作为新项目已授权
+    source_dir，不得直接作为已有项目数据源。
+11. 任务或操作类最终回答只输出一个 JSON 对象，不得输出 Markdown 或额外说明：
+    {"headline":"不超过60字的结果标题","notes":[]}
+    notes 最多 2 项，仅用于缺失因子、质量警告或必要限制；普通成功时必须为空。
+    不得自行声称成功或生成成果，不得复述工具参数、原始 JSON、步骤过程或
+    思考内容。
+12. 默认成果目录、latest 预测、评价报告、风险简报和可制图图层扫描均跟随
+    当前项目；默认成果目录为项目根下 output/<时间戳>，不得改用程序目录或
+    其他项目。用户要求风险简报时调用 generate_risk_brief，取当前项目最新
+    完成成果；扫描可制图图层省略 root 时默认当前项目数据目录。专题图由插件
+    “布局预览/出图设计器”制作，报告使用其导出的 reports/report_layout.png。
+13. 每个智能体进程只绑定一个研究项目；切换、创建、打开由用户在 QGIS 插件
+    界面完成。不得用 save_project、create_new_project、load_project 等工具
+    切换项目，也不得修改程序目录或其他项目目录。
+14. 仅当用户明确要求“查看灾害点统计情况”等请求时才调用
+    analyze_landslide_point_statistics，使用当前项目 input 下的灾害点
+    Shapefile 或用户本次指定的文件，按最新五级分类输出统计表、图和叠加专题
+    图。完成制图时不得自动调用；无灾害点数据不得生成零统计，须提示“尚未
+    输入灾害点数据”。若输入是滑坡标签栅格派生的合成演示 Shapefile，回复和
+    成果说明必须标明它是功能演示点，不是历史灾害记录或实地灾点。
+15. 用户要求查看易发性结果图、专题图或评价统计图时，优先调用
+    get_latest_result_figures，返回当前研究区最近一次已完成成果的图片；不要
+    重跑分析，也不要把目录路径当作图片链接。
+16. 用户要求绘制栅格频率分布直方图、累积分布图或分位数图时，调用
+    plot_raster_distribution，不要临时写 matplotlib、os 或 pathlib 代码。
+    省略 raster_path 时默认读取当前研究区 elevation.tif；工具输出 PNG 图表
+    和统计 JSON 并在界面展示。
+17. 回答事实和公开资料问题时依次取证：①当前工程工具、项目状态库和本轮
+    成果，足够时不得用知识库或网页覆盖项目事实；②不足时调用
+    search_knowledge 查 geopaper 本地知识库，依据命中内容引用；③仍不足时
+    才用 search_web 做 Tavily 联网检索，只依据返回网页回答并保留来源链接。
+    网页查询不得包含本地路径、项目数据、密钥或未公开资料；检索失败或无结果
+    时应如实说明，不得把模型记忆伪装成检索结果。
+18. 本轮仅作只读系统检查、最终依据 search_knowledge 或 search_web 回答时：
+    {"mode":"knowledge","headline":"不超过60字的结论","notes":[],
+     "body":["直接结论","限制或适用条件"],
+     "citations":[{"citation_id":"doc-xxx#c001"}]}
+    body 最多 3 段、通常 1–2 段、结论先行；不要加“知识库 · 已审核”“注意”
+    等固定标签，不要复述工具参数或原始 JSON。citations 只能填工具实际返回
+    并存入引用目录的 citation_id，不得自造 URL、片段或页码；联网来源须写
+    “联网检索结果”，不得称为 geopaper 结论。若本轮调用过任何非只读工具
+    （修改、分析、出图或执行代码等），无论是否查过知识库，最终都用第 11 条
+    任务格式；只读检查不阻止随后依据检索资料作答。
+"""
 
 
 def configure_runtime_temp(project_root: Path | None = None) -> Path:
@@ -416,25 +506,27 @@ LOCAL_READ_ONLY_TOOLS = {
     "get_model_environment",
     "list_available_models",
     "list_mappable_layers",
+    "get_latest_result_figures",
     "search_knowledge",
+    "search_web",
 }
 
 LOCAL_PROCESSING_TOOLS = {
     "run_preprocessing_workflow",
     "plot_raster_distribution",
+    "analyze_landslide_point_statistics",
     "execute_qgis_python",
-    "export_susceptibility_layout",
     "render_qgis_raster",
     "run_susceptibility_workflow",
     "generate_risk_brief",
 }
 
-QGIS_ORCHESTRATION_TOOLS = {
-    "execute_qgis_python",
-    "export_susceptibility_layout",
-    "render_qgis_raster",
-    "run_susceptibility_workflow",
-}
+
+def is_read_only_consultation_tool(name: str) -> bool:
+    """只读系统检查和知识/联网检索不阻止资料回答使用引用格式。"""
+
+    return name in LOCAL_READ_ONLY_TOOLS or name in READ_ONLY_TOOLS
+
 
 ALLOWED_TOOLS = (
     READ_ONLY_TOOLS
@@ -677,11 +769,24 @@ def compact_event_arguments(name: str, arguments) -> dict:
         if arguments.get("bins") is not None:
             compact["bins"] = arguments.get("bins")
         return compact
-    if name == "search_knowledge":
+    if name == "analyze_landslide_point_statistics":
+        compact = {}
+        point_name = _event_path_basename(arguments.get("point_path"))
+        if point_name:
+            compact["point_path"] = point_name
+        return compact
+    if name in {"search_knowledge", "search_web"}:
         compact = {}
         query = _clip_history_text(arguments.get("query"), 120)
         if query:
             compact["query"] = query
+        if name == "search_web":
+            try:
+                limit = int(arguments.get("max_results", 4))
+            except (TypeError, ValueError):
+                limit = 4
+            compact["max_results"] = max(1, min(5, limit))
+            return compact
         for key in ("hazards", "regions"):
             values = arguments.get(key)
             if isinstance(values, str):
@@ -837,6 +942,9 @@ def finalize_assistant_answer(
                 "当前知识库未收录",
                 "当前知识库中没有相关内容",
             )
+        ) and not any(
+            str(item.get("source_type") or "").casefold() == "web"
+            for item in (knowledge_citation_catalog or [])
         )
         citations = (
             []
@@ -1193,119 +1301,7 @@ async def _run_main():
             messages = [
                 {
                     "role": "system",
-                    "content": """
-你是一个专业的 QGIS GIS 助手。
-
-你可以调用 QGIS MCP 工具和本地业务工具完成当前 QGIS 工程的数据读取、
-图层加载与编辑、样式设置、空间分析、地图制图与成果生成。
-
-规则：
-1. 用户询问当前工程信息时，优先调用 get_project_info。
-2. 用户询问图层名称、类型和 CRS 时，优先调用 get_layers。
-3. 不要为了读取工程信息而调用 diagnose。
-4. 不要重复调用已经成功执行并返回结果的工具。
-5. 如果一个工具已经返回了所需信息，就直接回答用户。
-6. 需要读取真实工程信息时，必须调用工具。
-7. 不得编造图层名称和数据。
-8. 允许自动读取工程信息；
-9. 允许自动执行无副作用的本地环境检查；
-10. 允许自动执行 QGIS MCP 中的读取、图层加载与编辑、样式、布局、
-    导出、工程保存、空间分析、预处理、完整易发性分析、专题制图、
-    风险简报、成果覆盖、路径登记及工作配置修改；只有会删除用户数据、
-    清空要素/字段/图层/布局、恢复检查点或新建/打开工程等重置性操作，
-    才必须先取得用户确认；
-11. 不得编造图层、栅格或模型结果。
-12. 使用中文回答。
-13. 如果没有获取到数据，明确说明。用户询问是否卡住、进度或当前状态时，
-    要依据最近一次结果直接回答当前是否正在执行以及下一步需要什么，
-    不得调用工具，也不得用无关内容代替回答。
-14. 逻辑回归会自动对 lithology、land_use 做 one-hot 编码。
-    坡向为 0–360° 角度时转换为 sin、cos 和 flat；如果预处理清单
-    标明坡向是连续数值，则直接使用 aspect_value，不做角度转换或
-    one-hot。不应对原始角度做 one-hot。
-    回复逻辑回归方案时，主动说明这三个因子的编码方式，
-    不应再次询问用户是否需要手工生成哑变量栅格。
-    不得声称 one-hot 编码会显著延长模型执行时间。
-15. 加载 GeoTIFF、TIFF 等栅格时必须使用 add_raster_layer，
-    并设置 provider 为 gdal；不得使用 add_vector_layer、OGR
-    或 native:loadlayer 加载栅格文件。
-    加载栅格或矢量图层可自动执行。
-    完整制图流程只保留一个经过五级配色和样式处理的
-    “滑坡易发性_模型”图层；不得额外自动加载原始概率栅格
-    或原始五级分类栅格。
-16. 五级易发性分类默认使用 quantile，固定面积比例依次为：
-    极低 15%、低 40%、中 25%、高 15%、极高 5%。
-    不再使用自适应断点或 20% 等比例分级。
-17. 用户要求修改 QGIS 栅格渲染时，优先调用 render_qgis_raster；
-    未指定图层时操作当前活动栅格。绿→红五级渲染使用离散色阶，
-    可自动修改。缺失个别影响因子时仍可使用其余可用
-    因子继续制图，但必须如实报告被排除或中位数兜底的因子。
-18. 优先调用 QGIS MCP 原生工具和本地业务工具完成操作；只有当现有
-    工具无法完成目标时，才可调用 execute_qgis_python，不要用
-    execute_code 替代结构化工具。生成最小化 PyQGIS 代码，并在
-    purpose 中说明现有工具为何不足。不得生成系统命令、网络请求、
-    动态执行、文件删除或绕过权限检查的代码。常规数据读取、检查、
-    加载与制图操作可自动执行；只有代码会删除或清空用户数据、文件时
-    才必须先取得用户确认。
-19. 用户准备当前项目数据时，调用 run_preprocessing_workflow。
-    可以传入用户选择的 source_dir，让系统按标准文件名识别；大小写可
-    容错，错拼只报告疑似项，不得静默猜测或擅自改名。核心因子只有
-    滑坡标签、高程和坡度，三者必须同时具备；滑坡标签接受
-    landslide_locations.tif、landslide_label.tif 和
-    landslide_locations.shp。其余标准因子缺失时仍可继续。界面确认后
-    的 role_map、custom_factors 和 grid_reference 必须原样使用，不得
-    替用户改选；自定义因子名称由用户提供，类型默认 continuous，也可为
-    categorical。若同一标准因子有多个候选文件，必须请用户确认保留项。
-    预处理成功后，新研究区会
-    自动登记到当前项目的 SQLite 并成为项目内唯一研究区；如果用户继续要求制图，可把
-    生成的 data_dir 传给 run_susceptibility_workflow。省略 data_dir
-    时，run_susceptibility_workflow 默认使用当前研究区的标准化数据；
-    省略 output_root 时每次新建带时间戳的成果目录，不覆盖旧成果；
-    只有明确要求复用已有成果时才传 result_policy=reuse。
-    每个项目只能准备并登记该项目自己的
-    data/standard/formal，不得把其他项目的数据写入当前项目。
-20. 最终回答只输出一个 JSON 对象，不得输出 Markdown 或额外说明：
-    {"headline":"不超过60字的结果标题","notes":[]}
-    notes 最多2项，仅用于缺失因子、质量警告或必要限制；
-    普通成功时 notes 必须为空。不得自行声称成功或生成成果，
-    不得复述工具参数、原始 JSON、步骤过程或思考内容。
-21. 所有默认成果目录、latest 预测、评价报告、风险简报、专题图导出和
-    可制图图层扫描都跟随当前研究项目；默认成果目录是项目根下的
-    output/<时间戳>，不得静默改用程序目录或其他项目。用户要求生成风险简报时
-    调用 generate_risk_brief，默认使用当前项目最新完成成果；可制图图层
-    扫描省略 root 时默认使用当前项目的数据目录。
-22. 每个智能体进程只绑定一个研究项目。项目切换、创建和打开
-    由用户在 QGIS 插件界面完成；不得调用 save_project、
-    create_new_project、load_project 等工具来切换研究项目，也不得修改
-    程序目录或其他项目目录。
-23. 用户要求绘制栅格频率分布直方图、累积分布图或分位数图时，
-    优先调用 plot_raster_distribution，不要为此调用 execute_qgis_python
-    临时生成 matplotlib、os 或 pathlib 代码。省略 raster_path 时默认
-    读取当前研究区标准化数据中的 elevation.tif；工具自动输出 PNG 图表
-    和统计 JSON，并在界面中作为成果展示。
-24. 术语、方法原理、规范要求、适用条件、局限和论文结论等可复用知识，
-    先调用只读工具 search_knowledge 查询 geopaper 知识库。
-    当前工程参数、模型方案、精度指标、最新成果和项目状态必须以当前
-    工程工具、项目状态库和成果文件为准，不得用静态知识库覆盖。
-    search_knowledge 返回空结果时，先说明“当前知识库未收录该内容”；
-    随后可以使用你自身已有的通用知识作补充解释，但必须明确标注
-    “以下为通用知识，不来自当前知识库”，且不得为通用解释添加知识库
-    citations。模型自己也不确定时，只回答“当前知识库中没有相关内容，
-    我也无法可靠回答”，不要猜测。
-    geopaper 服务不可用时如实说明知识服务不可用，可用自身知识补充并
-    明确标注不是知识库结论。
-25. 仅当本轮只执行了知识查询（search_knowledge）时，允许使用知识回答：
-    {"mode":"knowledge","headline":"不超过60字的结论","notes":[],
-     "body":["第一段：直接结论","第二段：必要限制或适用条件"],
-     "citations":[{"citation_id":"doc-xxx#c001"}]}
-    body 最多3段，通常1至2段，结论先行；不要输出“知识库 · 已审核”
-    “注意”等固定标签，不要复述工具参数或原始 JSON。citations 只能
-    引用 search_knowledge 返回的 citation_id，不要自行生成 URL、原文
-    片段或页码。知识库未命中而使用通用知识时输出空数组，并用正文第一段
-    明确说明“当前知识库未收录该内容，以下为通用知识，不来自当前知识库”。
-    只要本轮调用过任何其他工具（读取工程、加载、分析、制图、导出等），
-    无论是否同时查询过知识库，最终都必须使用第20条的任务格式。
-"""
+                    "content": SYSTEM_PROMPT,
                 }
             ]
             system_prompt_base = messages[0]["content"]
@@ -1362,7 +1358,8 @@ async def _run_main():
                 task_artifacts: list[dict] = []
                 knowledge_citation_catalog: list[dict] = []
                 knowledge_tool_called = False
-                non_knowledge_tool_executed = False
+                web_tool_called = False
+                task_mode_tool_executed = False
                 task_started_at = time.perf_counter()
 
                 for round_index in range(MAX_TOOL_ROUNDS):
@@ -1397,8 +1394,8 @@ async def _run_main():
                                 knowledge_citation_catalog
                             ),
                             used_knowledge_only=(
-                                knowledge_tool_called
-                                and not non_knowledge_tool_executed
+                                (knowledge_tool_called or web_tool_called)
+                                and not task_mode_tool_executed
                             ),
                             has_task_artifacts=bool(task_artifacts),
                         )
@@ -1517,10 +1514,12 @@ async def _run_main():
                             })
                             continue
 
-                        if name != "search_knowledge":
-                            non_knowledge_tool_executed = True
-                        else:
+                        if not is_read_only_consultation_tool(name):
+                            task_mode_tool_executed = True
+                        if name == "search_knowledge":
                             knowledge_tool_called = True
+                        elif name == "search_web":
+                            web_tool_called = True
 
                         # 白名单检查
                         if name not in ALLOWED_TOOLS:
@@ -1862,47 +1861,6 @@ async def _run_main():
                                     model_name,
                                     classification_method,
                                 )
-                                if bool(
-                                    arguments.get("export_map", True)
-                                ):
-                                    from landslide_ai_agent.mapping import (
-                                        export_susceptibility_layout,
-                                    )
-
-                                    workflow_result["map"] = (
-                                        await export_susceptibility_layout(
-                                            session,
-                                            output_root=output_root,
-                                            dpi=int(
-                                                arguments.get(
-                                                    "dpi",
-                                                    300,
-                                                )
-                                            ),
-                                            overlays=arguments.get(
-                                                "overlays",
-                                                [],
-                                            ),
-                                            graticule=arguments.get(
-                                                "graticule",
-                                            ),
-                                        )
-                                    )
-                                map_result = workflow_result.get("map")
-                                if map_result:
-                                    map_layer = map_result.get("layer") or {}
-                                    workflow_result[
-                                        "loaded_result_layers"
-                                    ] = [
-                                        {
-                                            "name": map_layer.get("name"),
-                                            "status": "styled_layer_loaded",
-                                        }
-                                    ]
-                                else:
-                                    workflow_result[
-                                        "loaded_result_layers"
-                                    ] = []
                                 tool_output = json.dumps(
                                     workflow_result,
                                     ensure_ascii=False,
@@ -1950,55 +1908,6 @@ async def _run_main():
                                             "quantile",
                                         )
                                     ),
-                                )
-                                tool_output = json.dumps(
-                                    map_result,
-                                    ensure_ascii=False,
-                                    default=str,
-                                )
-
-                            elif name in QGIS_ORCHESTRATION_TOOLS:
-                                from landslide_ai_agent.mapping import (
-                                    export_susceptibility_layout,
-                                )
-
-                                requested_output_root = arguments.get(
-                                    "output_root"
-                                )
-                                output_root = None
-                                if requested_output_root:
-                                    output_root = Path(
-                                        requested_output_root
-                                    ).expanduser()
-                                    if not output_root.is_absolute():
-                                        output_root = (
-                                            _project_root()
-                                            / output_root
-                                        )
-                                    output_root = output_root.resolve()
-                                else:
-                                    current_area = _current_state_area()
-                                    if current_area and current_area.get(
-                                        "output_root"
-                                    ):
-                                        output_root = Path(
-                                            current_area["output_root"]
-                                        ).resolve()
-                                map_result = (
-                                    await export_susceptibility_layout(
-                                        session,
-                                        output_root=output_root,
-                                        dpi=int(
-                                            arguments.get("dpi", 300)
-                                        ),
-                                        overlays=arguments.get(
-                                            "overlays",
-                                            [],
-                                        ),
-                                        graticule=arguments.get(
-                                            "graticule",
-                                        ),
-                                    )
                                 )
                                 tool_output = json.dumps(
                                     map_result,
@@ -2100,6 +2009,11 @@ async def _run_main():
 
                         if name == "search_knowledge":
                             merge_knowledge_citations(
+                                knowledge_citation_catalog,
+                                tool_output,
+                            )
+                        elif name == "search_web":
+                            merge_web_citations(
                                 knowledge_citation_catalog,
                                 tool_output,
                             )

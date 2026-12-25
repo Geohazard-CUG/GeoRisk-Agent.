@@ -342,6 +342,7 @@ def _normalize_final_citations(value) -> list[dict]:
         citation = {}
         for key in (
             "citation_id",
+            "source_type",
             "page_id",
             "page_title",
             "doc_id",
@@ -504,6 +505,64 @@ def knowledge_citations_from_tool_output(
     return citations
 
 
+def web_citations_from_tool_output(
+    tool_output: str,
+) -> list[dict[str, Any]]:
+    """Convert Tavily results into references the model may cite."""
+
+    try:
+        payload = json.loads(tool_output)
+    except (TypeError, json.JSONDecodeError):
+        return []
+    if not isinstance(payload, dict):
+        return []
+    if str(payload.get("status") or "").casefold() != "success":
+        return []
+    results = payload.get("results")
+    if not isinstance(results, list):
+        return []
+    citations: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for index, item in enumerate(results):
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            continue
+        citation_id = "web:" + hashlib.sha1(
+            url.encode("utf-8")
+        ).hexdigest()[:16]
+        if citation_id in seen:
+            continue
+        seen.add(citation_id)
+        title = " ".join(
+            str(item.get("title") or parsed.hostname).split()
+        ).strip()
+        content = " ".join(
+            str(item.get("content") or "").split()
+        ).strip()
+        citation = {
+            "citation_id": citation_id,
+            "source_type": "web",
+            "page_id": citation_id,
+            "page_title": title[:160] or parsed.hostname,
+            "page_version": 1,
+            "snippet": content[:420],
+            "evidence_url": url,
+            "label": f"网页 {index + 1}",
+        }
+        published_date = str(
+            item.get("published_date") or ""
+        ).strip()
+        if published_date:
+            citation["section"] = published_date[:80]
+        citations.append(citation)
+        if len(citations) >= 8:
+            break
+    return citations
+
+
 def _loopback_http_url(value: Any) -> str:
     text = str(value or "").strip()
     if not text:
@@ -571,6 +630,22 @@ def merge_knowledge_citations(
     return catalog
 
 
+def merge_web_citations(
+    catalog: list[dict[str, Any]],
+    tool_output: str,
+) -> list[dict[str, Any]]:
+    known = {
+        str(item.get("citation_id") or "")
+        for item in catalog
+    }
+    for item in web_citations_from_tool_output(tool_output):
+        citation_id = str(item.get("citation_id") or "")
+        if citation_id and citation_id not in known:
+            catalog.append(item)
+            known.add(citation_id)
+    return catalog
+
+
 def resolve_knowledge_citations(
     reported: list[dict[str, Any]] | None,
     catalog: list[dict[str, Any]] | None,
@@ -624,11 +699,27 @@ def resolve_knowledge_citations(
             select(item)
     output = []
     for item in selected[:limit]:
+        source_type = (
+            "web"
+            if str(item.get("source_type") or "").casefold() == "web"
+            else "knowledge"
+        )
         snippet = " ".join(
             str(item.get("snippet") or "").split()
         ).strip()
         if len(snippet) > 300:
             snippet = snippet[:299].rstrip() + "…"
+        evidence_url = str(item.get("evidence_url") or "").strip()
+        if source_type == "web":
+            parsed_evidence = urlparse(evidence_url)
+            safe_evidence_url = (
+                evidence_url
+                if parsed_evidence.scheme in {"http", "https"}
+                and parsed_evidence.hostname
+                else ""
+            )
+        else:
+            safe_evidence_url = _loopback_http_url(evidence_url)
         citation = {
             "citation_id": str(item.get("citation_id") or ""),
             "page_id": str(item.get("page_id") or ""),
@@ -641,10 +732,10 @@ def resolve_knowledge_citations(
             "chunk_ref": str(item.get("chunk_ref") or ""),
             "label": str(item.get("label") or "")[:80],
             "snippet": snippet,
-            "evidence_url": _loopback_http_url(
-                item.get("evidence_url")
-            ),
+            "evidence_url": safe_evidence_url,
         }
+        if source_type == "web":
+            citation["source_type"] = "web"
         evidence_api_url = _loopback_http_url(
             item.get("evidence_api_url")
             or item.get("evidence_path")
@@ -685,6 +776,10 @@ _ARTIFACT_KEY_LABELS = {
     "feature_importance": "特征重要性表",
     "manifest": "成果清单",
     "metadata_json": "元数据",
+    "landslide_point_statistics_csv": "灾害点统计表（CSV）",
+    "landslide_point_statistics_json": "灾害点统计摘要（JSON）",
+    "landslide_point_statistics_chart_png": "灾害点等级统计图（PNG）",
+    "landslide_point_map_png": "灾害点叠加专题图（PNG）",
 }
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".svg", ".bmp", ".webp"}
 _RASTER_SUFFIXES = {".tif", ".tiff", ".img", ".vrt", ".jp2"}

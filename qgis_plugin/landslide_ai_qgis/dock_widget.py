@@ -19,6 +19,7 @@ from qgis.core import (
     QgsVectorLayer,
 )
 from qgis.PyQt.QtCore import (
+    QEvent,
     QPoint,
     QProcess,
     QProcessEnvironment,
@@ -37,8 +38,8 @@ from qgis.PyQt.QtGui import (
     QTextOption,
 )
 from qgis.PyQt.QtWidgets import (
+    QApplication,
     QCheckBox,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -56,8 +57,6 @@ from qgis.PyQt.QtWidgets import (
     QPushButton,
     QScrollArea,
     QStackedWidget,
-    QTableWidget,
-    QTableWidgetItem,
     QTextBrowser,
     QToolButton,
     QVBoxLayout,
@@ -65,7 +64,6 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from .assistant_profile import (
-    DEFAULT_TASKS,
     build_recommendations,
     load_profile,
     profile_path,
@@ -76,7 +74,9 @@ from .backend import (
     agent_process_environment,
     choose_geopaper_port,
     configure_research_area,
+    create_research_project,
     current_research_area,
+    default_research_projects_dir,
     find_uvx,
     find_project_root,
     geopaper_interpreter,
@@ -96,18 +96,23 @@ from .backend import (
     register_research_area,
     register_workflow_output,
     report_process_environment,
+    prepare_factor_mapping_in_application,
     resolve_geopaper_root,
     validate_backend,
     validate_fixed_thresholds,
+    validate_project_name,
 )
 from .project_dialog import ProjectManagerDialog
+from .project_prompt import parse_new_project_source_request
+from .report_layout import export_project_layout_for_report
+from .preprocessing_dialog import PreprocessingDialog
 
 
 CHECK_PROMPT = "请检查本地模型环境，并读取当前 QGIS 工程信息。"
 WORKFLOW_PROMPT = (
     "请调用 run_susceptibility_workflow，使用 random_forest 完成滑坡易发性分析，"
     "进行空间交叉验证和发生概率校准，使用 quantile 生成五级分类，"
-    "生成评价图表并在 QGIS 中导出专题图。"
+    "并生成评价图表。"
 )
 DEFAULT_FIXED_THRESHOLDS = (0.05, 0.16, 0.36, 0.62)
 EVENT_PREFIX = "@@AI_EVENT@@"
@@ -161,7 +166,6 @@ MAP_SWITCH_TOOLS = {
     "export_atlas",
     "export_layer",
     "export_layout",
-    "export_susceptibility_layout",
     "load_project",
     "raster_calculator",
     "remove_layer",
@@ -265,11 +269,11 @@ TOOL_STEP_LABELS = {
     "get_model_environment": "检查模型运行环境",
     "list_available_models": "读取可用模型列表",
     "list_mappable_layers": "扫描可制图图层",
+    "get_latest_result_figures": "查看最新结果图件",
     "search_knowledge": "查询地质灾害知识库",
     "run_preprocessing_workflow": "准备研究区标准化数据",
     "execute_qgis_python": "执行 QGIS 数据处理",
     "plot_raster_distribution": "绘制栅格频率分布与累积分布",
-    "export_susceptibility_layout": "导出易发性专题图",
     "render_qgis_raster": "设置易发性栅格渲染",
     "run_susceptibility_workflow": "运行滑坡易发性分析流程",
     "generate_risk_brief": "生成地质灾害风险简报",
@@ -350,971 +354,6 @@ def _step_label(name: str, arguments: dict | None = None) -> str:
     return TOOL_STEP_LABELS.get(name) or "执行数据操作"
 
 
-PREPROCESSING_ROLE_OPTIONS = (
-    (
-        "landslide_label",
-        "滑坡标签",
-        True,
-        "核心因子。接受滑坡位置 TIFF 或 landslide_locations.shp；"
-        "标准标签栅格中滑坡为 1，非滑坡为 0。",
-    ),
-    ("elevation", "高程", True, "核心因子。连续型栅格。"),
-    ("slope", "坡度", True, "核心因子。连续型栅格。"),
-    (
-        "aspect",
-        "坡向",
-        False,
-        "角度 0–360°、平坦区 -1；非角度连续分值将作为连续栅格处理。",
-    ),
-    ("curvature", "曲率", False, "连续型栅格。"),
-    ("plan_curvature", "平面曲率", False, "连续型栅格。"),
-    ("profile_curvature", "剖面曲率", False, "连续型栅格。"),
-    ("surface_roughness", "地表粗糙度", False, "连续型栅格。"),
-    ("topographic_relief", "地形起伏度", False, "连续型栅格。"),
-    ("twi", "地形湿度指数", False, "连续型栅格。"),
-    ("rainfall", "降雨", False, "连续型栅格。"),
-    ("ndvi", "NDVI", False, "连续型栅格。"),
-    (
-        "land_use",
-        "土地利用",
-        False,
-        "整数分类编码 0–254；固定非整数类别会自动映射为连续整数。",
-    ),
-    (
-        "lithology",
-        "岩性",
-        False,
-        "整数分类编码 0–254；固定非整数类别会自动映射为连续整数。",
-    ),
-    ("dist_to_fault", "距断层距离", False, "连续型栅格。"),
-    ("dist_to_river", "距河流距离", False, "连续型栅格。"),
-)
-
-
-def _standard_factor_type_presentation(
-    role: str,
-) -> tuple[str, str, str]:
-    """Return the actual processing type shown for a standard factor."""
-    if role == "landslide_label":
-        return (
-            "label",
-            "滑坡标签（固定）",
-            "滑坡标签固定按 0/1 标签处理，使用最近邻重采样。",
-        )
-    if role in {"land_use", "lithology"}:
-        return (
-            "categorical",
-            "分类型（固定）",
-            "该标准因子固定按分类型处理，使用最近邻重采样并规范类别编码。",
-        )
-    if role == "aspect":
-        return (
-            "aspect_auto",
-            "自动识别：角度 / 连续值",
-            "坡向为 0–360°（平坦区 -1）时自动按角度循环编码；"
-            "其他数值按连续型处理。",
-        )
-    return (
-        "continuous",
-        "连续型（固定）",
-        "该标准因子固定按连续型处理，使用双线性重采样。",
-    )
-
-
-def _set_type_combo_options(
-    combo: QComboBox,
-    options: list[tuple[str, str]],
-    current_data: str | None = None,
-) -> None:
-    """Replace combo options without treating them as a user edit."""
-    combo.blockSignals(True)
-    try:
-        combo.clear()
-        for label, data in options:
-            combo.addItem(label, data)
-        index = combo.findData(current_data) if current_data else -1
-        combo.setCurrentIndex(index if index >= 0 else 0)
-    finally:
-        combo.blockSignals(False)
-
-
-class _LegacyPreprocessingDialog(QDialog):
-    def __init__(self, project_root: Path, parent=None):
-        super().__init__(parent)
-        self.project_root = Path(project_root).expanduser().resolve()
-        project_file = self.project_root / "project.json"
-        if not project_file.is_file():
-            raise ValueError(f"不是研究项目目录：{self.project_root}")
-        self.payload: dict | None = None
-        self.mapping_combos: dict[str, QComboBox] = {}
-        self.setWindowTitle("当前项目数据准备")
-        self.resize(760, 720)
-
-        layout = QVBoxLayout(self)
-        intro = QLabel(
-            "为本研究项目准备标准化数据。先加入原始栅格，"
-            "再逐项明确指定因子；结果将写入项目的 "
-            "data/standard/formal。系统不会根据文件名自动识别因子。",
-            self,
-        )
-        intro.setWordWrap(True)
-        intro.setStyleSheet("color:#475569;padding:2px 0 6px 0;")
-        layout.addWidget(intro)
-
-        files_group = QFrame(self)
-        files_layout = QVBoxLayout(files_group)
-        files_layout.setContentsMargins(10, 8, 10, 8)
-        files_header = QHBoxLayout()
-        files_header.addWidget(QLabel("候选数据文件", files_group))
-        files_header.addStretch(1)
-        add_button = QPushButton("添加栅格...", files_group)
-        remove_button = QPushButton("移除所选", files_group)
-        files_header.addWidget(add_button)
-        files_header.addWidget(remove_button)
-        files_layout.addLayout(files_header)
-        self.file_list = QListWidget(files_group)
-        self.file_list.setSelectionMode(
-            QListWidget.ExtendedSelection
-        )
-        self.file_list.setMinimumHeight(90)
-        self.file_list.setMaximumHeight(120)
-        files_layout.addWidget(self.file_list)
-        layout.addWidget(files_group)
-
-        mapping_title = QLabel("数据到因子的显式映射", self)
-        mapping_title.setStyleSheet(
-            "font-weight:600;color:#1e293b;padding-top:4px;"
-        )
-        layout.addWidget(mapping_title)
-        mapping_scroll = QScrollArea(self)
-        mapping_scroll.setWidgetResizable(True)
-        mapping_scroll.setMinimumHeight(300)
-        mapping_panel = QWidget()
-        mapping_layout = QGridLayout(mapping_panel)
-        mapping_layout.setContentsMargins(4, 4, 8, 4)
-        mapping_layout.setHorizontalSpacing(10)
-        mapping_layout.setVerticalSpacing(5)
-        for row, (role, label, required, tooltip) in enumerate(
-            PREPROCESSING_ROLE_OPTIONS
-        ):
-            role_label = QLabel(
-                f"{label} *" if required else label,
-                mapping_panel,
-            )
-            role_label.setToolTip(tooltip)
-            combo = QComboBox(mapping_panel)
-            combo.setToolTip(tooltip)
-            combo.addItem("未选择", None)
-            combo.setMinimumWidth(480)
-            mapping_layout.addWidget(role_label, row, 0)
-            mapping_layout.addWidget(combo, row, 1)
-            self.mapping_combos[role] = combo
-        mapping_scroll.setWidget(mapping_panel)
-        layout.addWidget(mapping_scroll, 1)
-
-        grid_row = QHBoxLayout()
-        grid_row.addWidget(QLabel("目标网格参考 *", self))
-        self.grid_reference_combo = QComboBox(self)
-        self.grid_reference_combo.addItem("未选择", None)
-        for role, label, _required, _tooltip in PREPROCESSING_ROLE_OPTIONS:
-            self.grid_reference_combo.addItem(label, role)
-        grid_row.addWidget(self.grid_reference_combo, 1)
-        layout.addLayout(grid_row)
-
-        output_group = QFrame(self)
-        output_layout = QFormLayout(output_group)
-        output_layout.setContentsMargins(0, 4, 0, 4)
-        self.name_edit = QLineEdit(output_group)
-        try:
-            project_payload = json.loads(
-                project_file.read_text(encoding="utf-8")
-            )
-        except (OSError, json.JSONDecodeError):
-            project_payload = {}
-        self.name_edit.setText(
-            str(
-                project_payload.get("name")
-                or self.project_root.name
-            )
-        )
-        self.name_edit.setReadOnly(True)
-        output_layout.addRow("研究区名称 *", self.name_edit)
-        self.output_parent_edit = QLineEdit(output_group)
-        self.output_parent_edit.setText(
-            str(self.project_root / "data" / "standard")
-        )
-        self.output_parent_edit.setReadOnly(True)
-        output_layout.addRow("输出位置 *", self.output_parent_edit)
-        layout.addWidget(output_group)
-
-        vector_group = QFrame(self)
-        vector_layout = QFormLayout(vector_group)
-        vector_layout.setContentsMargins(0, 4, 0, 4)
-        self.river_path_edit = QLineEdit(vector_group)
-        self.river_path_edit.setPlaceholderText(
-            "可选：当前研究区水系矢量（.shp/.gpkg/.geojson）"
-        )
-        river_row = QWidget(vector_group)
-        river_layout = QHBoxLayout(river_row)
-        river_layout.setContentsMargins(0, 0, 0, 0)
-        river_layout.addWidget(self.river_path_edit, 1)
-        river_browse = QPushButton("选择", river_row)
-        river_layout.addWidget(river_browse)
-        vector_layout.addRow("水系矢量（可选）", river_row)
-        self.admin_boundary_path_edit = QLineEdit(vector_group)
-        self.admin_boundary_path_edit.setPlaceholderText(
-            "可选：乡镇/斜坡单元/行政边界矢量（用于风险简报统计）"
-        )
-        admin_row = QWidget(vector_group)
-        admin_layout = QHBoxLayout(admin_row)
-        admin_layout.setContentsMargins(0, 0, 0, 0)
-        admin_layout.addWidget(self.admin_boundary_path_edit, 1)
-        admin_browse = QPushButton("选择", admin_row)
-        admin_layout.addWidget(admin_browse)
-        vector_layout.addRow("乡镇/行政边界矢量", admin_row)
-        layout.addWidget(vector_group)
-
-        output_note = QLabel(
-            "将写入项目内 data/standard/formal；空白项目目录可直接写入，"
-            "已有标准化数据时不会覆盖。未选择的因子保持缺失。",
-            self,
-        )
-        output_note.setWordWrap(True)
-        output_note.setStyleSheet("color:#64748b;font-size:12px;")
-        layout.addWidget(output_note)
-
-        buttons = QDialogButtonBox(self)
-        start_button = buttons.addButton(
-            "开始数据准备",
-            QDialogButtonBox.AcceptRole,
-        )
-        cancel_button = buttons.addButton(
-            "取消",
-            QDialogButtonBox.RejectRole,
-        )
-        cancel_button.clicked.connect(self.reject)
-        start_button.clicked.connect(self._accept_payload)
-        layout.addWidget(buttons)
-
-        add_button.clicked.connect(self._add_files)
-        remove_button.clicked.connect(self._remove_files)
-        river_browse.clicked.connect(
-            lambda: self._browse_vector(self.river_path_edit)
-        )
-        admin_browse.clicked.connect(
-            lambda: self._browse_vector(self.admin_boundary_path_edit)
-        )
-
-    def _add_files(self):
-        paths, _ = QFileDialog.getOpenFileNames(
-            self,
-            "添加研究区栅格",
-            str(self.project_root),
-            "栅格数据 (*.tif *.tiff *.img *.vrt);;所有文件 (*)",
-        )
-        existing = {
-            self.file_list.item(index).data(Qt.UserRole)
-            for index in range(self.file_list.count())
-        }
-        for value in paths:
-            path = Path(value).resolve()
-            if str(path) in existing:
-                continue
-            self.file_list.addItem(str(path))
-            self.file_list.item(
-                self.file_list.count() - 1
-            ).setData(Qt.UserRole, str(path))
-        if paths:
-            self._refresh_mapping_options()
-
-    def _remove_files(self):
-        for item in self.file_list.selectedItems():
-            self.file_list.takeItem(self.file_list.row(item))
-        self._refresh_mapping_options()
-
-    def _refresh_mapping_options(self):
-        paths = [
-            self.file_list.item(index).data(Qt.UserRole)
-            for index in range(self.file_list.count())
-        ]
-        for combo in self.mapping_combos.values():
-            selected = combo.currentData()
-            combo.blockSignals(True)
-            combo.clear()
-            combo.addItem("未选择", None)
-            for path_text in paths:
-                path = Path(path_text)
-                label = f"{path.name} — {path.parent.name}"
-                combo.addItem(label, str(path))
-            index = combo.findData(selected)
-            combo.setCurrentIndex(index if index >= 0 else 0)
-            combo.blockSignals(False)
-
-    def _browse_vector(self, target_edit: QLineEdit):
-        selected, _ = QFileDialog.getOpenFileName(
-            self,
-            "选择研究区矢量数据",
-            target_edit.text().strip() or str(self.project_root),
-            "矢量数据 (*.shp *.gpkg *.geojson);;所有文件 (*)",
-        )
-        if selected:
-            target_edit.setText(selected)
-
-    def _accept_payload(self):
-        role_map = {}
-        for role, _label, _required, _tooltip in (
-            PREPROCESSING_ROLE_OPTIONS
-        ):
-            path = self.mapping_combos[role].currentData()
-            if path:
-                role_map[role] = str(path)
-        if "landslide_label" not in role_map:
-            QMessageBox.warning(
-                self,
-                "缺少滑坡标签",
-                "请明确选择一个数据文件作为滑坡标签。",
-            )
-            return
-        if len(role_map) < 2:
-            QMessageBox.warning(
-                self,
-                "缺少影响因子",
-                "除滑坡标签外，至少需要选择一个影响因子。",
-            )
-            return
-        grid_reference = self.grid_reference_combo.currentData()
-        if not grid_reference or grid_reference not in role_map:
-            QMessageBox.warning(
-                self,
-                "缺少目标网格",
-                "请选择已经完成因子映射的数据作为目标网格参考。",
-            )
-            return
-        output_dir = (
-            self.project_root / "data" / "standard" / "formal"
-        ).resolve()
-        if output_dir.exists() and (
-            not output_dir.is_dir()
-            or any(output_dir.iterdir())
-        ):
-            QMessageBox.warning(
-                self,
-                "输出目录已存在",
-                f"当前项目已有标准化数据，不会自动覆盖：\n{output_dir}",
-            )
-            return
-        river_text = self.river_path_edit.text().strip()
-        admin_text = self.admin_boundary_path_edit.text().strip()
-        for label, value in (
-            ("水系矢量", river_text),
-            ("乡镇/行政边界矢量", admin_text),
-        ):
-            if value and not Path(value).expanduser().is_file():
-                QMessageBox.warning(
-                    self,
-                    f"{label}无效",
-                    f"找不到指定的{label}文件：\n{value}",
-                )
-                return
-        self.payload = {
-            "role_map": role_map,
-            "grid_reference": str(grid_reference),
-            "output_dir": str(output_dir),
-            "river_path": river_text or None,
-            "admin_boundary_path": admin_text or None,
-        }
-        self.accept()
-
-
-class PreprocessingDialog(QDialog):
-    """Prepare one project from a standard-named data folder."""
-
-    def __init__(self, project_root: Path, parent=None):
-        super().__init__(parent)
-        self.project_root = Path(project_root).expanduser().resolve()
-        project_file = self.project_root / "project.json"
-        if not project_file.is_file():
-            raise ValueError(f"不是研究项目目录：{self.project_root}")
-        self.payload: dict | None = None
-        self.scan_result: dict | None = None
-        self._records: list[dict] = []
-        self.setWindowTitle("当前项目数据准备")
-        self.resize(980, 760)
-
-        layout = QVBoxLayout(self)
-        intro = QLabel(
-            "选择一个研究区数据文件夹。系统按标准文件名自动识别当前层"
-            "数据，不递归子目录；命名错误只提示疑似项，不会静默改名。"
-            "滑坡标签、高程和坡度是核心因子，其余标准因子可缺失。",
-            self,
-        )
-        intro.setWordWrap(True)
-        intro.setStyleSheet("color:#475569;padding:2px 0 6px 0;")
-        layout.addWidget(intro)
-
-        folder_group = QFrame(self)
-        folder_layout = QHBoxLayout(folder_group)
-        folder_layout.setContentsMargins(10, 8, 10, 8)
-        folder_layout.addWidget(QLabel("数据文件夹", folder_group))
-        self.folder_edit = QLineEdit(folder_group)
-        self.folder_edit.setReadOnly(True)
-        self.folder_edit.setPlaceholderText(
-            "请选择包含标准化命名栅格（以及可选滑坡标签 Shapefile）的文件夹"
-        )
-        folder_layout.addWidget(self.folder_edit, 1)
-        self.browse_button = QPushButton("选择文件夹...", folder_group)
-        folder_layout.addWidget(self.browse_button)
-        self.rescan_button = QPushButton("重新扫描", folder_group)
-        self.rescan_button.setEnabled(False)
-        folder_layout.addWidget(self.rescan_button)
-        layout.addWidget(folder_group)
-
-        self.scan_summary_label = QLabel(
-            "尚未选择数据文件夹。",
-            self,
-        )
-        self.scan_summary_label.setWordWrap(True)
-        self.scan_summary_label.setTextFormat(Qt.RichText)
-        self.scan_summary_label.setStyleSheet(
-            "background:#f8fafc;border:1px solid #dbe4ee;"
-            "border-radius:6px;padding:8px;color:#334155;"
-        )
-        layout.addWidget(self.scan_summary_label)
-
-        self.table = QTableWidget(0, 5, self)
-        self.table.setHorizontalHeaderLabels(
-            [
-                "数据文件",
-                "自动识别结果",
-                "处理方式",
-                "自定义因子名称",
-                "因子类型",
-            ]
-        )
-        self.table.verticalHeader().setVisible(False)
-        self.table.setAlternatingRowColors(True)
-        self.table.setMinimumHeight(300)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.setColumnWidth(0, 190)
-        self.table.setColumnWidth(1, 235)
-        self.table.setColumnWidth(2, 190)
-        self.table.setColumnWidth(3, 170)
-        layout.addWidget(self.table, 1)
-
-        self.mapping_help = QLabel(
-            "自动识别仅接受标准文件名。对疑似错拼，可在“处理方式”中"
-            "选择正确的标准因子；未定义栅格可选择“自定义因子”，填写"
-            "名称并选择类型（默认连续型）。标准因子的类型由因子角色"
-            "固定，界面显示其实际处理类型，不能单独改动。",
-            self,
-        )
-        self.mapping_help.setWordWrap(True)
-        self.mapping_help.setStyleSheet(
-            "color:#64748b;font-size:12px;"
-        )
-        layout.addWidget(self.mapping_help)
-
-        grid_row = QHBoxLayout()
-        grid_row.addWidget(QLabel("目标网格参考", self))
-        self.grid_reference_combo = QComboBox(self)
-        self.grid_reference_combo.addItem(
-            "自动（优先高程，其次坡度）",
-            None,
-        )
-        for role, label, _required, _tooltip in (
-            PREPROCESSING_ROLE_OPTIONS
-        ):
-            if role != "landslide_label":
-                self.grid_reference_combo.addItem(label, role)
-        grid_row.addWidget(self.grid_reference_combo, 1)
-        layout.addLayout(grid_row)
-
-        output_group = QFrame(self)
-        output_layout = QFormLayout(output_group)
-        output_layout.setContentsMargins(0, 4, 0, 4)
-        self.name_edit = QLineEdit(output_group)
-        try:
-            project_payload = json.loads(
-                project_file.read_text(encoding="utf-8")
-            )
-        except (OSError, json.JSONDecodeError):
-            project_payload = {}
-        self.name_edit.setText(
-            str(
-                project_payload.get("name")
-                or self.project_root.name
-            )
-        )
-        self.name_edit.setReadOnly(True)
-        output_layout.addRow("研究区名称 *", self.name_edit)
-        self.output_parent_edit = QLineEdit(output_group)
-        self.output_parent_edit.setText(
-            str(self.project_root / "data" / "standard")
-        )
-        self.output_parent_edit.setReadOnly(True)
-        output_layout.addRow("输出位置 *", self.output_parent_edit)
-        layout.addWidget(output_group)
-
-        vector_group = QFrame(self)
-        vector_layout = QFormLayout(vector_group)
-        vector_layout.setContentsMargins(0, 4, 0, 4)
-        self.river_path_edit = QLineEdit(vector_group)
-        self.river_path_edit.setPlaceholderText(
-            "可选：当前研究区水系矢量（.shp/.gpkg/.geojson）"
-        )
-        river_row = QWidget(vector_group)
-        river_layout = QHBoxLayout(river_row)
-        river_layout.setContentsMargins(0, 0, 0, 0)
-        river_layout.addWidget(self.river_path_edit, 1)
-        river_browse = QPushButton("选择", river_row)
-        river_layout.addWidget(river_browse)
-        vector_layout.addRow("水系矢量（可选）", river_row)
-        self.admin_boundary_path_edit = QLineEdit(vector_group)
-        self.admin_boundary_path_edit.setPlaceholderText(
-            "可选：乡镇/斜坡单元/行政边界矢量（用于风险简报统计）"
-        )
-        admin_row = QWidget(vector_group)
-        admin_layout = QHBoxLayout(admin_row)
-        admin_layout.setContentsMargins(0, 0, 0, 0)
-        admin_layout.addWidget(self.admin_boundary_path_edit, 1)
-        admin_browse = QPushButton("选择", admin_row)
-        admin_layout.addWidget(admin_browse)
-        vector_layout.addRow("乡镇/行政边界矢量", admin_row)
-        layout.addWidget(vector_group)
-
-        output_note = QLabel(
-            "将写入项目内 data/standard/formal；空白项目目录可直接写入，"
-            "已有标准化数据时不会覆盖。",
-            self,
-        )
-        output_note.setWordWrap(True)
-        output_note.setStyleSheet(
-            "color:#64748b;font-size:12px;"
-        )
-        layout.addWidget(output_note)
-
-        buttons = QDialogButtonBox(self)
-        start_button = buttons.addButton(
-            "开始数据准备",
-            QDialogButtonBox.AcceptRole,
-        )
-        cancel_button = buttons.addButton(
-            "取消",
-            QDialogButtonBox.RejectRole,
-        )
-        cancel_button.clicked.connect(self.reject)
-        start_button.clicked.connect(self._accept_payload)
-        layout.addWidget(buttons)
-
-        self.browse_button.clicked.connect(self._browse_folder)
-        self.rescan_button.clicked.connect(self._rescan_folder)
-        river_browse.clicked.connect(
-            lambda: self._browse_vector(self.river_path_edit)
-        )
-        admin_browse.clicked.connect(
-            lambda: self._browse_vector(
-                self.admin_boundary_path_edit
-            )
-        )
-
-    def _browse_folder(self):
-        selected = QFileDialog.getExistingDirectory(
-            self,
-            "选择研究区数据文件夹",
-            (
-                self.folder_edit.text().strip()
-                or str(self.project_root)
-            ),
-        )
-        if selected:
-            self.scan_folder(selected)
-
-    def _rescan_folder(self):
-        current = self.folder_edit.text().strip()
-        if current:
-            self.scan_folder(current)
-
-    def scan_folder(self, folder: str | Path) -> dict:
-        from landslide_ai_agent.preprocessing_catalog import (
-            scan_data_folder,
-        )
-
-        result = scan_data_folder(folder)
-        self.scan_result = result
-        self.folder_edit.setText(result["source_dir"])
-        self.rescan_button.setEnabled(True)
-        self._populate_table(result)
-        self._show_scan_summary(result)
-        default_grid = result.get("default_grid_reference")
-        index = (
-            self.grid_reference_combo.findData(default_grid)
-            if default_grid
-            else 0
-        )
-        self.grid_reference_combo.setCurrentIndex(
-            index if index >= 0 else 0
-        )
-        return result
-
-    def _show_scan_summary(self, result: dict):
-        missing = result.get("missing_core_role_labels") or []
-        if missing:
-            core_html = (
-                "<span style='color:#b91c1c;font-weight:600;'>"
-                + "缺少核心因子："
-                + html.escape("、".join(missing))
-                + "</span>"
-            )
-        else:
-            core_html = (
-                "<span style='color:#15803d;font-weight:600;'>"
-                + "核心因子已齐：滑坡标签、高程、坡度"
-                + "</span>"
-            )
-        default_grid = result.get("default_grid_reference")
-        grid_label = next(
-            (
-                label
-                for role, label, _required, _tooltip in (
-                    PREPROCESSING_ROLE_OPTIONS
-                )
-                if role == default_grid
-            ),
-            "无可用栅格",
-        )
-        warnings = result.get("warnings") or []
-        warning_html = ""
-        if warnings:
-            warning_html = (
-                "<br><span style='color:#9a3412;'>"
-                + html.escape("；".join(warnings))
-                + "</span>"
-            )
-        self.scan_summary_label.setText(
-            core_html
-            + "<br>默认目标网格："
-            + html.escape(grid_label)
-            + warning_html
-        )
-
-    def _populate_table(self, result: dict):
-        self.table.setRowCount(0)
-        self._records = []
-        for item in result.get("files") or []:
-            row = self.table.rowCount()
-            self.table.insertRow(row)
-            name_item = QTableWidgetItem(item["name"])
-            name_item.setToolTip(item["path"])
-            name_item.setFlags(
-                name_item.flags() & ~Qt.ItemIsEditable
-            )
-            self.table.setItem(row, 0, name_item)
-
-            status = item.get("status")
-            if status == "recognized":
-                text = f"已识别：{item.get('role_label')}"
-                if item.get("role") in {
-                    "landslide_label",
-                    "elevation",
-                    "slope",
-                }:
-                    text += "（核心）"
-            elif status == "duplicate":
-                text = (
-                    f"重复：{item.get('role_label')}有多个候选文件，"
-                    "请只保留一个"
-                )
-            elif status == "suspected":
-                text = (
-                    f"疑似{item.get('suggested_role_label')}；"
-                    f"{item.get('suggestion_reason')}"
-                )
-            else:
-                text = "未定义栅格，可命名或忽略"
-            status_item = QTableWidgetItem(text)
-            status_item.setToolTip(text)
-            status_item.setFlags(
-                status_item.flags() & ~Qt.ItemIsEditable
-            )
-            self.table.setItem(row, 1, status_item)
-
-            mapping_combo = QComboBox(self.table)
-            mapping_combo.addItem(
-                "忽略（不参与建模）",
-                "__ignore__",
-            )
-            mapping_combo.addItem(
-                "自定义因子...",
-                "__custom__",
-            )
-            for role, label, required, _tooltip in (
-                PREPROCESSING_ROLE_OPTIONS
-            ):
-                mapping_combo.addItem(
-                    f"{label}{'（核心）' if required else ''}",
-                    role,
-                )
-            if item.get("role"):
-                initial_role = item["role"]
-            else:
-                initial_role = "__ignore__"
-            mapping_combo.setCurrentIndex(
-                max(0, mapping_combo.findData(initial_role))
-            )
-            self.table.setCellWidget(row, 2, mapping_combo)
-
-            custom_name = QLineEdit(self.table)
-            custom_name.setPlaceholderText("填写因子名称")
-            suggestion = item.get("suggested_role")
-            if suggestion:
-                custom_name.setToolTip(
-                    f"若命名错误，可在左侧改选标准因子；"
-                    f"也可以给该栅格另起自定义名称"
-                )
-            self.table.setCellWidget(row, 3, custom_name)
-
-            type_combo = QComboBox(self.table)
-            type_combo.addItem("连续型（默认）", "continuous")
-            type_combo.addItem("分类型", "categorical")
-            self.table.setCellWidget(row, 4, type_combo)
-
-            record = {
-                "path": item["path"],
-                "name": item["name"],
-                "extension": item.get("extension", ""),
-                "scan": item,
-                "mapping_combo": mapping_combo,
-                "name_edit": custom_name,
-                "type_combo": type_combo,
-                "type_mode": None,
-                "custom_type": "continuous",
-                "status_item": status_item,
-            }
-            self._records.append(record)
-            mapping_combo.currentIndexChanged.connect(
-                lambda _index, record_index=row: (
-                    self._update_row_mode(record_index)
-                )
-            )
-            self._update_row_mode(row, update_status=False)
-
-    def _update_row_mode(
-        self,
-        row: int,
-        update_status: bool = True,
-    ):
-        if row < 0 or row >= len(self._records):
-            return
-        record = self._records[row]
-        mode = record["mapping_combo"].currentData()
-        is_custom = mode == "__custom__"
-        previous_type_mode = record.get("type_mode")
-        type_combo = record["type_combo"]
-        if previous_type_mode == "custom" and not is_custom:
-            record["custom_type"] = (
-                type_combo.currentData() or "continuous"
-            )
-        if is_custom:
-            if previous_type_mode != "custom":
-                _set_type_combo_options(
-                    type_combo,
-                    [
-                        ("连续型（默认）", "continuous"),
-                        ("分类型", "categorical"),
-                    ],
-                    record.get("custom_type"),
-                )
-            record["type_mode"] = "custom"
-            type_combo.setEnabled(True)
-            type_combo.setToolTip(
-                "自定义因子可选择连续型（双线性重采样）或"
-                "分类型（最近邻重采样）。"
-            )
-        else:
-            if mode == "__ignore__":
-                _set_type_combo_options(
-                    type_combo,
-                    [("不参与建模", "__ignore__")],
-                )
-                type_combo.setToolTip(
-                    "该文件不参与标准化和建模。"
-                )
-            else:
-                type_data, type_label, type_tooltip = (
-                    _standard_factor_type_presentation(str(mode))
-                )
-                _set_type_combo_options(
-                    type_combo,
-                    [(type_label, type_data)],
-                )
-                type_combo.setToolTip(type_tooltip)
-            record["type_mode"] = "standard"
-            type_combo.setEnabled(False)
-        record["name_edit"].setEnabled(is_custom)
-        if not update_status:
-            return
-        if is_custom:
-            record["status_item"].setText(
-                "将作为自定义因子；请填写名称并选择类型"
-            )
-        elif mode == "__ignore__":
-            record["status_item"].setText(
-                "已忽略：该文件不参与标准化和建模"
-            )
-        else:
-            record["status_item"].setText(
-                "将作为标准因子："
-                + record["mapping_combo"].currentText()
-            )
-
-    def _browse_vector(self, target_edit: QLineEdit):
-        selected, _ = QFileDialog.getOpenFileName(
-            self,
-            "选择研究区矢量数据",
-            target_edit.text().strip() or str(self.project_root),
-            "矢量数据 (*.shp *.gpkg *.geojson);;所有文件 (*)",
-        )
-        if selected:
-            target_edit.setText(selected)
-
-    def _accept_payload(self):
-        if self.scan_result is None:
-            QMessageBox.warning(
-                self,
-                "尚未选择数据文件夹",
-                "请先选择并扫描一个研究区数据文件夹。",
-            )
-            return
-        role_map: dict[str, str] = {}
-        custom_factors: list[dict] = []
-        role_owner: dict[str, str] = {}
-        standard_labels = {
-            label.casefold()
-            for _role, label, _required, _tooltip in (
-                PREPROCESSING_ROLE_OPTIONS
-            )
-        }
-        custom_names: set[str] = set()
-        for record in self._records:
-            mode = record["mapping_combo"].currentData()
-            if mode == "__ignore__":
-                continue
-            if mode == "__custom__":
-                label = record["name_edit"].text().strip()
-                if not label:
-                    QMessageBox.warning(
-                        self,
-                        "自定义因子缺少名称",
-                        f"请为 {record['name']} 填写因子名称。",
-                    )
-                    return
-                normalized = label.casefold()
-                if (
-                    normalized in standard_labels
-                    or normalized in custom_names
-                ):
-                    QMessageBox.warning(
-                        self,
-                        "自定义因子名称重复",
-                        f"因子名称“{label}”已被使用，请换一个名称。",
-                    )
-                    return
-                custom_names.add(normalized)
-                custom_factors.append(
-                    {
-                        "path": record["path"],
-                        "label": label,
-                        "type": record["type_combo"].currentData()
-                        or "continuous",
-                    }
-                )
-                continue
-            role = str(mode)
-            if (
-                record["extension"].lower() == ".shp"
-                and role != "landslide_label"
-            ):
-                QMessageBox.warning(
-                    self,
-                    "Shapefile 映射无效",
-                    "滑坡位置 Shapefile 只能作为滑坡标签。",
-                )
-                return
-            if role in role_map:
-                QMessageBox.warning(
-                    self,
-                    "标准因子重复",
-                    f"{role_owner[role]} 与 {record['name']} "
-                    "都被指定为同一标准因子。请只保留一个，"
-                    "或把另一个改为自定义因子/忽略。",
-                )
-                return
-            role_map[role] = record["path"]
-            role_owner[role] = record["name"]
-
-        missing_core = [
-            label
-            for role, label, required, _tooltip in (
-                PREPROCESSING_ROLE_OPTIONS
-            )
-            if required and role not in role_map
-        ]
-        if missing_core:
-            QMessageBox.warning(
-                self,
-                "缺少核心因子",
-                "运行前必须同时具备滑坡标签、高程和坡度。"
-                "当前缺少："
-                + "、".join(missing_core),
-            )
-            return
-        grid_reference = self.grid_reference_combo.currentData()
-        if grid_reference and grid_reference not in role_map:
-            QMessageBox.warning(
-                self,
-                "目标网格不可用",
-                "所选目标网格参考没有对应的已确认标准栅格，"
-                "请改为自动选择或重新指定。",
-            )
-            return
-        output_dir = (
-            self.project_root / "data" / "standard" / "formal"
-        ).resolve()
-        if output_dir.exists() and (
-            not output_dir.is_dir()
-            or any(output_dir.iterdir())
-        ):
-            QMessageBox.warning(
-                self,
-                "输出目录已存在",
-                f"当前项目已有标准化数据，不会自动覆盖：\n{output_dir}",
-            )
-            return
-        river_text = self.river_path_edit.text().strip()
-        admin_text = self.admin_boundary_path_edit.text().strip()
-        for label, value in (
-            ("水系矢量", river_text),
-            ("乡镇/行政边界矢量", admin_text),
-        ):
-            if value and not Path(value).expanduser().is_file():
-                QMessageBox.warning(
-                    self,
-                    f"{label}无效",
-                    f"找不到指定的{label}文件：\n{value}",
-                )
-                return
-        self.payload = {
-            "source_dir": self.scan_result["source_dir"],
-            "role_map": role_map,
-            "custom_factors": custom_factors,
-            "grid_reference": grid_reference,
-            "output_dir": str(output_dir),
-            "river_path": river_text or None,
-            "admin_boundary_path": admin_text or None,
-        }
-        self.accept()
-
-
 class ResearchAreaDialog(QDialog):
     """Show the project data and configure its vector layers."""
 
@@ -1332,7 +371,7 @@ class ResearchAreaDialog(QDialog):
         layout = QVBoxLayout(self)
         intro = QLabel(
             "一个项目对应一个研究区。这里只配置当前项目的水系和"
-            "乡镇/行政边界；标准化数据由当前项目数据准备生成，"
+            "乡镇/行政边界；标准化数据由“准备工程数据集”生成，"
             "切换研究项目请使用“项目”面板。",
             self,
         )
@@ -1529,6 +568,288 @@ class ResultTextDocument(QTextDocument):
             if resource is not None:
                 return resource
         return super().loadResource(resource_type, url)
+
+
+class ResultTextBrowser(QTextBrowser):
+    """Keep file links single-click and make embedded images enlargeable."""
+
+    imageClicked = pyqtSignal(str)
+    imageDoubleClicked = pyqtSignal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._pending_image_url = ""
+        self._image_click_timer = QTimer(self)
+        self._image_click_timer.setSingleShot(True)
+        self._image_click_timer.setInterval(
+            max(300, int(QApplication.doubleClickInterval()))
+        )
+        self._image_click_timer.timeout.connect(
+            self._emit_pending_image_click
+        )
+
+    def _image_url_at(self, event) -> str:
+        position = (
+            event.position().toPoint()
+            if hasattr(event, "position")
+            else event.pos()
+        )
+        url = QUrl(self.anchorAt(position))
+        if url.scheme() == RESULT_IMAGE_SCHEME:
+            return url.toString()
+        return ""
+
+    def _emit_pending_image_click(self):
+        if self._pending_image_url:
+            value = self._pending_image_url
+            self._pending_image_url = ""
+            self.imageClicked.emit(value)
+
+    def mousePressEvent(self, event):
+        image_url = self._image_url_at(event)
+        if image_url and event.button() == Qt.LeftButton:
+            self._pending_image_url = image_url
+            self._image_click_timer.start()
+            event.accept()
+            return
+        self._image_click_timer.stop()
+        self._pending_image_url = ""
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        image_url = self._image_url_at(event)
+        if image_url or self._pending_image_url:
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        image_url = self._image_url_at(event)
+        if image_url:
+            self._image_click_timer.stop()
+            self._pending_image_url = ""
+            self.imageDoubleClicked.emit(image_url)
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
+class PreviewImageLabel(QLabel):
+    doubleClicked = pyqtSignal()
+
+    def mouseDoubleClickEvent(self, event):
+        self.doubleClicked.emit()
+        event.accept()
+
+
+class ImagePreviewDialog(QDialog):
+    """Preview one result image at a time with zoom and fit controls."""
+
+    def __init__(
+        self,
+        paths: list[Path],
+        *,
+        start_index: int = 0,
+        maximized: bool = False,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.paths = [Path(path) for path in paths]
+        if not self.paths:
+            raise ValueError("没有可预览的图片")
+        self.index = max(0, min(start_index, len(self.paths) - 1))
+        self.pixmap = QPixmap()
+        self._rendering = False
+        self.fit_to_window = True
+        self.zoom = 1.0
+        self.setWindowTitle("成果图片预览")
+        self.resize(1100, 780)
+        self.setMinimumSize(640, 460)
+
+        layout = QVBoxLayout(self)
+        toolbar = QHBoxLayout()
+        self.previous_button = QPushButton("上一张", self)
+        self.next_button = QPushButton("下一张", self)
+        self.title_label = QLabel(self)
+        self.title_label.setAlignment(Qt.AlignCenter)
+        self.zoom_out_button = QPushButton("缩小 −", self)
+        self.zoom_in_button = QPushButton("放大 +", self)
+        self.fit_button = QPushButton("适应窗口", self)
+        self.actual_button = QPushButton("100%", self)
+        toolbar.addWidget(self.previous_button)
+        toolbar.addWidget(self.next_button)
+        toolbar.addWidget(self.title_label, 1)
+        toolbar.addWidget(self.zoom_out_button)
+        toolbar.addWidget(self.zoom_in_button)
+        toolbar.addWidget(self.fit_button)
+        toolbar.addWidget(self.actual_button)
+        layout.addLayout(toolbar)
+
+        self.scroll = QScrollArea(self)
+        self.scroll.setAlignment(Qt.AlignCenter)
+        self.scroll.setBackgroundRole(self.scroll.backgroundRole())
+        self.scroll.setStyleSheet(
+            "QScrollArea { background:#111827; border:1px solid #334155; }"
+        )
+        self.image_label = PreviewImageLabel(self.scroll)
+        self.image_label.setAlignment(Qt.AlignCenter)
+        self.image_label.setStyleSheet(
+            "background:#111827; color:#e5e7eb; padding:12px;"
+        )
+        self.image_label.setToolTip(
+            "双击图片可在“适应窗口”和原始比例之间切换"
+        )
+        self.scroll.setWidget(self.image_label)
+        self.scroll.viewport().installEventFilter(self)
+        layout.addWidget(self.scroll, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Close, self)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+        self.previous_button.clicked.connect(self._show_previous)
+        self.next_button.clicked.connect(self._show_next)
+        self.zoom_out_button.clicked.connect(
+            lambda: self._change_zoom(1 / 1.25)
+        )
+        self.zoom_in_button.clicked.connect(
+            lambda: self._change_zoom(1.25)
+        )
+        self.fit_button.clicked.connect(self._fit)
+        self.actual_button.clicked.connect(self._actual_size)
+        self.image_label.doubleClicked.connect(self._toggle_zoom)
+        self._load_current(render=False)
+        if maximized:
+            self.setWindowState(
+                self.windowState() | Qt.WindowMaximized
+            )
+
+    def _current(self) -> Path:
+        return self.paths[self.index]
+
+    def _load_current(self, *, render: bool = True):
+        path = self._current()
+        self.pixmap = QPixmap(str(path))
+        self.window().setWindowTitle(f"成果图片预览 - {path.name}")
+        self.title_label.setText(
+            f"{path.name}（{self.index + 1}/{len(self.paths)}）"
+        )
+        self.previous_button.setEnabled(
+            len(self.paths) > 1 and self.index > 0
+        )
+        self.next_button.setEnabled(
+            len(self.paths) > 1 and self.index < len(self.paths) - 1
+        )
+        self.fit_to_window = True
+        self.zoom = 1.0
+        if render:
+            self._render()
+
+    def _render(self):
+        if self._rendering:
+            return
+        self._rendering = True
+        try:
+            self._draw_current()
+        finally:
+            self._rendering = False
+
+    def _draw_current(self):
+        if self.pixmap.isNull():
+            self.image_label.setText("无法预览该图片文件。")
+            self.image_label.resize(self.scroll.viewport().size())
+            return
+        if self.fit_to_window:
+            available = self.scroll.viewport().size()
+            width = max(1, available.width() - 28)
+            height = max(1, available.height() - 28)
+            shown = self.pixmap.scaled(
+                width,
+                height,
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation,
+            )
+        else:
+            shown = self.pixmap.scaled(
+                max(1, round(self.pixmap.width() * self.zoom)),
+                max(1, round(self.pixmap.height() * self.zoom)),
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation,
+            )
+        self.image_label.setPixmap(shown)
+        self.image_label.resize(shown.size())
+
+    def _change_zoom(self, factor: float):
+        if self.pixmap.isNull():
+            return
+        if self.fit_to_window:
+            available = self.scroll.viewport().size()
+            fitted = self.pixmap.scaled(
+                max(1, available.width() - 28),
+                max(1, available.height() - 28),
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation,
+            )
+            self.zoom = max(0.05, fitted.width() / self.pixmap.width())
+            self.fit_to_window = False
+        self.zoom = max(0.05, min(8.0, self.zoom * factor))
+        self._render()
+
+    def _fit(self):
+        self.fit_to_window = True
+        self._render()
+
+    def _actual_size(self):
+        self.fit_to_window = False
+        self.zoom = 1.0
+        self._render()
+
+    def _toggle_zoom(self):
+        if self.fit_to_window:
+            self._actual_size()
+        else:
+            self._fit()
+
+    def _show_previous(self):
+        if self.index > 0:
+            self.index -= 1
+            self._load_current()
+
+    def _show_next(self):
+        if self.index + 1 < len(self.paths):
+            self.index += 1
+            self._load_current()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self.pixmap.isNull():
+            self._render()
+
+    def eventFilter(self, watched, event):
+        if (
+            watched is self.scroll.viewport()
+            and event.type() == QEvent.Resize
+            and self.fit_to_window
+            and self.isVisible()
+            and not self.pixmap.isNull()
+        ):
+            self._render()
+        return super().eventFilter(watched, event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Left:
+            self._show_previous()
+            return
+        if event.key() == Qt.Key_Right:
+            self._show_next()
+            return
+        if event.key() in {Qt.Key_Plus, Qt.Key_Equal}:
+            self._change_zoom(1.25)
+            return
+        if event.key() == Qt.Key_Minus:
+            self._change_zoom(1 / 1.25)
+            return
+        super().keyPressEvent(event)
 
 
 class LayerManagerDialog(QDialog):
@@ -1764,6 +1085,7 @@ class LandslideAIDock(QWidget):
         self.settings = QgsSettings()
         self.process = None
         self.report_process = None
+        self.report_layout_provider = None
         self.knowledge_process = None
         self._knowledge_process_owned = False
         self._knowledge_service_url: str | None = None
@@ -1799,6 +1121,7 @@ class LandslideAIDock(QWidget):
         self._result_links: dict[str, Path] = {}
         self._result_overview_dir: Path | None = None
         self._result_render_generation = 0
+        self._result_images: list[Path] = []
         self._knowledge_citation_links: dict[str, str] = {}
         self._knowledge_citation_apis: dict[str, str] = {}
         self._knowledge_table_meta: dict[str, dict] = {}
@@ -1916,7 +1239,7 @@ class LandslideAIDock(QWidget):
             lambda: self.send_prompt(CHECK_PROMPT),
         )
         self.preprocess_action = self.quick_menu.addAction(
-            "准备当前项目数据...",
+            "准备工程数据集...",
             self.open_preprocessing_dialog,
         )
         self.quick_menu.addAction("运行完整分析", self.start_workflow)
@@ -2137,7 +1460,7 @@ class LandslideAIDock(QWidget):
             self,
         )
 
-        self.log = QTextBrowser(container)
+        self.log = ResultTextBrowser(container)
         self.log.setObjectName("ChatLog")
         self.log.setMinimumHeight(320)
         self.log.setReadOnly(True)
@@ -2155,6 +1478,12 @@ class LandslideAIDock(QWidget):
         )
         self.log.setDocument(self._result_document)
         self.log.anchorClicked.connect(self._handle_result_link)
+        self.log.imageClicked.connect(
+            self._handle_result_image_clicked
+        )
+        self.log.imageDoubleClicked.connect(
+            self._handle_result_image_double_clicked
+        )
         self.empty_state = QWidget(container)
         empty_layout = QVBoxLayout(self.empty_state)
         empty_layout.setContentsMargins(28, 28, 28, 28)
@@ -2408,7 +1737,7 @@ class LandslideAIDock(QWidget):
     def _refresh_current_area_label(self):
         project_root = self._backend_paths()[0]
         if project_root is None:
-            self.preprocess_action.setText("准备当前项目数据...")
+            self.preprocess_action.setText("准备工程数据集...")
             self.current_area_label.setText("尚未打开研究项目")
             self.current_area_label.setToolTip(
                 "请点击“项目”，打开已有研究项目或新建项目。"
@@ -2420,7 +1749,7 @@ class LandslideAIDock(QWidget):
         except Exception:
             info = None
         if info is not None:
-            self.preprocess_action.setText("准备当前项目数据...")
+            self.preprocess_action.setText("准备工程数据集...")
             self.current_area_label.setText(
                 f"当前项目：{info.get('name') or project_root.name}"
             )
@@ -2436,7 +1765,7 @@ class LandslideAIDock(QWidget):
                 f"QGIS 工程：{info.get('qgis_project')}（{saved}）"
             )
             return
-        self.preprocess_action.setText("准备当前项目数据...")
+        self.preprocess_action.setText("准备工程数据集...")
         self.current_area_label.setText("研究项目不可用")
         self.current_area_label.setToolTip(
             "无法读取当前项目的 project.json 或状态库，"
@@ -2779,7 +2108,7 @@ class LandslideAIDock(QWidget):
                 "classification_method 必须使用 fixed，"
                 "classification_boundaries 为 "
                 f"{json.dumps(list(thresholds))}；"
-                "生成评价图表并在 QGIS 中导出专题图。"
+                "并生成评价图表。"
             )
         if data_dir:
             prompt += (
@@ -2821,7 +2150,17 @@ class LandslideAIDock(QWidget):
         self.send_prompt(prompt)
 
     def open_preprocessing_dialog(self):
-        project_root, _ = self._backend_paths()
+        self._open_preprocessing_dialog()
+
+    def _open_preprocessing_dialog(
+        self,
+        project_root: Path | None = None,
+        *,
+        initial_source_dir: Path | None = None,
+        request_new_project_for_external: bool = True,
+    ):
+        if project_root is None:
+            project_root, _ = self._backend_paths()
         if project_root is None:
             QMessageBox.warning(
                 self,
@@ -2829,8 +2168,25 @@ class LandslideAIDock(QWidget):
                 "请先点击“项目”，打开或新建一个研究项目。",
             )
             return
-        dialog = PreprocessingDialog(project_root, self)
+        dialog = PreprocessingDialog(
+            project_root,
+            self,
+            prepare_function=self._prepare_factor_mapping_for_dialog,
+            initial_source_dir=initial_source_dir,
+            request_new_project_for_external=(
+                request_new_project_for_external
+            ),
+        )
         if dialog.exec_() != QDialog.Accepted or not dialog.payload:
+            if dialog.requested_new_project_source is not None:
+                QTimer.singleShot(
+                    0,
+                    lambda source=dialog.requested_new_project_source: (
+                        self._create_project_for_data_source(
+                            source,
+                        )
+                    ),
+                )
             return
         self._pending_river_path = dialog.payload.get("river_path")
         self._pending_admin_boundary_path = dialog.payload.get(
@@ -2845,14 +2201,161 @@ class LandslideAIDock(QWidget):
             prompt_payload.pop("grid_reference", None)
         prompt = (
             "请调用 run_preprocessing_workflow 准备当前研究项目的数据。"
-            "以下参数来自标准命名文件夹扫描和用户在数据准备界面中的"
-            "确认，包含已确认的标准因子映射、自定义因子名称与类型；"
+            "以下参数来自当前项目 input/因子映射.xlsx、数据文件夹扫描和用户"
+            "在数据准备界面中的确认，包含映射表路径、已确认的标准因子映射、"
+            "自定义因子名称与类型；"
             "不得擅自更改映射、替用户猜因子或补充未确认文件："
             f"{json.dumps(prompt_payload, ensure_ascii=False)}。"
             "完成后只报告标准化结果、核心因子状态、自定义因子和未提供"
             "的可选因子，不要自动开始易发性制图。"
         )
         self.send_prompt(prompt)
+
+    def _create_project_for_data_source(
+        self,
+        source_dir: str | Path,
+        *,
+        suggested_name: str | None = None,
+    ) -> bool:
+        source = Path(source_dir).expanduser()
+        try:
+            source = source.resolve()
+        except OSError as error:
+            QMessageBox.warning(
+                self,
+                "数据文件夹无效",
+                f"无法解析数据文件夹路径：\n{source_dir}\n\n{error}",
+            )
+            return False
+        if not source.is_dir():
+            QMessageBox.warning(
+                self,
+                "数据文件夹不存在",
+                f"找不到工程数据文件夹：\n{source}",
+            )
+            return False
+        if (source / "project.json").is_file():
+            QMessageBox.warning(
+                self,
+                "不能作为工程数据集",
+                "所选目录本身已经是研究项目，请选择包含原始因子文件的"
+                "工程数据文件夹。",
+            )
+            return False
+        if (
+            self._task_status in {"running", "waiting_confirmation"}
+            or bool(self.pending_lines)
+        ):
+            QMessageBox.warning(
+                self,
+                "智能体正在执行任务",
+                "请等待当前任务完成或先停止智能体，再创建新研究项目。",
+            )
+            return False
+
+        parent = default_research_projects_dir()
+        initial_name = (
+            str(suggested_name or "").strip()
+            or source.name
+            or "新研究项目"
+        )
+        name = initial_name
+        while True:
+            name, accepted = QInputDialog.getText(
+                self,
+                "新建研究项目",
+                (
+                    "所选文件夹将只绑定为“准备工程数据集”的源数据；"
+                    "系统不会移动或改写原文件夹。\n\n"
+                    f"数据源：{source}\n"
+                    f"项目父目录：{parent}\n\n"
+                    "请为将要自动创建并切换的新研究项目命名："
+                ),
+                QLineEdit.Normal,
+                name,
+            )
+            if not accepted:
+                return False
+            name = name.strip()
+            error = validate_project_name(name)
+            if error:
+                QMessageBox.warning(self, "项目名称无效", error)
+                continue
+            target = parent / name
+            if target.exists():
+                QMessageBox.warning(
+                    self,
+                    "项目名称已存在",
+                    f"目标项目目录已经存在：\n{target}\n请换一个名称。",
+                )
+                continue
+            break
+        try:
+            summary = create_research_project(
+                parent,
+                name,
+                source_dataset_dir=source,
+            )
+            target = Path(str(summary["root"])).resolve()
+        except Exception as error:
+            QMessageBox.warning(
+                self,
+                "项目创建失败",
+                f"无法创建研究项目：\n{error}",
+            )
+            return False
+        if not self.switch_project(target):
+            QMessageBox.warning(
+                self,
+                "项目已创建但未切换",
+                "新项目已经建立，但当前 QGIS 工程没有切换。"
+                f"请处理未保存内容后手动打开：\n{target}",
+            )
+            return False
+        self._append_log(
+            "已新建并切换研究项目："
+            f"{name}；工程数据集源路径：{source}"
+        )
+        self._open_preprocessing_dialog(
+            target,
+            initial_source_dir=source,
+            request_new_project_for_external=False,
+        )
+        return True
+
+    def _handle_new_project_source_prompt(self, request: dict) -> bool:
+        if request.get("error"):
+            QMessageBox.warning(
+                self,
+                "无法新建研究项目",
+                str(request["error"]),
+            )
+            return False
+        source_dir = request.get("source_dir")
+        if not source_dir:
+            return False
+        return self._create_project_for_data_source(
+            source_dir,
+            suggested_name=request.get("suggested_name"),
+        )
+
+    def _prepare_factor_mapping_for_dialog(
+        self,
+        source_dir: Path,
+        mapping_path: Path,
+        *,
+        template_path: Path | None = None,
+        overwrite: bool = False,
+    ) -> dict:
+        application_root, interpreter = self._application_paths()
+        return prepare_factor_mapping_in_application(
+            application_root,
+            interpreter,
+            source_dir,
+            mapping_path,
+            template_path=template_path,
+            overwrite=overwrite,
+        )
 
     def _browse_project(self):
         selected = QFileDialog.getExistingDirectory(
@@ -4208,7 +3711,6 @@ class LandslideAIDock(QWidget):
             "models",
             "outputs",
             "prediction",
-            "qgis_maps",
             "reports",
         }
         while (
@@ -4291,6 +3793,7 @@ class LandslideAIDock(QWidget):
         )
         self._result_render_generation += 1
         self._result_links = {}
+        self._result_images = []
         self._result_document.clear_images()
         self._result_overview_dir = None
         if artifacts:
@@ -4374,9 +3877,16 @@ class LandslideAIDock(QWidget):
                         resource_url,
                         scaled.toImage(),
                     )
+                    image_index = len(self._result_images)
+                    self._result_images.append(path)
+                    preview_href = (
+                        f"{RESULT_IMAGE_SCHEME}://preview/"
+                        f"{image_index}"
+                    )
                     parts.append(
                         '<div style="margin:6px 0 10px 0;">'
-                        f'<a href="{href}">'
+                        f'<a href="{preview_href}" '
+                        'title="单击预览，双击放大">'
                         f'<img src="{resource_url}" '
                         f'width="{scaled.width()}" '
                         f'height="{scaled.height()}" /></a></div>'
@@ -4454,9 +3964,14 @@ class LandslideAIDock(QWidget):
             if isinstance(raw_citations, list)
             else []
         )
+        has_web_citations = any(
+            str(item.get("source_type") or "").casefold() == "web"
+            for item in citations
+        )
 
         self._result_render_generation += 1
         self._result_links = {}
+        self._result_images = []
         self._result_overview_dir = None
         self._result_document.clear_images()
         self._knowledge_citation_links = {}
@@ -4474,10 +3989,11 @@ class LandslideAIDock(QWidget):
             )
 
         if citations:
+            citation_label = "来源" if has_web_citations else "依据"
             toggle_text = (
                 "收起依据 ⌃"
                 if expanded
-                else f"依据 {len(citations)} 条 ⌄"
+                else f"{citation_label} {len(citations)} 条 ⌄"
             )
             parts.append(
                 '<div style="margin:9px 0 0 0;">'
@@ -4532,6 +4048,10 @@ class LandslideAIDock(QWidget):
                 evidence_url = str(
                     citation.get("evidence_url") or ""
                 ).strip()
+                is_web_source = (
+                    str(citation.get("source_type") or "").casefold()
+                    == "web"
+                )
                 evidence_qurl = QUrl(evidence_url)
                 has_evidence_link = (
                     bool(evidence_url)
@@ -4587,13 +4107,20 @@ class LandslideAIDock(QWidget):
                             ] = api_url
 
                 parts.append('<div style="margin:0 0 11px 0;">')
-                parts.append(
-                    '<div style="color:#334155; font-size:13px; '
-                    'font-weight:600; margin:0 0 3px 0;">'
-                    f"{html.escape(page_title)}"
-                    '<span style="color:#64748b; font-weight:400;">'
-                    f" · v{version}</span></div>"
-                )
+                if is_web_source:
+                    parts.append(
+                        '<div style="color:#334155; font-size:13px; '
+                        'font-weight:600; margin:0 0 3px 0;">'
+                        f"{html.escape(page_title)}</div>"
+                    )
+                else:
+                    parts.append(
+                        '<div style="color:#334155; font-size:13px; '
+                        'font-weight:600; margin:0 0 3px 0;">'
+                        f"{html.escape(page_title)}"
+                        '<span style="color:#64748b; font-weight:400;">'
+                        f" · v{version}</span></div>"
+                    )
                 if snippet:
                     parts.append(
                         '<div style="color:#475569; font-size:12px; '
@@ -4608,10 +4135,15 @@ class LandslideAIDock(QWidget):
                     )
                 actions: list[str] = []
                 if has_evidence_link:
+                    action_label = (
+                        "打开网页 ↗"
+                        if is_web_source
+                        else "查看原文 ↗"
+                    )
                     actions.append(
                         f'<a href="{KNOWLEDGE_LINK_SCHEME}://evidence/'
                         f'{index}" style="color:{KNOWLEDGE_LINK_COLOR}; '
-                        'text-decoration:none;">查看原文 ↗</a>'
+                        f'text-decoration:none;">{action_label}</a>'
                     )
                 if has_table_preview:
                     table_expanded = (
@@ -4923,6 +4455,10 @@ class LandslideAIDock(QWidget):
     def _handle_result_link(self, url):
         if not isinstance(url, QUrl):
             url = QUrl(str(url))
+        if url.scheme() == RESULT_IMAGE_SCHEME:
+            if url.host() == "preview":
+                self._open_result_image_preview(url.path().lstrip("/"))
+            return
         if url.scheme() == KNOWLEDGE_LINK_SCHEME:
             if url.host() == "toggle":
                 if self._last_knowledge_event is not None:
@@ -4956,6 +4492,47 @@ class LandslideAIDock(QWidget):
         if path is not None:
             self._reveal_result_path(path)
 
+    def _handle_result_image_clicked(self, value: str):
+        url = QUrl(value)
+        if (
+            url.scheme() == RESULT_IMAGE_SCHEME
+            and url.host() == "preview"
+        ):
+            self._open_result_image_preview(
+                url.path().lstrip("/"),
+                maximized=False,
+            )
+
+    def _handle_result_image_double_clicked(self, value: str):
+        url = QUrl(value)
+        if (
+            url.scheme() == RESULT_IMAGE_SCHEME
+            and url.host() == "preview"
+        ):
+            self._open_result_image_preview(
+                url.path().lstrip("/"),
+                maximized=True,
+            )
+
+    def _open_result_image_preview(
+        self,
+        image_id: str,
+        *,
+        maximized: bool = False,
+    ):
+        try:
+            index = int(image_id)
+        except (TypeError, ValueError):
+            return
+        if not (0 <= index < len(self._result_images)):
+            return
+        ImagePreviewDialog(
+            self._result_images,
+            start_index=index,
+            maximized=maximized,
+            parent=self,
+        ).exec_()
+
     def _render_local_result(self, label: str, path: Path):
         path = Path(path)
         self._render_result(
@@ -4980,7 +4557,7 @@ class LandslideAIDock(QWidget):
             return
         request = self._current_request
         if "run_preprocessing_workflow" in request:
-            title = "准备当前项目数据"
+            title = "准备工程数据集"
         elif "run_susceptibility_workflow" in request:
             title = "滑坡易发性制图"
         else:
@@ -5086,9 +4663,14 @@ class LandslideAIDock(QWidget):
         self.send_prompt(text)
 
     def send_prompt(self, text: str):
+        new_project_request = parse_new_project_source_request(text)
+        if new_project_request is not None:
+            self._handle_new_project_source_prompt(new_project_request)
+            return
         if self.process is None:
             self.start_agent()
             if self.process is None:
+                self.pending_lines.append(text)
                 return
         if self.input_ready:
             self._write_line(text)
@@ -5413,6 +4995,10 @@ class LandslideAIDock(QWidget):
                 " Python 解释器。",
             )
             return
+        self._refresh_report_layout_image(
+            output_root,
+            project_root=project_root,
+        )
         self.report_process = QProcess(self)
         self.report_process.setProgram(str(interpreter))
         self.report_process.setArguments(
@@ -5462,6 +5048,43 @@ class LandslideAIDock(QWidget):
         self._render_chain()
         self.status_detail.setText(status_text)
         self.report_process.start()
+
+    def _refresh_report_layout_image(
+        self,
+        output_root: Path,
+        *,
+        project_root: Path | None = None,
+    ) -> Path | None:
+        preferred_layout = None
+        provider = self.report_layout_provider
+        if callable(provider):
+            try:
+                preferred_layout = provider()
+            except Exception:
+                preferred_layout = None
+        if project_root is None:
+            project_root, _ = self._backend_paths()
+        if project_root is None:
+            return None
+        try:
+            exported = export_project_layout_for_report(
+                project_root,
+                output_root=output_root,
+                preferred_layout=preferred_layout,
+                refresh=True,
+            )
+        except Exception as error:
+            self._append_log(
+                "提示：当前布局预览未能导出为报告配图，"
+                "报告将使用已有布局配图或明确提示缺图："
+                f"{error}"
+            )
+            return None
+        if exported is not None:
+            self._append_log(
+                f"已将当前布局预览导出为报告配图：{exported.name}"
+            )
+        return exported
 
     def _report_output_root_or_notify(self, label: str) -> Path | None:
         project_root, _ = self._backend_paths()

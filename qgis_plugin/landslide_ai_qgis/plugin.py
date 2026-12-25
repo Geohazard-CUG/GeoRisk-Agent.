@@ -18,13 +18,13 @@ class LandslideAIPlugin:
         self.plugin_dir = Path(__file__).resolve().parent
         self.action = QAction(
             QIcon(str(self.plugin_dir / "icon.png")),
-            "Landslide AI Agent",
+            "滑坡风险评价智能体",
             self.iface.mainWindow(),
         )
         self.action.setObjectName("LandslideAIAgentAction")
         self.action.triggered.connect(self.show_dock)
         self.iface.addToolBarIcon(self.action)
-        self.iface.addPluginToMenu("&Landslide AI", self.action)
+        self.iface.addPluginToMenu("滑坡风险评价智能体", self.action)
         app = QApplication.instance()
         if app is not None:
             app.aboutToQuit.connect(self._stop_backend_processes)
@@ -57,7 +57,7 @@ class LandslideAIPlugin:
             except (RuntimeError, TypeError):
                 pass
         if self.action is not None:
-            self.iface.removePluginMenu("&Landslide AI", self.action)
+            self.iface.removePluginMenu("滑坡风险评价智能体", self.action)
             self.iface.removeToolBarIcon(self.action)
         if self.dock is not None:
             self.dock.shutdown()

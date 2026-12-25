@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from qgis_plugin.landslide_ai_qgis.assistant_profile import (
+    DEFAULT_TASKS,
     build_recommendations,
     load_profile,
     record_task,
@@ -13,6 +14,14 @@ from landslide_ai_agent.project import create_project
 
 
 class AssistantProfileTests(unittest.TestCase):
+    def test_default_tasks_do_not_reference_removed_map_generator(self):
+        self.assertNotIn("export_map", DEFAULT_TASKS)
+        for task in DEFAULT_TASKS.values():
+            self.assertNotIn(
+                "export_susceptibility_layout",
+                task.get("prompt", ""),
+            )
+
     def test_startup_recommends_susceptibility_first(self):
         recommendations = build_recommendations(
             {"custom_tasks": [], "history": []},
@@ -25,9 +34,9 @@ class AssistantProfileTests(unittest.TestCase):
         )
         self.assertEqual(
             recommendations[1]["title"],
-            "准备新研究区数据",
+            "准备工程数据集",
         )
-        self.assertLessEqual(len(recommendations), 5)
+        self.assertLessEqual(len(recommendations), 4)
 
     def test_completed_workflow_recommends_results_not_rerun(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -46,7 +55,11 @@ class AssistantProfileTests(unittest.TestCase):
             )
             titles = [item["title"] for item in recommendations]
             self.assertEqual(titles[0], "滑坡易发性制图")
-            self.assertIn("查看最新成果", titles)
+            self.assertNotIn("查看最新成果", titles)
+            self.assertNotIn(
+                "open_output",
+                {item["id"] for item in recommendations},
+            )
             self.assertIn("生成风险简报", titles)
             brief = next(
                 item for item in recommendations if item["id"] == "view_brief"
@@ -78,9 +91,9 @@ class AssistantProfileTests(unittest.TestCase):
                 False,
             )
             complete_titles = [item["title"] for item in complete]
-            self.assertIn("查看最新成果", complete_titles)
+            self.assertNotIn("查看最新成果", complete_titles)
             self.assertIn("生成风险简报", complete_titles)
-            self.assertLessEqual(len(complete), 5)
+            self.assertLessEqual(len(complete), 4)
 
     def test_profile_round_trip_keeps_custom_tasks_and_history(self):
         with tempfile.TemporaryDirectory() as temporary:

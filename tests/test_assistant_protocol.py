@@ -11,6 +11,7 @@ from assistant_protocol import (
     extract_artifacts,
     knowledge_citations_from_tool_output,
     merge_knowledge_citations,
+    merge_web_citations,
     parse_final_message,
     parse_final_payload,
     resolve_knowledge_citations,
@@ -403,6 +404,45 @@ class AssistantProtocolTests(unittest.TestCase):
                 project_root / "logs" / "log.txt"
             ).read_text(encoding="utf-8").strip()
             self.assertEqual(json.loads(log_line)["message"], "普通输出")
+
+    def test_web_citations_keep_public_source_url_and_trusted_snippet(self):
+        tool_output = json.dumps(
+            {
+                "status": "success",
+                "provider": "Tavily",
+                "results": [
+                    {
+                        "title": "公开研究",
+                        "url": "https://example.org/research",
+                        "content": "检索工具返回的摘要",
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+        catalog: list[dict] = []
+        merge_web_citations(catalog, tool_output)
+        self.assertEqual(len(catalog), 1)
+        resolved = resolve_knowledge_citations(
+            [
+                {
+                    "citation_id": catalog[0]["citation_id"],
+                    "evidence_url": "https://evil.example/fake",
+                }
+            ],
+            catalog,
+        )
+        self.assertEqual(len(resolved), 1)
+        self.assertEqual(resolved[0]["source_type"], "web")
+        self.assertEqual(
+            resolved[0]["evidence_url"],
+            "https://example.org/research",
+        )
+        self.assertEqual(
+            resolved[0]["snippet"],
+            "检索工具返回的摘要",
+        )
+        self.assertNotIn("evil.example", json.dumps(resolved))
 
 
 if __name__ == "__main__":

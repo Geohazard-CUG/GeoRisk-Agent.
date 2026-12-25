@@ -1,2 +1,2 @@
 def main() -> None:
-    print("Hello from landslide-ai-agent!")
+    print("滑坡风险评价智能体已启动。")

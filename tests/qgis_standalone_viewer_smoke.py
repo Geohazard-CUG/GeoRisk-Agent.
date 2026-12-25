@@ -14,7 +14,7 @@ from qgis.core import (  # noqa: E402
     QgsProject,
     QgsVectorLayer,
 )
-from qgis.PyQt.QtWidgets import QPushButton  # noqa: E402
+from qgis.PyQt.QtWidgets import QLabel, QPushButton  # noqa: E402
 
 from qgis_plugin.landslide_ai_qgis.standalone_viewer import (  # noqa: E402
     StandaloneMapWindow,
@@ -75,8 +75,7 @@ def main() -> None:
         window.tabs.tabText(index)
         for index in range(window.tabs.count())
     ] == ["地图视图", "布局预览"]
-    assert window.banner_label.pixmap() is not None
-    assert not window.banner_label.pixmap().isNull()
+    assert window.findChild(QLabel, "HeaderBanner") is None
     assert not any(
         "cesium" in button.text().lower()
         for button in window.findChildren(QPushButton)

@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import URLError
 
-from model_tools import search_geopaper_knowledge
+from model_tools import search_geopaper_knowledge, search_web
 
 
 class _FakeResponse:
@@ -106,6 +106,61 @@ class KnowledgeServiceTests(unittest.TestCase):
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["results"], [])
         self.assertIn("不能为空", result["message"])
+        mocked.assert_not_called()
+
+    def test_web_search_uses_tavily_and_never_returns_api_key(self):
+        response = {
+            "results": [
+                {
+                    "title": "Landslide susceptibility review",
+                    "url": "https://example.org/paper",
+                    "content": "公开摘要",
+                    "published_date": "2025-01-01",
+                }
+            ]
+        }
+        with patch.dict(
+            os.environ,
+            {"TAVILY_API_KEY": "tvly-test-secret-value"},
+            clear=False,
+        ):
+            with patch(
+                "model_tools.urlopen",
+                return_value=_FakeResponse(response),
+            ) as mocked:
+                result = search_web(
+                    {
+                        "query": "滑坡易发性 公开论文",
+                        "max_results": 9,
+                    }
+                )
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["provider"], "Tavily")
+        self.assertEqual(len(result["results"]), 1)
+        request = mocked.call_args.args[0]
+        self.assertEqual(
+            request.full_url,
+            "https://api.tavily.com/search",
+        )
+        self.assertEqual(
+            request.get_header("Authorization"),
+            "Bearer tvly-test-secret-value",
+        )
+        sent = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(sent["max_results"], 5)
+        self.assertNotIn("api_key", sent)
+        self.assertNotIn(
+            "tvly-test-secret-value",
+            json.dumps(result, ensure_ascii=False),
+        )
+
+    def test_web_search_rejects_local_path_before_network(self):
+        with patch("model_tools.urlopen") as mocked:
+            result = search_web(
+                {"query": r"分析 D:\Users\Lenovo\Desktop\私有项目\data.tif"}
+            )
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("本地文件路径", result["message"])
         mocked.assert_not_called()
 
 

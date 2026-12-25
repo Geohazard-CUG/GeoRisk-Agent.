@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
 from pathlib import Path
 
 from qgis.core import (
@@ -32,7 +31,7 @@ from qgis.gui import (
 )
 from qgis.PyQt.QtCore import QEvent, QTimer, QUrl, Qt, pyqtSignal
 from qgis.PyQt.QtNetwork import QNetworkRequest
-from qgis.PyQt.QtGui import QColor, QFontMetrics, QKeySequence, QPixmap
+from qgis.PyQt.QtGui import QColor, QFontMetrics, QKeySequence
 from qgis.PyQt.QtWidgets import (
     QComboBox,
     QCheckBox,
@@ -55,6 +54,7 @@ from .backend import (
     output_paths,
     river_vector,
 )
+from .report_layout import export_project_layout_for_report
 
 
 class LayoutDragTool(QgsLayoutViewTool):
@@ -218,6 +218,12 @@ class StandaloneViewerWidget(QWidget):
         self._save_geometry_timer.timeout.connect(
             self._save_designer_settings
         )
+        self._report_layout_timer = QTimer(self)
+        self._report_layout_timer.setSingleShot(True)
+        self._report_layout_timer.setInterval(600)
+        self._report_layout_timer.timeout.connect(
+            self._export_report_layout_snapshot
+        )
         self._auto_map_layout_started = False
         self._last_data_signature = None
         self._project_signals_connected = False
@@ -255,21 +261,6 @@ class StandaloneViewerWidget(QWidget):
             "可在这里切换查看。"
         )
 
-        self.banner_label = QLabel(corner)
-        self.banner_label.setObjectName("HeaderBanner")
-        self.banner_label.setAlignment(Qt.AlignCenter)
-        banner_pixmap = QPixmap(
-            str(self.plugin_dir / "右上横幅.png")
-        )
-        if not banner_pixmap.isNull():
-            self.banner_label.setPixmap(
-                banner_pixmap.scaledToHeight(
-                    44,
-                    Qt.SmoothTransformation,
-                )
-            )
-        self.banner_label.setFixedHeight(44)
-        action_row.addWidget(self.banner_label)
         action_row.addStretch(1)
 
         self.switch_layout_button = QPushButton("切换布局", self)
@@ -882,6 +873,7 @@ class StandaloneViewerWidget(QWidget):
 
     def dispose(self):
         self._project_refresh_timer.stop()
+        self._report_layout_timer.stop()
         self._disconnect_project_signals()
 
     def _data_layers(self, source_mode: str):
@@ -1243,6 +1235,7 @@ class StandaloneViewerWidget(QWidget):
                 self.layout_combo.setCurrentIndex(index)
                 break
         self.tabs.setCurrentIndex(1)
+        QTimer.singleShot(0, self._export_report_layout_snapshot)
 
     def current_layout(self):
         index = self.layout_combo.currentIndex()
@@ -1295,6 +1288,9 @@ class StandaloneViewerWidget(QWidget):
             pass
 
     def _suspend_layout_view(self):
+        if self._report_layout_timer.isActive():
+            self._report_layout_timer.stop()
+            self._export_report_layout_snapshot()
         self._detach_layout_signals()
         self._selected_role_item = None
         if self.layout_view is None:
@@ -1563,6 +1559,7 @@ class StandaloneViewerWidget(QWidget):
     def _on_active_layout_changed(self):
         self._sync_selected_item_fields()
         self._save_geometry_timer.start()
+        self._report_layout_timer.start()
 
     def _on_active_layout_selection_changed(self):
         self._sync_selected_item_fields()
@@ -1599,6 +1596,32 @@ class StandaloneViewerWidget(QWidget):
     def _save_designer_settings(self):
         if self.designer_panel is not None:
             self.designer_panel._save_settings()
+
+    def _export_report_layout_snapshot(self):
+        layout = self._active_layout or self.current_layout()
+        if layout is None:
+            return
+        try:
+            export_project_layout_for_report(
+                self.project_root,
+                preferred_layout=layout,
+            )
+        except Exception:
+            pass
+
+    def export_current_layout_for_report(
+        self,
+        output_root: str | Path | None = None,
+    ) -> Path | None:
+        layout = self.current_layout() or self._active_layout
+        if layout is None:
+            return None
+        return export_project_layout_for_report(
+            self.project_root,
+            output_root=output_root,
+            preferred_layout=layout,
+            refresh=True,
+        )
 
     def undo_layout(self):
         if self._active_layout is None:

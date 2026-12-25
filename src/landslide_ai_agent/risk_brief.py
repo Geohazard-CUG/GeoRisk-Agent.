@@ -5,7 +5,6 @@ import json
 import math
 import os
 import struct
-import sys
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,7 +12,6 @@ from typing import Any
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
-from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
@@ -119,24 +117,8 @@ def _build_time_range(
 
 
 def _latest_map_image(output_root: Path) -> Path | None:
-    preferred = (
-        output_root / "reports" / "信息量法专题图.jpg",
-        output_root / "reports" / "report_map.jpg",
-        output_root / "reports" / "report_map.png",
-    )
-    for path in preferred:
-        if path.is_file():
-            return path
-    maps_dir = output_root / "qgis_maps"
-    for pattern in ("*.png", "*.jpg", "*.jpeg"):
-        candidates = sorted(
-            maps_dir.glob(pattern),
-            key=lambda path: path.stat().st_mtime,
-            reverse=True,
-        )
-        if candidates:
-            return candidates[0]
-    return None
+    layout_image = output_root / "reports" / "report_layout.png"
+    return layout_image if layout_image.is_file() else None
 
 
 # ----------------------------------------------------------------------
@@ -523,7 +505,6 @@ def _analyze_admin_units(
     """Classify admin / slope-unit polygons using the class raster."""
     import numpy as np
     import rasterio
-    from rasterio.crs import CRS
     from rasterio.features import rasterize
     from rasterio.warp import transform_geom
 
@@ -714,73 +695,6 @@ def _analyze_admin_units(
             destination_crs is not None and destination_crs.is_geographic
         ),
     }
-
-
-# ----------------------------------------------------------------------
-# map fallback
-# ----------------------------------------------------------------------
-def _render_fallback_map(
-    class_raster: Path,
-    output_path: Path,
-    title: str,
-) -> Path | None:
-    try:
-        import matplotlib
-
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        from matplotlib.colors import ListedColormap
-        from matplotlib.patches import Patch
-        import numpy as np
-        import rasterio
-
-        _configure_proj_env()
-        with rasterio.open(class_raster) as dataset:
-            array = dataset.read(1)
-        data = np.ma.masked_where(
-            (array < 1) | (array > 5),
-            array,
-        )
-        colors = [
-            "#1A9850",
-            "#91CF60",
-            "#FFFFBF",
-            "#FC8D59",
-            "#D73027",
-        ]
-        cmap = ListedColormap(colors)
-        plt.rcParams["font.sans-serif"] = [
-            "Microsoft YaHei",
-            "SimHei",
-            "DejaVu Sans",
-        ]
-        plt.rcParams["axes.unicode_minus"] = False
-        figure, axis = plt.subplots(figsize=(10, 7.2), dpi=200)
-        axis.imshow(data, cmap=cmap, vmin=0.5, vmax=5.5)
-        axis.set_axis_off()
-        axis.set_title(title, fontsize=16, pad=12)
-        handles = [
-            Patch(
-                facecolor=colors[index],
-                edgecolor="#555555",
-                label=CLASS_NAMES[index + 1],
-            )
-            for index in range(5)
-        ]
-        axis.legend(
-            handles=handles,
-            loc="lower right",
-            title="图例",
-            frameon=False,
-            fontsize=9,
-        )
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        figure.tight_layout()
-        figure.savefig(output_path, bbox_inches="tight")
-        plt.close(figure)
-        return output_path
-    except Exception:
-        return None
 
 
 # ----------------------------------------------------------------------
@@ -1450,12 +1364,15 @@ def build_brief_payload(
     if map_image is None:
         map_image = _latest_map_image(output_root)
     if map_image is None:
-        rendered = _render_fallback_map(
-            class_raster,
-            output_root / "reports" / "risk_brief_map.png",
-            map_caption.removeprefix("图1  "),
+        no_map_note = (
+            "说明：当前尚未从“布局预览”导出专题图，风险简报未插入配图；"
+            "完成布局后重新生成简报即可加入。"
         )
-        map_image = rendered
+        fallback_note = (
+            f"{fallback_note} {no_map_note}"
+            if fallback_note
+            else no_map_note
+        )
 
     resolved_issuers = list(issuers) if issuers else [
         f"{region_name}{suffix}" for suffix in DEFAULT_ISSUER_SUFFIXES

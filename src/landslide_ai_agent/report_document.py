@@ -9,7 +9,7 @@ from typing import Any
 
 from docx import Document
 from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT, WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Inches, Pt, RGBColor
@@ -193,20 +193,8 @@ def _display_path(
 
 
 def _latest_map_image(output_root: Path) -> Path | None:
-    preferred = (
-        output_root / "reports" / "信息量法专题图.jpg",
-        output_root / "reports" / "report_map.jpg",
-        output_root / "reports" / "report_map.png",
-    )
-    for path in preferred:
-        if path.is_file():
-            return path
-    candidates = sorted(
-        (output_root / "qgis_maps").glob("*.png"),
-        key=lambda path: path.stat().st_mtime,
-        reverse=True,
-    )
-    return candidates[0] if candidates else None
+    layout_image = output_root / "reports" / "report_layout.png"
+    return layout_image if layout_image.is_file() else None
 
 
 def _current_model_record(
@@ -861,7 +849,7 @@ def _configure_document(
     doc.core_properties.subject = (
         "基于现有工作流成果生成的标准化地质灾害评价报告"
     )
-    doc.core_properties.author = "Landslide AI Agent"
+    doc.core_properties.author = "滑坡风险评价智能体"
     doc.core_properties.keywords = (
         "地质灾害; 滑坡; 易发性; 危险性; 易损性; 风险评价"
     )
@@ -1464,6 +1452,15 @@ def _add_figures_section(
             figure_number,
         )
         figure_number += 1
+    else:
+        _add_body(
+            doc,
+            (
+                "当前成果尚未找到由“布局预览”导出的 "
+                "reports/report_layout.png，报告未插入易发性专题图。"
+                "请先在 QGIS 的“布局预览”中生成或刷新布局，再重新生成报告。"
+            ),
+        )
     for figure in payload["figures"]:
         _add_figure(
             doc,
@@ -1475,7 +1472,7 @@ def _add_figures_section(
     if figure_number == 1:
         _add_body(
             doc,
-            "当前成果目录未找到可插入的专题图或评价图表，请检查制图阶段输出。",
+            "当前成果目录也未找到可插入的评价图表，请检查分析阶段输出。",
         )
 
 

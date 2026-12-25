@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import threading
 from unittest.mock import patch
 
 
@@ -17,13 +18,13 @@ from qgis.core import (  # noqa: E402
     QgsVectorLayer,
 )
 from qgis.PyQt.QtCore import QProcess, Qt, QUrl  # noqa: E402
+from qgis.PyQt.QtTest import QTest  # noqa: E402
 from qgis.PyQt.QtGui import (  # noqa: E402
     QColor,
     QImage,
     QTextDocument,
 )
 from qgis.PyQt.QtWidgets import (  # noqa: E402
-    QFileDialog,
     QLabel,
     QMessageBox,
     QTextBrowser,
@@ -34,10 +35,12 @@ from qgis_plugin.landslide_ai_qgis.dock_widget import (  # noqa: E402
     KNOWLEDGE_LINK_COLOR,
     LandslideAIDock,
     LayerManagerDialog,
-    PREPROCESSING_ROLE_OPTIONS,
     PreprocessingDialog,
     _qprocess_environment,
     _system_environment_dict,
+)
+from qgis_plugin.landslide_ai_qgis.preprocessing_dialog import (  # noqa: E402
+    PreprocessingAdvancedDialog,
 )
 from qgis_plugin.landslide_ai_qgis.backend import (  # noqa: E402
     agent_process_environment,
@@ -61,6 +64,14 @@ def chain_texts(dock) -> list[str]:
             label.text() for label in widget.findChildren(QLabel)
         )
     return texts
+
+
+def wait_for_mapping_prepare(dialog, timeout_ms: int = 3000) -> None:
+    for _ in range(max(1, timeout_ms // 10)):
+        if not dialog._mapping_busy:
+            return
+        QTest.qWait(10)
+    raise AssertionError("因子映射后台准备超时")
 
 
 class FakeIface:
@@ -118,7 +129,7 @@ def main() -> None:
         for action in dock.function_menu.actions()
         if action.text() == "快速任务"
     )
-    assert "准备当前项目数据..." in [
+    assert "准备工程数据集..." in [
         action.text() for action in quick_menu.actions()
     ]
     preprocessing_root = Path(
@@ -126,14 +137,157 @@ def main() -> None:
     )
     try:
         project_meta.create_project(preprocessing_root, "数据准备项目")
-        preprocessing = PreprocessingDialog(preprocessing_root, dock)
-        assert preprocessing.table.columnCount() == 5
-        assert (
-            preprocessing.grid_reference_combo.itemData(0)
-            is None
+        pending_state = {"pending": False}
+
+        def fake_prepare(folder, mapping_path, *, overwrite=False):
+            target = Path(mapping_path).resolve()
+            existed = target.is_file()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"placeholder")
+            core_files = {
+                "landslide_label": "landslide_label.tif",
+                "elevation": "elevation.tif",
+                "slope": "slope.tif",
+                "rainfall": "rainfall.tif",
+            }
+            labels = {
+                "landslide_label": "滑坡标签",
+                "elevation": "高程",
+                "slope": "坡度",
+                "rainfall": "降雨",
+            }
+            source = Path(folder).resolve()
+            files = [
+                {
+                    "name": filename,
+                    "path": str(source / filename),
+                    "extension": ".tif",
+                    "status": "excel_mapped",
+                    "role": role,
+                    "role_label": labels[role],
+                }
+                for role, filename in core_files.items()
+            ]
+            custom_factors = []
+            ignored_files = []
+            pending_files = []
+            issues = []
+            pending_rows = []
+            if pending_state["pending"]:
+                files.append(
+                    {
+                        "name": "unknown_factor.tif",
+                        "path": str(source / "unknown_factor.tif"),
+                        "extension": ".tif",
+                        "status": "unrecognized",
+                        "role": None,
+                        "role_label": None,
+                    }
+                )
+                pending_files.append(
+                    {
+                        "name": "unknown_factor.tif",
+                        "path": str(source / "unknown_factor.tif"),
+                        "status": "unrecognized",
+                    }
+                )
+                pending_rows.append(
+                    {
+                        "row": 6,
+                        "source_file": "unknown_factor.tif",
+                    }
+                )
+            else:
+                custom_path = source / "soil_moisture.tif"
+                files.append(
+                    {
+                        "name": custom_path.name,
+                        "path": str(custom_path),
+                        "extension": ".tif",
+                        "status": "excel_custom",
+                        "role": None,
+                        "role_label": None,
+                        "custom_label": "土壤湿度",
+                        "custom_type": "continuous",
+                    }
+                )
+                custom_factors.append(
+                    {
+                        "path": str(custom_path),
+                        "label": "土壤湿度",
+                        "type": "continuous",
+                    }
+                )
+                ignored_path = source / "unused.tif"
+                files.append(
+                    {
+                        "name": ignored_path.name,
+                        "path": str(ignored_path),
+                        "extension": ".tif",
+                        "status": "ignored_by_mapping",
+                        "role": None,
+                        "role_label": None,
+                    }
+                )
+                ignored_files.append(
+                    {
+                        "name": ignored_path.name,
+                        "path": str(ignored_path),
+                    }
+                )
+            return {
+                "source_dir": str(source),
+                "mapping_path": str(target),
+                "mapping_generated": not existed,
+                "files": files,
+                "recognized_files": {
+                    role: str(source / filename)
+                    for role, filename in core_files.items()
+                },
+                "recognized_roles": list(core_files),
+                "duplicates": [],
+                "pending_files": pending_files,
+                "custom_factors": custom_factors,
+                "ignored_files": ignored_files,
+                "missing_core_roles": [],
+                "missing_core_role_labels": [],
+                "default_grid_reference": "elevation",
+                "excel_mapping": {
+                    "file": target.name,
+                    "path": str(target),
+                    "sheet": "因子映射",
+                    "rows": [],
+                    "issues": issues,
+                    "pending_rows": pending_rows,
+                    "skipped_rows": [],
+                    "custom_factors": custom_factors,
+                    "ignored_files": ignored_files,
+                },
+            }
+
+        preprocessing = PreprocessingDialog(
+            preprocessing_root,
+            dock,
+            prepare_function=fake_prepare,
         )
-        assert "自动" in preprocessing.grid_reference_combo.itemText(
-            0
+        assert preprocessing.windowTitle() == "准备工程数据集"
+        assert not hasattr(preprocessing, "table")
+        assert preprocessing.width() <= 700
+        assert preprocessing.height() <= 500
+        assert preprocessing.source_dir_edit.text() == ""
+        assert preprocessing.start_button.isEnabled() is False
+        assert preprocessing.open_mapping_button.isEnabled() is False
+        warnings = []
+        with patch.object(
+            QMessageBox,
+            "warning",
+            side_effect=lambda *args, **_kwargs: warnings.append(args),
+        ):
+            preprocessing._accept_payload()
+        assert preprocessing.payload is None
+        assert (
+            warnings
+            and warnings[0][1] == "尚未选择工程数据文件夹"
         )
         source_folder = preprocessing_root / "source"
         source_folder.mkdir()
@@ -141,87 +295,235 @@ def main() -> None:
             "landslide_label.tif",
             "elevation.tif",
             "slope.tif",
-            "aspect.tif",
-            "land_use.tif",
-            "lithology.tif",
             "rainfall.tif",
             "soil_moisture.tif",
+            "unused.tif",
+            "landslide_point.shp",
         ):
             (source_folder / name).write_bytes(b"placeholder")
-        scan = preprocessing.scan_folder(source_folder)
-        assert len(scan["missing_core_roles"]) == 0
-        assert preprocessing.table.rowCount() == 8
-        records_by_name = {
-            item["name"]: item for item in preprocessing._records
-        }
+        assert preprocessing._apply_source_folder(source_folder)
+        wait_for_mapping_prepare(preprocessing)
+        expected_mapping = (
+            preprocessing_root / "input" / "因子映射.xlsx"
+        ).resolve()
+        assert preprocessing.mapping_path == expected_mapping
+        assert expected_mapping.is_file()
+        assert Path(
+            preprocessing.scan_result["source_dir"]
+        ) == source_folder.resolve()
+        assert "映射已就绪" in preprocessing.scan_summary_label.text()
+        assert "自定义因子 1" in preprocessing.scan_summary_label.text()
+        assert "忽略 1" in preprocessing.scan_summary_label.text()
         assert (
-            records_by_name["landslide_label.tif"][
-                "mapping_combo"
-            ].currentData()
-            == "landslide_label"
-        )
-        expected_standard_types = {
-            "landslide_label.tif": "滑坡标签（固定）",
-            "aspect.tif": "自动识别：角度 / 连续值",
-            "land_use.tif": "分类型（固定）",
-            "lithology.tif": "分类型（固定）",
-            "rainfall.tif": "连续型（固定）",
-        }
-        for filename, expected_label in expected_standard_types.items():
-            type_combo = records_by_name[filename]["type_combo"]
-            assert type_combo.currentText() == expected_label
-            assert type_combo.isEnabled() is False
-        assert (
-            records_by_name["soil_moisture.tif"][
-                "name_edit"
-            ].isEnabled()
-            is False
-        )
-        custom_record = records_by_name["soil_moisture.tif"]
-        custom_record["mapping_combo"].setCurrentIndex(
-            custom_record["mapping_combo"].findData("__custom__")
-        )
-        assert custom_record["name_edit"].isEnabled() is True
-        assert custom_record["type_combo"].isEnabled() is True
-        assert custom_record["type_combo"].currentData() == "continuous"
-        assert custom_record["type_combo"].count() == 2
-        custom_record["type_combo"].setCurrentIndex(
-            custom_record["type_combo"].findData("categorical")
-        )
-        custom_record["mapping_combo"].setCurrentIndex(
-            custom_record["mapping_combo"].findData("__ignore__")
-        )
-        assert custom_record["type_combo"].currentText() == "不参与建模"
-        custom_record["mapping_combo"].setCurrentIndex(
-            custom_record["mapping_combo"].findData("__custom__")
-        )
-        assert custom_record["type_combo"].currentData() == "categorical"
-        custom_record["mapping_combo"].setCurrentIndex(
-            custom_record["mapping_combo"].findData("__ignore__")
+            Path(preprocessing.options["landslide_point_path"])
+            == (source_folder / "landslide_point.shp").resolve()
         )
         preprocessing._accept_payload()
+        wait_for_mapping_prepare(preprocessing)
         assert preprocessing.payload is not None
+        assert (
+            Path(preprocessing.payload["mapping_path"])
+            == expected_mapping
+        )
         assert set(preprocessing.payload["role_map"]) == {
             "landslide_label",
             "elevation",
             "slope",
-            "aspect",
-            "land_use",
-            "lithology",
             "rainfall",
         }
+        assert preprocessing.payload["custom_factors"] == [
+            {
+                "path": str(
+                    (source_folder / "soil_moisture.tif").resolve()
+                ),
+                "label": "土壤湿度",
+                "type": "continuous",
+            }
+        ]
         preprocessing.close()
+
+        pending_state["pending"] = True
+        blocked = PreprocessingDialog(
+            preprocessing_root,
+            dock,
+            prepare_function=fake_prepare,
+        )
+        assert blocked._apply_source_folder(source_folder)
+        wait_for_mapping_prepare(blocked)
+        assert "待处理文件" in blocked.scan_summary_label.text()
+        blocked_warnings = []
+        with patch.object(
+            QMessageBox,
+            "warning",
+            side_effect=lambda *args, **_kwargs: (
+                blocked_warnings.append(args)
+            ),
+        ):
+            blocked._accept_payload()
+            wait_for_mapping_prepare(blocked)
+        assert blocked.payload is None
+        assert (
+            blocked_warnings
+            and blocked_warnings[0][1] == "还不能开始数据准备"
+        )
+        blocked.close()
+        pending_state["pending"] = False
+
+        reused = PreprocessingDialog(
+            preprocessing_root,
+            dock,
+            prepare_function=fake_prepare,
+        )
+        assert reused._apply_source_folder(source_folder)
+        wait_for_mapping_prepare(reused)
+        assert "已复用项目内保存的映射表" in (
+            reused.scan_summary_label.text()
+        )
+        reused.close()
+
+        mapping_started = threading.Event()
+        mapping_release = threading.Event()
+
+        def slow_prepare(*args, **kwargs):
+            mapping_started.set()
+            if not mapping_release.wait(3):
+                raise TimeoutError("测试用映射准备未收到继续信号")
+            return fake_prepare(*args, **kwargs)
+
+        responsive = PreprocessingDialog(
+            preprocessing_root,
+            dock,
+            prepare_function=slow_prepare,
+            initial_source_dir=source_folder,
+            request_new_project_for_external=False,
+        )
+        assert responsive._mapping_busy
+        assert "正在后台" in responsive.scan_summary_label.text()
+        assert mapping_started.wait(2)
+        mapping_release.set()
+        wait_for_mapping_prepare(responsive)
+        assert responsive.scan_result is not None
+        responsive.close()
+
+        advanced = PreprocessingAdvancedDialog(
+            preprocessing_root,
+            dock,
+            options={"grid_reference": None},
+        )
+        assert advanced.grid_reference_combo.itemData(0) is None
+        assert "自动" in advanced.grid_reference_combo.itemText(0)
+        assert advanced.name_edit.isReadOnly()
+        assert (
+            advanced.output_parent_edit.text()
+            == str(preprocessing_root / "data" / "standard")
+        )
+        advanced.close()
+
+        external_root = Path(
+            tempfile.mkdtemp(prefix="landslide-external-smoke-")
+        )
+        try:
+            external_source = external_root / "external_source"
+            external_source.mkdir()
+            external_dialog = PreprocessingDialog(
+                preprocessing_root,
+                dock,
+                prepare_function=fake_prepare,
+            )
+            assert (
+                external_dialog._apply_source_folder(external_source)
+                is False
+            )
+            assert (
+                external_dialog.requested_new_project_source
+                == external_source.resolve()
+            )
+            external_dialog.close()
+
+            bound_root = external_root / "bound_project"
+            project_meta.create_project(
+                bound_root,
+                "绑定外部数据项目",
+                source_dataset_dir=external_source,
+            )
+            for name in (
+                "landslide_label.tif",
+                "elevation.tif",
+                "slope.tif",
+                "rainfall.tif",
+                "soil_moisture.tif",
+                "unused.tif",
+            ):
+                (external_source / name).write_bytes(b"placeholder")
+            bound_dialog = PreprocessingDialog(
+                bound_root,
+                dock,
+                prepare_function=fake_prepare,
+                initial_source_dir=external_source,
+                request_new_project_for_external=False,
+            )
+            wait_for_mapping_prepare(bound_dialog)
+            assert bound_dialog.source_dir == external_source.resolve()
+            assert (
+                bound_dialog.mapping_path
+                == (bound_root / "input" / "因子映射.xlsx").resolve()
+            )
+            assert "映射已就绪" in (
+                bound_dialog.scan_summary_label.text()
+            )
+            bound_dialog.close()
+        finally:
+            shutil.rmtree(external_root, ignore_errors=True)
     finally:
         shutil.rmtree(preprocessing_root, ignore_errors=True)
-    project_dialog = ProjectManagerDialog(dock)
-    assert project_dialog.tabs.count() == 2
-    assert project_dialog.tabs.tabText(0) == "打开项目"
-    assert project_dialog.tabs.tabText(1) == "新建项目"
-    assert all(
-        "迁移" not in project_dialog.tabs.tabText(index)
-        for index in range(project_dialog.tabs.count())
-    )
-    project_dialog.close()
+    removable = [
+        {
+            "root": str(preprocessing_root),
+            "name": "待移除项目",
+            "exists": True,
+        }
+    ]
+    removed_roots = []
+
+    def fake_remove_project(root):
+        removed_roots.append(str(root))
+        removable.clear()
+        return [str(root)]
+
+    with patch(
+        "qgis_plugin.landslide_ai_qgis.project_dialog."
+        "recent_research_projects",
+        side_effect=lambda limit=12: list(removable),
+    ), patch(
+        "qgis_plugin.landslide_ai_qgis.project_dialog."
+        "list_research_projects",
+        return_value=[],
+    ), patch(
+        "qgis_plugin.landslide_ai_qgis.project_dialog."
+        "remove_research_project",
+        side_effect=fake_remove_project,
+    ), patch.object(
+        QMessageBox,
+        "question",
+        return_value=QMessageBox.Yes,
+    ):
+        project_dialog = ProjectManagerDialog(dock)
+        assert project_dialog.tabs.count() == 2
+        assert project_dialog.tabs.tabText(0) == "打开项目"
+        assert project_dialog.tabs.tabText(1) == "新建项目"
+        assert all(
+            "迁移" not in project_dialog.tabs.tabText(index)
+            for index in range(project_dialog.tabs.count())
+        )
+        assert project_dialog.project_list.count() == 1
+        project_dialog.project_list.setCurrentRow(0)
+        project_dialog._remove_selected()
+        assert removed_roots == [str(preprocessing_root)]
+        assert project_dialog.project_list.count() == 1
+        assert (
+            project_dialog.project_list.item(0).data(Qt.UserRole) is None
+        )
+        project_dialog.close()
     for removed in (
         "result_actions",
         "load_result_button",
@@ -234,7 +536,7 @@ def main() -> None:
         assert not hasattr(dock, removed), removed
     assert dock.log.minimumHeight() >= 300
     assert isinstance(dock.log, QTextBrowser)
-    assert dock.recommendation_grid.count() >= 3
+    assert 3 <= dock.recommendation_grid.count() <= 4
     first_recommendation = dock.recommendation_grid.itemAt(0).widget()
     assert first_recommendation.text() == "滑坡易发性制图"
     dock._save_assistant_profile = lambda: None
@@ -288,11 +590,21 @@ def main() -> None:
             private_log_root,
             dock,
         )
-        assert project_preprocessing.name_edit.isReadOnly()
         assert (
-            project_preprocessing.output_parent_edit.text()
+            project_preprocessing.mapping_path
+            == (private_log_root / "input" / "因子映射.xlsx").resolve()
+        )
+        assert not hasattr(project_preprocessing, "table")
+        project_advanced = PreprocessingAdvancedDialog(
+            private_log_root,
+            dock,
+        )
+        assert project_advanced.name_edit.isReadOnly()
+        assert (
+            project_advanced.output_parent_edit.text()
             == str(private_log_root / "data" / "standard")
         )
+        project_advanced.close()
         project_preprocessing.close()
         log_path = private_log_root / "logs" / "log.txt"
         log_path.write_text('{"event":"test"}\n', encoding="utf-8")

@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 
 PROJECT_FILENAME = "project.json"
@@ -42,6 +42,14 @@ def recent_projects_file() -> Path:
 def recent_projects(limit: int = 12) -> list[dict]:
     """Read the application-level recent-project list."""
     registry = _read_json(recent_projects_file())
+    removed_entries = registry.get("removed_projects")
+    if not isinstance(removed_entries, list):
+        removed_entries = []
+    removed_keys = {
+        os.path.normcase(str(absolute_path(value)))
+        for value in removed_entries
+        if str(value).strip()
+    }
     entries = registry.get("projects")
     if not isinstance(entries, list):
         return []
@@ -55,7 +63,7 @@ def recent_projects(limit: int = 12) -> list[dict]:
             continue
         root = absolute_path(text)
         key = os.path.normcase(str(root))
-        if key in seen:
+        if key in seen or key in removed_keys:
             continue
         seen.add(key)
         exists = (root / PROJECT_FILENAME).is_file()
@@ -80,6 +88,16 @@ def record_recent_project(root: str | Path) -> list[dict]:
     payload = load_project(root_path)
     existing = recent_projects(limit=50)
     key = os.path.normcase(str(root_path))
+    registry = _read_json(recent_projects_file())
+    removed_entries = registry.get("removed_projects")
+    if not isinstance(removed_entries, list):
+        removed_entries = []
+    removed = [
+        str(absolute_path(value))
+        for value in removed_entries
+        if str(value).strip()
+        and os.path.normcase(str(absolute_path(value))) != key
+    ]
     items = [
         {
             "root": str(root_path),
@@ -94,8 +112,66 @@ def record_recent_project(root: str | Path) -> list[dict]:
         and item.get("exists")
     )
     items = items[:20]
-    _write_json(recent_projects_file(), {"projects": items})
+    _write_json(
+        recent_projects_file(),
+        {
+            "projects": items,
+            "removed_projects": removed,
+        },
+    )
     return items
+
+
+def removed_projects() -> list[str]:
+    """Return project roots removed from the visible project list."""
+    registry = _read_json(recent_projects_file())
+    entries = registry.get("removed_projects")
+    if not isinstance(entries, list):
+        return []
+    results: list[str] = []
+    seen: set[str] = set()
+    for item in entries:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        root = absolute_path(text)
+        key = os.path.normcase(str(root))
+        if key in seen:
+            continue
+        seen.add(key)
+        results.append(str(root))
+    return results
+
+
+def remove_recent_project(root: str | Path) -> list[str]:
+    """Hide a project from lists without deleting its files."""
+    root_path = absolute_path(root)
+    if not (root_path / PROJECT_FILENAME).is_file():
+        raise FileNotFoundError(f"不是研究项目目录：{root_path}")
+    registry = _read_json(recent_projects_file())
+    key = os.path.normcase(str(root_path))
+    entries = registry.get("projects")
+    items = (
+        [
+            item
+            for item in entries
+            if isinstance(item, dict)
+            and os.path.normcase(str(item.get("root") or "")) != key
+        ]
+        if isinstance(entries, list)
+        else []
+    )
+    removed = removed_projects()
+    if all(os.path.normcase(item) != key for item in removed):
+        removed.append(str(root_path))
+    _write_json(
+        recent_projects_file(),
+        {
+            "projects": items,
+            "removed_projects": removed,
+        },
+    )
+    return removed
 
 
 def list_projects(parent_dir: str | Path) -> list[dict]:
@@ -344,6 +420,7 @@ def create_project(
     name: str | None = None,
     *,
     copy_from_data_dir: str | Path | None = None,
+    source_dataset_dir: str | Path | None = None,
 ) -> dict:
     """Create a self-contained research project folder."""
     root_path = absolute_path(root)
@@ -361,6 +438,13 @@ def create_project(
         source_data = absolute_path(copy_from_data_dir)
         if not source_data.is_dir():
             raise FileNotFoundError(f"标准化数据目录不存在：{source_data}")
+    source_dataset: Path | None = None
+    if source_dataset_dir is not None:
+        source_dataset = absolute_path(source_dataset_dir)
+        if not source_dataset.is_dir():
+            raise FileNotFoundError(
+                f"工程数据集文件夹不存在：{source_dataset}"
+            )
     root_path.mkdir(parents=True, exist_ok=True)
     now = utc_now()
     payload = {
@@ -384,6 +468,14 @@ def create_project(
             "admin_boundary": None,
         },
         "qgis_project_saved_at": None,
+        "source_dataset": (
+            {
+                "path": str(source_dataset),
+                "authorized_at": now,
+            }
+            if source_dataset is not None
+            else None
+        ),
     }
     for relative in (
         "input",
@@ -403,6 +495,23 @@ def create_project(
             dirs_exist_ok=True,
         )
     return payload
+
+
+def authorized_source_dataset(root: str | Path) -> Path | None:
+    """Return the external dataset folder explicitly bound to a new project."""
+
+    payload = load_project(root)
+    binding = payload.get("source_dataset")
+    if not isinstance(binding, dict):
+        return None
+    value = str(binding.get("path") or "").strip()
+    if not value:
+        return None
+    try:
+        path = absolute_path(value)
+    except (OSError, RuntimeError):
+        return None
+    return path if path.is_dir() else None
 
 
 def open_project(root: str | Path) -> dict:

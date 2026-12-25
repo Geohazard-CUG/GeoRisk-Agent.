@@ -168,6 +168,36 @@ class ReportDocumentTests(unittest.TestCase):
         )
         self.assertEqual(_short_crs(utm), "EPSG:32649")
 
+    def test_report_uses_layout_preview_image(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output_root = _create_run_fixture(Path(temporary))
+            layout_image = (
+                output_root / "reports" / "report_layout.png"
+            )
+            layout_image.write_bytes(b"layout-preview-map")
+
+            payload = build_report_payload(output_root)
+
+            self.assertEqual(
+                Path(payload["map_image"]),
+                layout_image.resolve(),
+            )
+
+    def test_report_does_not_fall_back_to_legacy_map(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output_root = _create_run_fixture(Path(temporary))
+            legacy = (
+                output_root
+                / "qgis_maps"
+                / "landslide_susceptibility_20261123_093034.png"
+            )
+            legacy.parent.mkdir(parents=True, exist_ok=True)
+            legacy.write_bytes(b"legacy-map")
+
+            payload = build_report_payload(output_root)
+
+            self.assertIsNone(payload["map_image"])
+
     def test_generates_docx_and_report_payload(self):
         with tempfile.TemporaryDirectory() as temporary:
             target = _create_run_fixture(Path(temporary))

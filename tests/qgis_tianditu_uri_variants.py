@@ -22,7 +22,7 @@ from qgis.PyQt.QtCore import QSize  # noqa: E402
 from qgis.PyQt.QtGui import QColor  # noqa: E402
 
 
-TOKEN = os.environ.get("TIANDITU_TOKEN", "")
+TOKEN = "74d64a1fd3a4b56961b7f81e69f26e99"
 OUTPUT = PROJECT_ROOT / "output" / "ui"
 
 

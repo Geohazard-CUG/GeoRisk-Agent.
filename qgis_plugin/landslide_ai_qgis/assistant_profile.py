@@ -7,7 +7,7 @@ from pathlib import Path
 
 DEFAULT_TASKS = {
     "prepare_new_area": {
-        "title": "准备新研究区数据",
+        "title": "准备工程数据集",
         "prompt": "",
         "action": "prepare_data",
     },
@@ -16,8 +16,7 @@ DEFAULT_TASKS = {
         "prompt": (
             "请调用 run_susceptibility_workflow，使用 random_forest "
             "完成滑坡易发性分析，进行空间交叉验证和发生概率校准，"
-            "使用 quantile 生成五级分类，生成评价图表并在 QGIS 中加载图层"
-            "导出专题图。"
+            "使用 quantile 生成五级分类，并生成评价图表。"
         ),
     },
     "check_environment": {
@@ -43,13 +42,6 @@ DEFAULT_TASKS = {
         "title": "生成风险简报",
         "prompt": "",
         "action": "view_brief",
-    },
-    "export_map": {
-        "title": "导出专题图",
-        "prompt": (
-            "请调用 export_susceptibility_layout，"
-            "使用当前研究区最新成果生成并导出专题图。"
-        ),
     },
     "render_raster": {
         "title": "渲染当前栅格",
@@ -205,12 +197,6 @@ def build_recommendations(
                 task["prompt"],
             )
     if latest["completed"]:
-        task = DEFAULT_TASKS["open_output"]
-        add(
-            task_id="open_output",
-            title=task["title"],
-            action=task["action"],
-        )
         task = DEFAULT_TASKS["view_report"]
         add(
             task_id="view_report",
@@ -222,12 +208,6 @@ def build_recommendations(
             task_id="view_brief",
             title=task["title"],
             action=task["action"],
-        )
-        task = DEFAULT_TASKS["export_map"]
-        add(
-            "export_map",
-            task["title"],
-            task["prompt"],
         )
         task = DEFAULT_TASKS["load_latest"]
         add(
@@ -288,4 +268,4 @@ def build_recommendations(
             task["title"],
             task["prompt"],
         )
-    return recommendations[:5]
+    return recommendations[:4]

@@ -949,13 +949,90 @@ def _normalize_custom_factor_specs(
     return normalized
 
 
+_POINT_SHAPEFILE_SIDECARS = (
+    ".shp",
+    ".shx",
+    ".dbf",
+    ".prj",
+    ".cpg",
+    ".qpj",
+    ".sbn",
+    ".sbx",
+    ".qix",
+)
+
+
+def _validate_landslide_point_shapefile(path_value: str | Path) -> Path:
+    path = _resolve_path(path_value)
+    if path.suffix.casefold() != ".shp":
+        raise ValueError("滑坡灾害点数据必须是 Shapefile（.shp）")
+    if not path.is_file():
+        raise FileNotFoundError(f"滑坡灾害点 Shapefile 不存在：{path}")
+    missing = [
+        suffix
+        for suffix in (".shx", ".dbf", ".prj")
+        if not path.with_suffix(suffix).is_file()
+    ]
+    if missing:
+        raise ValueError(
+            "滑坡灾害点 Shapefile 不完整，缺少同名附属文件："
+            + "、".join(f"{path.stem}{suffix}" for suffix in missing)
+        )
+    return path.resolve()
+
+
+def _stage_landslide_points(
+    source: Path,
+    project_root: Path,
+) -> Path:
+    target, pending_files, conflicting_files = _landslide_point_copy_plan(
+        source,
+        project_root,
+    )
+    if conflicting_files:
+        raise FileExistsError(
+            "当前项目 input 中已有不同的 landslide_point.shp，"
+            "为避免覆盖，未复制新的灾害点数据。"
+        )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    for source_file, target_file in pending_files:
+        shutil.copy2(source_file, target_file)
+    return target
+
+
+def _landslide_point_copy_plan(
+    source: Path,
+    project_root: Path,
+) -> tuple[Path, list[tuple[Path, Path]], list[Path]]:
+    target = project_root / "input" / "landslide_point.shp"
+    pending_files: list[tuple[Path, Path]] = []
+    conflicting_files: list[Path] = []
+    for suffix in _POINT_SHAPEFILE_SIDECARS:
+        source_file = source.with_suffix(suffix)
+        target_file = target.with_suffix(suffix)
+        if not source_file.is_file():
+            continue
+        if (
+            target_file.is_file()
+            and source_file.read_bytes() == target_file.read_bytes()
+        ):
+            continue
+        if target_file.exists():
+            conflicting_files.append(target_file)
+        else:
+            pending_files.append((source_file, target_file))
+    return target, pending_files, conflicting_files
+
+
 def run_preprocessing_workflow(
     role_map: dict[str, str | Path] | None = None,
     grid_reference: str | None = None,
     output_dir: str | Path | None = None,
     *,
     source_dir: str | Path | None = None,
+    mapping_path: str | Path | None = None,
     custom_factors: list[dict] | None = None,
+    landslide_point_path: str | Path | None = None,
 ) -> dict:
     """Standardize a confirmed folder mapping and optional custom factors."""
     import rasterio
@@ -965,10 +1042,41 @@ def run_preprocessing_workflow(
         raise ValueError("必须提供标准数据输出目录 output_dir")
     source_root = None
     scan_result = None
+    validated_points = (
+        _validate_landslide_point_shapefile(landslide_point_path)
+        if landslide_point_path is not None
+        and str(landslide_point_path).strip()
+        else None
+    )
     if source_dir is not None and str(source_dir).strip():
         source_root = _resolve_path(source_dir)
-        scan_result = scan_data_folder(source_root)
+        resolved_mapping = (
+            _resolve_path(mapping_path)
+            if mapping_path is not None and str(mapping_path).strip()
+            else None
+        )
+        scan_result = scan_data_folder(
+            source_root,
+            mapping_path=resolved_mapping,
+        )
         if not role_map:
+            explicit_custom_paths: set[Path] = set()
+            for item in custom_factors or []:
+                if not isinstance(item, dict):
+                    continue
+                path_value = str(item.get("path") or "").strip()
+                if not path_value:
+                    continue
+                try:
+                    explicit_custom_paths.add(
+                        _resolve_path(path_value)
+                    )
+                except (OSError, ValueError):
+                    continue
+            explicit_custom_names = {
+                path.name.casefold()
+                for path in explicit_custom_paths
+            }
             if scan_result["duplicates"]:
                 raise ValueError(
                     "以下标准因子存在多个候选文件，请只保留一个："
@@ -977,7 +1085,56 @@ def run_preprocessing_workflow(
                         for item in scan_result["duplicates"]
                     )
                 )
+            excel_mapping = scan_result.get("excel_mapping") or {}
+            mapping_issues = list(
+                excel_mapping.get("issues") or []
+            )
+            if mapping_issues:
+                raise ValueError(
+                    "Excel 因子映射表还有错误，请修正后重试："
+                    + "；".join(mapping_issues[:5])
+                )
+            pending_rows = list(
+                excel_mapping.get("pending_rows") or []
+            )
+            pending_rows = [
+                row
+                for row in pending_rows
+                if not (
+                    explicit_custom_names
+                    and str(row.get("source_file") or "")
+                    .strip()
+                    .casefold()
+                    in explicit_custom_names
+                )
+            ]
+            if pending_rows:
+                raise ValueError(
+                    "Excel 因子映射表还有待处理行，请完善并保存后重试："
+                    f"共 {len(pending_rows)} 行"
+                )
+            pending_files = list(
+                scan_result.get("pending_files") or []
+            )
+            if explicit_custom_paths:
+                pending_files = [
+                    item
+                    for item in pending_files
+                    if _resolve_path(item["path"])
+                    not in explicit_custom_paths
+                ]
+            if pending_files:
+                raise ValueError(
+                    "以下文件尚未指定因子，请填写映射表后重试："
+                    + "、".join(
+                        item["name"] for item in pending_files[:8]
+                    )
+                )
             role_map = dict(scan_result["recognized_files"])
+            if not custom_factors:
+                custom_factors = list(
+                    scan_result.get("custom_factors") or []
+                )
         else:
             role_map = dict(role_map)
     else:
@@ -1122,6 +1279,21 @@ def run_preprocessing_workflow(
         raise FileExistsError(
             f"标准数据输出目录已存在，未执行覆盖：{destination_dir}"
         )
+    point_project_root = (
+        destination_dir.parents[2]
+        if validated_points is not None
+        else None
+    )
+    if validated_points is not None and point_project_root is not None:
+        _target, _pending, conflicting_points = _landslide_point_copy_plan(
+            validated_points,
+            point_project_root,
+        )
+        if conflicting_points:
+            raise FileExistsError(
+                "当前项目 input 中已有不同的 landslide_point.shp，"
+                "为避免覆盖，本次未处理标准数据，也未复制新的灾害点数据。"
+            )
     destination_dir.parent.mkdir(parents=True, exist_ok=True)
     staging_dir = destination_dir.parent / (
         f".{destination_dir.name}.tmp-{uuid.uuid4().hex[:8]}"
@@ -1439,6 +1611,17 @@ def run_preprocessing_workflow(
 
     final_manifest = destination_dir / "dataset_manifest.json"
     final_report = destination_dir / "processing_report.csv"
+    staged_points = None
+    if validated_points is not None:
+        project_root = (
+            point_project_root
+            if point_project_root is not None
+            else destination_dir.parents[2]
+        )
+        staged_points = _stage_landslide_points(
+            validated_points,
+            project_root,
+        )
     return {
         "status": "success",
         "dataset_id": _dataset_id(destination_dir),
@@ -1457,5 +1640,10 @@ def run_preprocessing_workflow(
             "data_dir": str(destination_dir),
             "report": str(final_report),
             "manifest": str(final_manifest),
+            **(
+                {"landslide_points": str(staged_points)}
+                if staged_points is not None
+                else {}
+            ),
         },
     }

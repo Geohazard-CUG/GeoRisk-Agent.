@@ -1,0 +1,9 @@
+{
+  "synthetic": true,
+  "derived_from": "landslide_locations.tif",
+  "feature_count": 80,
+  "selection": "connected_component_centroids_stratified",
+  "seed": 42,
+  "disclaimer": "这些点仅用于演示灾害点统计与制图功能，由现有滑坡标签栅格确定性派生，不是历史灾害记录或实地调查灾点。",
+  "created_at": "2026-12-24T08:47:05.553976+00:00"
+}

@@ -24,7 +24,7 @@ class AssistantWindow(QMainWindow):
         super().__init__(None)
         self.iface = iface
         self.plugin_dir = Path(plugin_dir)
-        self.setWindowTitle("地灾智能助手")
+        self.setWindowTitle("滑坡风险评价智能体")
         self.setWindowIcon(QIcon(str(self.plugin_dir /"icon.png")))
         self.setWindowFlags(self.windowFlags() | Qt.Window)
         self.setStyleSheet(WORKBENCH_STYLE)
@@ -60,6 +60,14 @@ class AssistantWindow(QMainWindow):
         self.assistant.map_refresh_requested.connect(
             self._request_map_refresh
         )
+        self.assistant.report_layout_provider = (
+            self._current_report_layout
+        )
+
+    def _current_report_layout(self):
+        if self.viewer is None:
+            return None
+        return self.viewer.current_layout()
 
     def _on_area_changed(self):
         self._request_map_refresh(False)

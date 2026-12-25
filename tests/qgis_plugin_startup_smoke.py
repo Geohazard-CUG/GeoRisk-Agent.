@@ -88,7 +88,9 @@ def main() -> None:
             app.processEvents()
 
         assert plugin.dock is not None
+        assert plugin.action.text() == "滑坡风险评价智能体"
         assert plugin.dock.isVisible()
+        assert plugin.dock.windowTitle() == "滑坡风险评价智能体"
         assert plugin.dock.viewer is not None
         assert plugin.dock.viewer.isVisible()
         assert plugin.dock.viewer.tabs.count() == 2

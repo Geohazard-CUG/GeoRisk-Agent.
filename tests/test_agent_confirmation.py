@@ -20,6 +20,7 @@ from agent import (
     finalize_assistant_answer,
     final_task_status,
     is_approval,
+    is_read_only_consultation_tool,
     normalize_confirmation,
     output_root_for_data_dir,
     requires_user_approval,
@@ -33,6 +34,23 @@ from landslide_ai_agent import state_db
 
 
 class AgentConfirmationTests(unittest.TestCase):
+    def test_read_only_checks_do_not_discard_source_citations(self):
+        for name in (
+            "get_project_info",
+            "get_layers",
+            "list_mappable_layers",
+            "search_knowledge",
+            "search_web",
+        ):
+            self.assertTrue(is_read_only_consultation_tool(name), name)
+        for name in (
+            "run_susceptibility_workflow",
+            "add_raster_layer",
+            "plot_raster_distribution",
+            "execute_qgis_python",
+        ):
+            self.assertFalse(is_read_only_consultation_tool(name), name)
+
     def test_text_only_reply_is_a_successful_task(self):
         self.assertEqual(
             final_task_status(
@@ -123,6 +141,23 @@ class AgentConfirmationTests(unittest.TestCase):
             CONTROLLED_MODIFICATION_TOOLS,
         )
 
+    def test_legacy_automatic_map_tool_and_parameters_are_removed(self):
+        names = {
+            item["function"]["name"]
+            for item in LOCAL_MODEL_TOOLS
+        }
+        self.assertNotIn("export_susceptibility_layout", names)
+        self.assertNotIn("export_susceptibility_layout", ALLOWED_TOOLS)
+        workflow = next(
+            item
+            for item in LOCAL_MODEL_TOOLS
+            if item["function"]["name"]
+            == "run_susceptibility_workflow"
+        )
+        properties = workflow["function"]["parameters"]["properties"]
+        for key in ("export_map", "dpi", "overlays", "graticule"):
+            self.assertNotIn(key, properties)
+
     def test_raster_distribution_tool_is_available_locally(self):
         names = {
             item["function"]["name"]
@@ -149,6 +184,24 @@ class AgentConfirmationTests(unittest.TestCase):
         self.assertIn("search_knowledge", names)
         self.assertIn("search_knowledge", ALLOWED_TOOLS)
         self.assertIn("search_knowledge", LOCAL_READ_ONLY_TOOLS)
+        self.assertIn("search_web", names)
+        self.assertIn("search_web", ALLOWED_TOOLS)
+        self.assertIn("search_web", LOCAL_READ_ONLY_TOOLS)
+        descriptions = {
+            item["function"]["name"]: item["function"]["description"]
+            for item in LOCAL_MODEL_TOOLS
+        }
+        self.assertIn("search_web", descriptions["search_knowledge"])
+        self.assertNotIn("模型自身知识补充", descriptions["search_knowledge"])
+        self.assertIn("如实说明", descriptions["search_web"])
+        self.assertIn(
+            "analyze_landslide_point_statistics",
+            names,
+        )
+        self.assertIn(
+            "analyze_landslide_point_statistics",
+            LOCAL_PROCESSING_TOOLS,
+        )
         self.assertFalse(
             requires_user_approval(
                 "search_knowledge",
@@ -258,6 +311,36 @@ class AgentConfirmationTests(unittest.TestCase):
         self.assertEqual(general["mode"], "knowledge")
         self.assertEqual(general["citations"], [])
         self.assertIn("通用知识", general["body"][0])
+
+        web_catalog = [
+            {
+                "citation_id": "web-0123456789abcdef",
+                "title": "公开网页",
+                "url": "https://example.com/landslide",
+                "snippet": "公开摘要",
+                "source_type": "web",
+            }
+        ]
+        web_answer = finalize_assistant_answer(
+            {
+                "mode": "knowledge",
+                "headline": "联网结论",
+                "body": [
+                    "当前知识库未收录该内容，以下依据联网检索结果回答。"
+                ],
+                "citations": [
+                    {"citation_id": "web-0123456789abcdef"}
+                ],
+            },
+            knowledge_citation_catalog=web_catalog,
+            used_knowledge_only=True,
+        )
+        self.assertEqual(web_answer["mode"], "knowledge")
+        self.assertEqual(len(web_answer["citations"]), 1)
+        self.assertEqual(
+            web_answer["citations"][0]["source_type"],
+            "web",
+        )
 
     def test_tool_event_arguments_exclude_generated_code(self):
         code = "import os\n" + "print('x')\n" * 200

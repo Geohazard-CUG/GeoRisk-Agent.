@@ -5,6 +5,7 @@ import math
 import os
 import shutil
 import socket
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -124,7 +125,7 @@ def validate_fixed_thresholds(
 
 
 def find_project_root(start: Path | None = None) -> Path | None:
-    """Find the Landslide AI Agent checkout containing the backend files."""
+    """Find the 滑坡风险评价智能体 checkout containing the backend files."""
     current = (start or Path(__file__)).resolve()
     candidates = [current, *current.parents]
     for candidate in candidates:
@@ -161,6 +162,197 @@ def validate_backend(project_root: Path, interpreter: Path) -> list[str]:
             f"未找到环境配置文件：{project_root / '.env'}"
         )
     return problems
+
+
+def scan_data_folder_in_application(
+    application_root: str | Path,
+    interpreter: str | Path,
+    source_dir: str | Path,
+    *,
+    mapping_path: str | Path | None = None,
+    timeout: float = 30.0,
+) -> dict:
+    """Scan with the application interpreter so embedded QGIS reads .xls."""
+
+    root = Path(application_root).expanduser().resolve()
+    python = Path(interpreter).expanduser().resolve()
+    source = Path(source_dir).expanduser().resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"应用目录不存在：{root}")
+    if not python.is_file():
+        raise FileNotFoundError(f"Python 解释器不存在：{python}")
+    if not source.is_dir():
+        raise FileNotFoundError(f"数据文件夹不存在：{source}")
+    mapping = (
+        Path(mapping_path).expanduser().resolve()
+        if mapping_path is not None and str(mapping_path).strip()
+        else None
+    )
+    if mapping is not None and not mapping.is_file():
+        raise FileNotFoundError(f"Excel 因子映射文件不存在：{mapping}")
+    script = """
+import json
+import sys
+from pathlib import Path
+
+application_root = Path(sys.argv[1]).resolve()
+source_dir = Path(sys.argv[2]).resolve()
+mapping_path = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
+sys.path.insert(0, str(application_root))
+sys.path.insert(0, str(application_root / "src"))
+from landslide_ai_agent.preprocessing_catalog import scan_data_folder
+
+payload = scan_data_folder(source_dir, mapping_path=mapping_path)
+print("@@LANDSLIDE_SCAN@@" + json.dumps(
+    payload, ensure_ascii=False, default=str
+))
+"""
+    environment = dict(os.environ)
+    environment["PYTHONIOENCODING"] = "utf-8"
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    completed = subprocess.run(
+        [
+            str(python),
+            "-c",
+            script,
+            str(root),
+            str(source),
+            *([str(mapping)] if mapping is not None else []),
+        ],
+        cwd=str(root),
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=max(1.0, float(timeout)),
+        check=False,
+        creationflags=(
+            subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        ),
+    )
+    marker = "@@LANDSLIDE_SCAN@@"
+    for line in reversed(completed.stdout.splitlines()):
+        if not line.startswith(marker):
+            continue
+        try:
+            result = json.loads(line[len(marker) :])
+        except json.JSONDecodeError as error:
+            raise RuntimeError("扫描结果不是有效 JSON") from error
+        if not isinstance(result, dict):
+            raise RuntimeError("扫描结果格式无效")
+        return result
+    detail = " ".join(
+        (completed.stderr or completed.stdout or "").split()
+    )
+    raise RuntimeError(
+        "应用解释器扫描失败"
+        + (f"：{detail[:300]}" if detail else "")
+    )
+
+
+def prepare_factor_mapping_in_application(
+    application_root: str | Path,
+    interpreter: str | Path,
+    source_dir: str | Path,
+    mapping_path: str | Path,
+    *,
+    template_path: str | Path | None = None,
+    overwrite: bool = False,
+    timeout: float = 60.0,
+) -> dict:
+    """Generate or reload a project mapping workbook with QGIS/raster support."""
+
+    root = Path(application_root).expanduser().resolve()
+    python = Path(interpreter).expanduser().resolve()
+    source = Path(source_dir).expanduser().resolve()
+    mapping = Path(mapping_path).expanduser().resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"应用目录不存在：{root}")
+    if not python.is_file():
+        raise FileNotFoundError(f"Python 解释器不存在：{python}")
+    if not source.is_dir():
+        raise FileNotFoundError(f"数据文件夹不存在：{source}")
+    if mapping.suffix.casefold() != ".xlsx":
+        raise ValueError("项目因子映射表必须是 .xlsx 文件")
+    template = (
+        Path(template_path).expanduser().resolve()
+        if template_path is not None and str(template_path).strip()
+        else None
+    )
+    if template is not None and not template.is_file():
+        raise FileNotFoundError(f"所选 Excel 映射表不存在：{template}")
+    script = """
+import json
+import sys
+from pathlib import Path
+
+application_root = Path(sys.argv[1]).resolve()
+source_dir = Path(sys.argv[2]).resolve()
+mapping_path = Path(sys.argv[3]).resolve()
+template_arg = sys.argv[4].strip() if len(sys.argv) > 4 else ""
+template_path = Path(template_arg).resolve() if template_arg else None
+overwrite = len(sys.argv) > 5 and sys.argv[5] == "1"
+sys.path.insert(0, str(application_root))
+sys.path.insert(0, str(application_root / "src"))
+from landslide_ai_agent.preprocessing_catalog import (
+    ensure_factor_mapping_workbook,
+)
+
+payload = ensure_factor_mapping_workbook(
+    source_dir,
+    mapping_path,
+    template_path=template_path,
+    overwrite=overwrite,
+)
+print("@@LANDSLIDE_PREPARE@@" + json.dumps(
+    payload, ensure_ascii=False, default=str
+))
+"""
+    environment = dict(os.environ)
+    environment["PYTHONIOENCODING"] = "utf-8"
+    environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    completed = subprocess.run(
+        [
+            str(python),
+            "-c",
+            script,
+            str(root),
+            str(source),
+            str(mapping),
+            str(template) if template is not None else "",
+            "1" if overwrite else "0",
+        ],
+        cwd=str(root),
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=max(1.0, float(timeout)),
+        check=False,
+        creationflags=(
+            subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        ),
+    )
+    marker = "@@LANDSLIDE_PREPARE@@"
+    for line in reversed(completed.stdout.splitlines()):
+        if not line.startswith(marker):
+            continue
+        try:
+            result = json.loads(line[len(marker) :])
+        except json.JSONDecodeError as error:
+            raise RuntimeError("映射表准备结果不是有效 JSON") from error
+        if not isinstance(result, dict):
+            raise RuntimeError("映射表准备结果格式无效")
+        return result
+    detail = " ".join(
+        (completed.stderr or completed.stdout or "").split()
+    )
+    raise RuntimeError(
+        "应用解释器生成或读取映射表失败"
+        + (f"：{detail[:300]}" if detail else "")
+    )
 
 
 DEFAULT_GEOPAPER_KNOWLEDGE_URL = "http://127.0.0.1:5000"
@@ -563,7 +755,20 @@ def project_summary(project_dir: str | Path) -> dict | None:
 
 def recent_research_projects(limit: int = 12) -> list[dict]:
     module = _load_project_module()
-    return module.recent_projects(limit=limit) if module is not None else []
+    if module is None:
+        return []
+    removed = {
+        os.path.normcase(str(Path(value).resolve()))
+        for value in module.removed_projects()
+    }
+    return [
+        item
+        for item in module.recent_projects(limit=limit)
+        if os.path.normcase(
+            str(Path(str(item.get("root") or "")).resolve())
+        )
+        not in removed
+    ]
 
 
 def default_research_projects_dir() -> Path:
@@ -573,13 +778,37 @@ def default_research_projects_dir() -> Path:
     return find_project_root(Path(__file__)).parent / "Projects"
 
 
-def list_research_projects(parent_dir: str | Path) -> list[dict]:
+def list_research_projects(
+    parent_dir: str | Path,
+    *,
+    include_removed: bool = False,
+) -> list[dict]:
     module = _load_project_module()
-    return (
-        module.list_projects(parent_dir)
-        if module is not None
-        else []
-    )
+    if module is None:
+        return []
+    projects = module.list_projects(parent_dir)
+    if include_removed:
+        return projects
+    removed = {
+        os.path.normcase(str(Path(value).resolve()))
+        for value in module.removed_projects()
+    }
+    return [
+        item
+        for item in projects
+        if os.path.normcase(
+            str(Path(str(item.get("root") or "")).resolve())
+        )
+        not in removed
+    ]
+
+
+def remove_research_project(project_dir: str | Path) -> list[str]:
+    """Remove a project from visible lists while keeping its files intact."""
+    module = _load_project_module()
+    if module is None:
+        raise RuntimeError("无法加载项目模块")
+    return module.remove_recent_project(project_dir)
 
 
 def open_research_project(project_dir: str | Path) -> dict | None:
@@ -623,6 +852,7 @@ def create_research_project(
     name: str,
     *,
     copy_data_from: str | Path | None = None,
+    source_dataset_dir: str | Path | None = None,
     river_path: str | Path | None = None,
     admin_boundary_path: str | Path | None = None,
 ) -> dict:
@@ -636,13 +866,14 @@ def create_research_project(
         raise ValueError(name_error)
     parent = Path(parent_dir).expanduser().resolve()
     target = parent / project_name
-    payload = module.create_project(
+    module.create_project(
         target,
         project_name,
         copy_from_data_dir=copy_data_from,
+        source_dataset_dir=source_dataset_dir,
     )
     if river_path or admin_boundary_path:
-        payload = module.set_project_vectors(
+        module.set_project_vectors(
             target,
             river_path=river_path,
             admin_boundary_path=admin_boundary_path,

@@ -27,6 +27,7 @@ from .backend import (
     list_research_projects,
     project_summary,
     recent_research_projects,
+    remove_research_project,
     validate_project_name,
 )
 
@@ -38,6 +39,7 @@ class ProjectManagerDialog(QDialog):
         super().__init__(parent)
         self.selected_project: Path | None = None
         self.changed = False
+        self._scan_parent_path = default_research_projects_dir()
         self.setWindowTitle("研究项目管理")
         self.resize(720, 560)
 
@@ -76,15 +78,18 @@ class ProjectManagerDialog(QDialog):
         row = QHBoxLayout()
         browse_scan = QPushButton("扫描文件夹...", tab)
         browse_single = QPushButton("打开其他项目...", tab)
+        remove_button = QPushButton("移除所选项目", tab)
         open_button = QPushButton("打开所选项目", tab)
         open_button.setDefault(True)
         row.addWidget(browse_scan)
         row.addWidget(browse_single)
         row.addStretch(1)
+        row.addWidget(remove_button)
         row.addWidget(open_button)
         layout.addLayout(row)
         browse_scan.clicked.connect(self._scan_parent)
         browse_single.clicked.connect(self._choose_project_folder)
+        remove_button.clicked.connect(self._remove_selected)
         open_button.clicked.connect(self._open_selected)
         self.project_list.itemDoubleClicked.connect(
             lambda _item: self._open_selected()
@@ -126,7 +131,7 @@ class ProjectManagerDialog(QDialog):
         layout.addLayout(form)
         info = QLabel(
             "不复制数据时会建立空白项目，之后可在项目中执行一次"
-            "“准备当前项目数据”，标准化结果会直接写入该项目。",
+            "“准备工程数据集”，标准化结果会直接写入该项目。",
             tab,
         )
         info.setWordWrap(True)
@@ -154,7 +159,8 @@ class ProjectManagerDialog(QDialog):
                 continue
             seen.add(key)
             candidates.append(item)
-        scan_parent = parent or default_research_projects_dir()
+        scan_parent = parent or self._scan_parent_path
+        self._scan_parent_path = scan_parent
         for item in list_research_projects(scan_parent):
             root = Path(str(item.get("root") or ""))
             key = str(root).casefold()
@@ -220,6 +226,32 @@ class ProjectManagerDialog(QDialog):
             )
             return
         self._finish_project(root)
+
+    def _remove_selected(self):
+        item = self.project_list.currentItem()
+        if item is None:
+            return
+        value = item.data(Qt.UserRole)
+        if not value:
+            return
+        root = Path(str(value))
+        answer = QMessageBox.question(
+            self,
+            "移除所选项目？",
+            "仅从项目列表移除，不会删除项目文件夹中的数据、模型和成果。\n"
+            "以后仍可通过“打开其他项目...”重新打开。\n\n"
+            f"{root}\n\n确定移除吗？",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            remove_research_project(root)
+        except Exception as exc:
+            QMessageBox.warning(self, "移除失败", str(exc))
+            return
+        self._refresh_projects()
 
     def _browse_new_parent(self):
         selected = QFileDialog.getExistingDirectory(

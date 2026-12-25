@@ -1,7 +1,7 @@
 [general]
-name=Landslide AI Agent
-description=Run the Landslide AI Agent workflow inside a QGIS dock and load prediction rasters without switching applications.
-about=This local development plugin connects a QGIS dock to the existing Landslide AI Agent backend. The backend uses the project virtual environment and the QGIS MCP server.
+name=滑坡风险评价智能体
+description=在 QGIS 停靠面板中运行滑坡风险评价智能体工作流，并加载预测栅格。
+about=本插件将 QGIS 停靠面板连接到滑坡风险评价智能体后端。后端使用项目独立虚拟环境和 QGIS MCP 服务。
 version=0.15.4
 qgisMinimumVersion=3.28
 icon=icon.svg

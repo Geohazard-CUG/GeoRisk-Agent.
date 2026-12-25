@@ -342,10 +342,40 @@ class RiskBriefTests(unittest.TestCase):
                 payload["issuers"],
                 ["无界县规划和自然资源局", "无界县气象局"],
             )
+            self.assertIsNone(payload["map_image"])
+            self.assertIn("未插入配图", payload["fallback_note"])
             result = generate_brief_report(output_root, project_root=root)
             self.assertTrue(Path(result["report_path"]).is_file())
             generated = Document(result["report_path"])
-            self.assertEqual(len(generated.inline_shapes), 1)
+            self.assertEqual(len(generated.inline_shapes), 0)
+
+            layout_image = (
+                output_root / "reports" / "report_layout.png"
+            )
+            layout_image.parent.mkdir(parents=True, exist_ok=True)
+            icon = (
+                Path(__file__).resolve().parents[1]
+                / "qgis_plugin"
+                / "landslide_ai_qgis"
+                / "icon.png"
+            )
+            layout_image.write_bytes(icon.read_bytes())
+            preferred = build_brief_payload(
+                output_root,
+                project_root=root,
+            )
+            self.assertEqual(
+                Path(preferred["map_image"]),
+                layout_image.resolve(),
+            )
+            preferred_result = generate_brief_report(
+                output_root,
+                project_root=root,
+            )
+            self.assertEqual(
+                Path(preferred_result["map_image"]),
+                layout_image.resolve(),
+            )
 
     def test_missing_admin_boundary_falls_back_with_explicit_note(self):
         with tempfile.TemporaryDirectory() as temporary:

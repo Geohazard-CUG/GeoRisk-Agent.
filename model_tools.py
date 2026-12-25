@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -197,6 +198,184 @@ def search_geopaper_knowledge(arguments=None) -> dict:
     return result
 
 
+_PRIVATE_WEB_QUERY_PATH = re.compile(
+    r"(?i)(?:\b[a-z]:[\\/][^\s\"'<>|]+"
+    r"|\\\\[^\s\"'<>|]+|file://)"
+)
+_WEB_URL = re.compile(r"^https?://", re.IGNORECASE)
+
+
+def _safe_web_error(value: str, api_key: str) -> str:
+    text = " ".join(str(value or "").split())
+    if api_key:
+        text = text.replace(api_key, "***")
+    return text[:400]
+
+
+def search_web(arguments=None) -> dict:
+    """Search public web pages through Tavily after local sources miss."""
+
+    arguments = arguments or {}
+    query = " ".join(
+        str(arguments.get("query") or "").split()
+    ).strip()
+    if not query:
+        return {
+            "status": "failed",
+            "query": "",
+            "provider": "Tavily",
+            "results": [],
+            "message": "联网检索问题不能为空。",
+        }
+    if _PRIVATE_WEB_QUERY_PATH.search(query):
+        return {
+            "status": "failed",
+            "query": query,
+            "provider": "Tavily",
+            "results": [],
+            "message": (
+                "联网检索问题包含本地文件路径，为避免把项目信息发送到"
+                "外部服务，本次未执行检索。请改写为不包含本地路径的问题。"
+            ),
+        }
+    api_key = str(os.getenv("TAVILY_API_KEY") or "").strip()
+    if not api_key:
+        return {
+            "status": "failed",
+            "query": query,
+            "provider": "Tavily",
+            "results": [],
+            "message": (
+                "尚未配置 TAVILY_API_KEY，无法执行联网检索。"
+                "请在程序目录的本地 .env 文件中配置后重启智能体。"
+            ),
+        }
+    try:
+        max_results = int(arguments.get("max_results", 4))
+    except (TypeError, ValueError):
+        max_results = 4
+    max_results = max(1, min(5, max_results))
+    try:
+        timeout = max(
+            3.0,
+            min(
+                30.0,
+                float(os.getenv("TAVILY_TIMEOUT", "15")),
+            ),
+        )
+    except ValueError:
+        timeout = 15.0
+    payload = {
+        "query": query[:500],
+        "max_results": max_results,
+        "search_depth": "basic",
+        "include_answer": False,
+        "include_raw_content": False,
+    }
+    request = Request(
+        "https://api.tavily.com/search",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            body = response.read().decode("utf-8", errors="replace")
+    except HTTPError as exc:
+        detail = ""
+        try:
+            error_payload = json.loads(
+                exc.read().decode("utf-8", errors="replace")
+            )
+            if isinstance(error_payload, dict):
+                detail = str(
+                    error_payload.get("detail")
+                    or error_payload.get("message")
+                    or ""
+                )
+        except (OSError, json.JSONDecodeError):
+            detail = ""
+        detail = _safe_web_error(detail, api_key)
+        return {
+            "status": "failed",
+            "query": query,
+            "provider": "Tavily",
+            "results": [],
+            "message": (
+                f"Tavily 联网检索返回 HTTP {exc.code}"
+                + (f"：{detail}" if detail else "")
+            ),
+        }
+    except (URLError, TimeoutError, OSError):
+        return {
+            "status": "failed",
+            "query": query,
+            "provider": "Tavily",
+            "results": [],
+            "message": "无法连接 Tavily 联网检索服务，本次没有外部检索结果。",
+        }
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        return {
+            "status": "failed",
+            "query": query,
+            "provider": "Tavily",
+            "results": [],
+            "message": "Tavily 返回了无法解析的 JSON。",
+        }
+    if not isinstance(payload, dict):
+        return {
+            "status": "failed",
+            "query": query,
+            "provider": "Tavily",
+            "results": [],
+            "message": "Tavily 返回格式错误。",
+        }
+    results = []
+    for item in payload.get("results") or []:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not _WEB_URL.match(url):
+            continue
+        title = " ".join(str(item.get("title") or url).split()).strip()
+        content = " ".join(
+            str(item.get("content") or "").split()
+        ).strip()
+        result = {
+            "title": title[:240],
+            "url": url[:1000],
+            "content": content[:1600],
+        }
+        published_date = str(
+            item.get("published_date") or ""
+        ).strip()
+        if published_date:
+            result["published_date"] = published_date[:80]
+        results.append(result)
+        if len(results) >= max_results:
+            break
+    if not results:
+        return {
+            "status": "empty",
+            "query": query[:500],
+            "provider": "Tavily",
+            "results": [],
+            "message": "联网检索没有返回可用网页结果。",
+        }
+    return {
+        "status": "success",
+        "query": query[:500],
+        "provider": "Tavily",
+        "results": results,
+    }
+
+
 def get_model_environment():
     """检查本地模型分析环境，不执行任何数据处理。"""
 
@@ -226,108 +405,6 @@ def get_model_environment():
         "all_packages_available": all(package_status.values()),
         "message": "本地模型工具模块运行正常，尚未执行任何模型分析。",
     }
-
-
-_OVERLAY_SCHEMA = {
-    "type": "array",
-    "description": (
-        "制图叠加图层。每项可设置 source、name、style、opacity、"
-        "z_order、show_in_legend 和 visible。style 可以是预设名，"
-        "也可以是包含颜色和线宽等属性的对象。"
-    ),
-    "items": {
-        "type": "object",
-        "properties": {
-            "source": {
-                "type": "string",
-                "description": "图层文件路径。",
-            },
-            "name": {
-                "type": "string",
-                "description": "图例和图层列表中的名称。",
-            },
-            "style": {
-                "anyOf": [
-                    {"type": "string"},
-                    {"type": "object"},
-                ],
-                "description": (
-                    "样式预设或自定义样式，例如 water、river_line、"
-                    "boundary、road、landslide_point。"
-                ),
-            },
-            "opacity": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1,
-            },
-            "z_order": {
-                "type": "integer",
-                "description": "数值越大，图层越靠上。",
-            },
-            "show_in_legend": {"type": "boolean"},
-            "visible": {"type": "boolean"},
-        },
-        "required": ["source"],
-    },
-}
-
-_GRATICULE_SCHEMA = {
-    "type": "object",
-    "description": (
-        "版面经纬网配置。默认启用 EPSG:4326、经纬间隔 0.1 度，"
-        "地图和栅格仍保持项目 CRS。"
-    ),
-    "properties": {
-        "enabled": {
-            "type": "boolean",
-            "default": True,
-        },
-        "crs": {
-            "type": "string",
-            "default": "EPSG:4326",
-        },
-        "interval_x": {
-            "type": "number",
-            "default": 0.1,
-            "exclusiveMinimum": 0,
-        },
-        "interval_y": {
-            "type": "number",
-            "default": 0.1,
-            "exclusiveMinimum": 0,
-        },
-        "precision": {
-            "type": "integer",
-            "default": 2,
-            "minimum": 0,
-            "maximum": 8,
-        },
-        "line_color": {
-            "type": "string",
-            "default": "#6B7280",
-        },
-        "line_width": {
-            "type": "number",
-            "default": 0.2,
-        },
-        "opacity": {
-            "type": "number",
-            "default": 0.42,
-            "minimum": 0,
-            "maximum": 1,
-        },
-        "text_color": {
-            "type": "string",
-            "default": "#374151",
-        },
-        "font_size": {
-            "type": "number",
-            "default": 7,
-        },
-    },
-    "required": [],
-}
 
 
 # 本地模型工具定义，格式与 DeepSeek function calling 兼容
@@ -376,7 +453,7 @@ LOCAL_MODEL_TOOLS = [
             "name": "list_mappable_layers",
             "description": (
                 "扫描目录中的 Shapefile、GeoPackage、GeoJSON 和 GeoTIFF，"
-                "返回可用图层、格式、基础空间信息及可用样式预设。"
+                "返回可用图层、格式和基础空间信息。"
                 "省略 root 时扫描当前项目的标准化数据目录；"
                 "项目尚无标准化数据时扫描项目 input 目录。"
             ),
@@ -402,19 +479,41 @@ LOCAL_MODEL_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "get_latest_result_figures",
+            "description": (
+                "只读返回当前研究区最近一次已完成易发性成果的专题图和"
+                "评价统计图路径，用于在回复成果区直接展示图片链接与缩略图。"
+                "用户要求查看易发性结果图、专题图、评价图表或最新成果图件时"
+                "调用本工具，不要为此重新运行分析流程。"
+                "只返回已存在且位于当前项目成果目录内的图片；"
+                "没有完成成果时会明确说明。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "run_preprocessing_workflow",
             "description": (
-                "按标准文件名扫描一个研究区数据文件夹，或使用用户在"
-                "数据准备界面确认的映射，将数据统一到目标网格并生成"
+                "扫描一个研究区数据文件夹：优先采用项目 input/因子映射.xlsx"
+                "或指定 Excel 映射表，无映射时按标准文件名识别；也可使用用户"
+                "在数据准备界面确认的映射，将数据统一到目标网格并生成"
                 "易发性工作流可直接读取的标准数据目录。核心因子为"
                 "滑坡标签、高程和坡度，三者必须同时存在；标签接受"
                 " landslide_locations.tif、landslide_label.tif 和"
                 " landslide_locations.shp。其他标准因子可缺失。"
                 "命名大小写可容错；错拼只提示疑似项，不得静默猜测；"
                 "同一标准因子出现多个文件时必须由用户确认保留项。"
-                "未知栅格可通过 custom_factors 命名为自定义因子，"
+                "Excel 可把未知栅格标为 custom 自定义因子或 ignore 忽略；"
+                "也可通过 custom_factors 命名为自定义因子，"
                 "type 默认 continuous，也可为 categorical；自定义因子"
-                "会进入样本、训练、预测和特征重要性。"
+                "会进入样本、训练、预测和特征重要性。Excel 只说明源文件"
+                "对应哪个标准因子，不会把表格数值当作因子。"
             ),
             "parameters": {
                 "type": "object",
@@ -424,6 +523,14 @@ LOCAL_MODEL_TOOLS = [
                         "description": (
                             "用户选择的研究区原始数据文件夹。只扫描该层的"
                             "标准命名栅格和滑坡标签 Shapefile，不递归子目录。"
+                        ),
+                    },
+                    "mapping_path": {
+                        "type": "string",
+                        "description": (
+                            "可选 Excel 因子映射表路径（.xls/.xlsx）。"
+                            "省略时优先使用项目 input/因子映射.xlsx，"
+                            "否则使用数据文件夹内唯一有效映射表或标准文件名识别。"
                         ),
                     },
                     "role_map": {
@@ -468,6 +575,15 @@ LOCAL_MODEL_TOOLS = [
                         "description": (
                             "可选的网格参考角色。省略时优先使用高程，"
                             "其次坡度，再选择其他已确认栅格。"
+                        ),
+                    },
+                    "landslide_point_path": {
+                        "type": "string",
+                        "description": (
+                            "可选滑坡灾害点 Shapefile（.shp）路径。预处理"
+                            "成功后会连同同名附属文件复制到当前项目 input/"
+                            "landslide_point.shp，供用户之后明确要求查看灾害点"
+                            "统计时使用；本工具不会自动统计灾害点。"
                         ),
                     },
                     "output_dir": {
@@ -578,19 +694,6 @@ LOCAL_MODEL_TOOLS = [
                             "模型和分类方法的最新完成成果。"
                         ),
                     },
-                    "export_map": {
-                        "type": "boolean",
-                        "description": "是否在同一次任务中生成 QGIS 专题图。",
-                        "default": True,
-                    },
-                    "dpi": {
-                        "type": "integer",
-                        "description": "QGIS 地图导出分辨率，默认 300。",
-                        "default": 300,
-                        "minimum": 72,
-                    },
-                    "overlays": _OVERLAY_SCHEMA,
-                    "graticule": _GRATICULE_SCHEMA,
                 },
                 "required": [],
             },
@@ -644,6 +747,35 @@ LOCAL_MODEL_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "search_web",
+            "description": (
+                "使用 Tavily 检索公开网页。仅在当前项目/成果文件不能回答、"
+                "且 geopaper 本地知识库也没有足够内容时调用。不要把本地"
+                "文件路径、项目数据、密钥或未公开资料写入 query。"
+                "联网检索仍无可靠结果时，应如实说明无法可靠回答。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "不含本地文件路径的公开检索问题。",
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "default": 4,
+                        "minimum": 1,
+                        "maximum": 5,
+                        "description": "最多返回的网页结果数。",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "search_knowledge",
             "description": (
                 "只读查询 geopaper 地质灾害知识库中的 Wiki 页面。"
@@ -651,8 +783,9 @@ LOCAL_MODEL_TOOLS = [
                 "论文结论；不用于读取当前 QGIS 工程、最新成果或项目指标。"
                 "返回最多 3 个页面的摘要、适用范围、局限、相关摘录及"
                 "固定原文分块引用。无结果时 results 为空，应说明当前知识库"
-                "未收录该内容，之后可使用模型自身知识补充并明确标注"
-                "不是知识库结论。"
+                "未收录该内容；若问题仍需要公开资料，再调用 search_web。"
+                "不得用模型自身知识冒充系统成果、知识库结论或联网结果；"
+                "全部来源均无可靠答案时如实说明。"
             ),
             "parameters": {
                 "type": "object",
@@ -685,6 +818,36 @@ LOCAL_MODEL_TOOLS = [
                     },
                 },
                 "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "analyze_landslide_point_statistics",
+            "description": (
+                "仅在用户完成易发性制图后、又明确要求“查看灾害点统计"
+                "情况”或同类操作时调用。读取当前项目 input/"
+                "landslide_point.shp（或用户明确给出的 Shapefile 路径），"
+                "按当前项目最新完成成果的五级分类栅格统计各等级灾害点"
+                "数量和占比，并输出统计 CSV、JSON、柱状图和叠加专题图。"
+                "没有灾害点时不得生成零统计，必须提示尚未输入灾害点。"
+                "完成制图本身不得自动调用本工具。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "point_path": {
+                        "type": "string",
+                        "description": (
+                            "可选：用户在本次请求中明确提供的点 Shapefile"
+                            "路径。省略时使用当前项目 input/"
+                            "landslide_point.shp。外部路径只读取并复制到"
+                            "当前项目 input 作为灾害点输入，不会修改源文件。"
+                        ),
+                    },
+                },
+                "required": [],
             },
         },
     },
@@ -779,47 +942,15 @@ LOCAL_MODEL_TOOLS = [
     {
         "type": "function",
         "function": {
-            "name": "export_susceptibility_layout",
-            "description": (
-                "在 QGIS 中加载正式易发性栅格，设置五级分位配色，"
-                "创建专题图布局，添加图例和比例尺，并导出 PDF 与 PNG。"
-                "省略 output_root 时默认使用当前项目的最新完成成果。"
-                "会创建 QGIS "
-                "检查点，但不会保存 QGIS 工程；可自动执行。"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "output_root": {
-                        "type": "string",
-                        "description": (
-                            "可选成果目录。省略时使用当前研究区最新"
-                            "完成成果目录。"
-                        ),
-                    },
-                    "dpi": {
-                        "type": "integer",
-                        "description": "地图导出分辨率，默认 300。",
-                        "default": 300,
-                        "minimum": 72,
-                    },
-                    "overlays": _OVERLAY_SCHEMA,
-                    "graticule": _GRATICULE_SCHEMA,
-                },
-                "required": [],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
             "name": "generate_risk_brief",
             "description": (
                 "根据易发性评价成果生成 DOCX 风险简报：包含标题、分析"
-                "时间范围、按乡镇/评价单元统计的风险等级数量、带图例的"
-                "专题图以及发布单位。默认使用当前研究区最新完成成果和"
-                "该研究区配置的乡镇/行政边界矢量；未配置边界时仅输出"
-                "全区统计。可自动生成。"
+                "时间范围、按乡镇/评价单元统计的风险等级数量和发布单位。"
+                "有乡镇/评价单元边界时生成单元统计图；无单元图时使用当前"
+                "布局预览导出的专题图，缺少布局配图时仅输出统计文字。"
+                "默认使用当前研究区最新完成成果和"
+                "该研究区配置的乡镇/行政边界矢量；未配置边界时按全区统计，"
+                "不生成单元统计图。可自动生成。"
             ),
             "parameters": {
                 "type": "object",
@@ -857,6 +988,9 @@ def call_local_tool(name, arguments=None):
     if name == "search_knowledge":
         return search_geopaper_knowledge(arguments)
 
+    if name == "search_web":
+        return search_web(arguments)
+
     if name == "list_available_models":
         from landslide_ai_agent.models import list_models
 
@@ -870,9 +1004,6 @@ def call_local_tool(name, arguments=None):
     if name == "list_mappable_layers":
         from landslide_ai_agent.map_catalog import (
             list_mappable_layers,
-        )
-        from landslide_ai_agent.map_styles import (
-            list_style_presets,
         )
 
         root_value = arguments.get("root")
@@ -890,8 +1021,14 @@ def call_local_tool(name, arguments=None):
             str(root_value),
             recursive=bool(arguments.get("recursive", True)),
         )
-        result["style_presets"] = list_style_presets()
         return result
+
+    if name == "get_latest_result_figures":
+        from landslide_ai_agent.result_gallery import (
+            get_latest_result_figures,
+        )
+
+        return get_latest_result_figures(_project_root())
 
     if name == "run_preprocessing_workflow":
         from landslide_ai_agent.preprocessing import (
@@ -912,12 +1049,48 @@ def call_local_tool(name, arguments=None):
                     f"{paths.data_dir}，收到：{requested.resolve()}"
                 )
         output_dir = str(paths.data_dir)
+        source_value = str(
+            arguments.get("source_dir") or ""
+        ).strip()
+        source_dir = None
+        if source_value:
+            requested_source = Path(source_value).expanduser()
+            if not requested_source.is_absolute():
+                requested_source = root / requested_source
+            source_dir = requested_source.resolve()
+            if not project_meta.is_path_within(source_dir, root):
+                authorized = project_meta.authorized_source_dataset(root)
+                if (
+                    authorized is None
+                    or os.path.normcase(str(authorized.resolve()))
+                    != os.path.normcase(str(source_dir))
+                ):
+                    return {
+                        "status": "failed",
+                        "message": (
+                            "当前研究项目不能直接绑定外部数据文件夹。"
+                            "请先在对话中输入“把该文件夹作为新研究区数据"
+                            "输入”，系统会要求命名并新建、切换项目后再准备"
+                            "工程数据集。"
+                        ),
+                    }
         role_map = arguments.get("role_map")
         if not isinstance(role_map, dict) or not role_map:
             role_map = None
         custom_factors = arguments.get("custom_factors")
         if not isinstance(custom_factors, list):
             custom_factors = None
+        mapping_value = str(arguments.get("mapping_path") or "").strip()
+        mapping_path = None
+        if mapping_value:
+            requested_mapping = Path(mapping_value).expanduser()
+            if not requested_mapping.is_absolute():
+                requested_mapping = root / requested_mapping
+            mapping_path = requested_mapping.resolve()
+        else:
+            project_mapping = paths.input_dir / "因子映射.xlsx"
+            if project_mapping.is_file():
+                mapping_path = project_mapping.resolve()
         return run_preprocessing_workflow(
             role_map=role_map,
             grid_reference=(
@@ -925,11 +1098,13 @@ def call_local_tool(name, arguments=None):
                 or None
             ),
             output_dir=output_dir,
-            source_dir=(
-                str(arguments.get("source_dir") or "").strip()
+            source_dir=source_dir,
+            mapping_path=mapping_path,
+            custom_factors=custom_factors,
+            landslide_point_path=(
+                str(arguments.get("landslide_point_path") or "").strip()
                 or None
             ),
-            custom_factors=custom_factors,
         )
 
     if name == "generate_risk_brief":
@@ -1043,6 +1218,109 @@ def call_local_tool(name, arguments=None):
             output_root,
             bins=int(arguments.get("bins", 60)),
         )
+
+    if name == "analyze_landslide_point_statistics":
+        from landslide_ai_agent import project as project_meta
+        from landslide_ai_agent.config import new_run_output_root
+        from landslide_ai_agent.landslide_points import (
+            analyze_landslide_point_statistics,
+            import_landslide_points,
+        )
+
+        root = _project_root()
+        paths = project_meta.resolve_project_paths(root)
+        point_value = str(arguments.get("point_path") or "").strip()
+        imported_note = None
+        if point_value:
+            point_path = Path(point_value).expanduser()
+            if not point_path.is_absolute():
+                point_path = root / point_path
+            point_path = point_path.resolve()
+            if not point_path.is_file():
+                return {
+                    "status": "failed",
+                    "reason": "missing_points",
+                    "message": (
+                        "找不到用户指定的灾害点 Shapefile："
+                        f"{point_path}"
+                    ),
+                    "results": [],
+                }
+            if not project_meta.is_path_within(point_path, root):
+                try:
+                    point_path, imported_note = import_landslide_points(
+                        root,
+                        point_path,
+                    )
+                except Exception as error:
+                    return {
+                        "status": "failed",
+                        "reason": "invalid_points",
+                        "message": str(error),
+                        "results": [],
+                    }
+        else:
+            point_path = paths.input_dir / "landslide_point.shp"
+        if not point_path.is_file():
+            return {
+                "status": "failed",
+                "reason": "missing_points",
+                "message": (
+                    "尚未输入灾害点数据。请提供 landslide_point.shp，"
+                    "或在“准备工程数据集”的“灾害点数据”中选择 Shapefile；"
+                    "本次未生成统计或制图成果。"
+                ),
+                "results": [],
+            }
+        area = _current_area_record()
+        run = (
+            area.get("latest_run")
+            if isinstance(area, dict)
+            else None
+        )
+        if not isinstance(run, dict) or not run.get("output_root"):
+            return {
+                "status": "failed",
+                "reason": "missing_classification",
+                "message": (
+                    "当前研究区还没有最新完成的易发性制图成果，"
+                    "无法按易发性等级统计灾害点。"
+                ),
+                "results": [],
+            }
+        class_path = (
+            Path(str(run["output_root"]))
+            / "prediction"
+            / "susceptibility_class.tif"
+        )
+        if not class_path.is_file():
+            return {
+                "status": "failed",
+                "reason": "missing_classification",
+                "message": (
+                    "最新成果目录中缺少 susceptibility_class.tif，"
+                    "无法进行灾害点等级统计。"
+                ),
+                "results": [],
+            }
+        output_root = new_run_output_root(
+            paths.output_dir / "landslide_points",
+            as_child=True,
+        )
+        try:
+            return analyze_landslide_point_statistics(
+                point_path,
+                class_path,
+                output_root,
+                imported_note=imported_note,
+            )
+        except Exception as error:
+            return {
+                "status": "failed",
+                "reason": "statistics_failed",
+                "message": str(error),
+                "results": [],
+            }
 
     if name == "execute_qgis_python":
         raise RuntimeError(

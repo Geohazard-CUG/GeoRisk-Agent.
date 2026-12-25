@@ -6,9 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from landslide_ai_agent.mapping import (
-    _is_generated_susceptibility_layer,
     _layer_source_within_root,
-    prepare_project_layers_for_mapping,
     release_layers_for_output_root,
 )
 
@@ -109,38 +107,6 @@ class MappingLayerTests(unittest.TestCase):
                 )
             )
 
-    def test_generated_susceptibility_layer_detection_is_specific(self):
-        self.assertTrue(
-            _is_generated_susceptibility_layer(
-                {
-                    "name": "滑坡易发性_随机森林_20261221_100000",
-                    "source": (
-                        r"D:\output\susceptibility_秭归_v3"
-                        r"\prediction\susceptibility_class.tif"
-                    ),
-                }
-            )
-        )
-        self.assertFalse(
-            _is_generated_susceptibility_layer(
-                {
-                    "name": "我的滑坡易发性分析",
-                    "source": (
-                        r"D:\output\susceptibility_秭归_v3"
-                        r"\prediction\susceptibility_class.tif"
-                    ),
-                }
-            )
-        )
-        self.assertFalse(
-            _is_generated_susceptibility_layer(
-                {
-                    "name": "滑坡易发性_随机森林_20261221_100000",
-                    "source": r"D:\data\user_factor.tif",
-                }
-            )
-        )
-
     def test_release_layers_for_output_root_removes_only_matching(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -195,71 +161,6 @@ class MappingLayerTests(unittest.TestCase):
                 ["layer-inside-a", "layer-inside-b"],
             )
             self.assertNotIn("layer-outside", session.removed)
-
-    def test_prepare_mapping_removes_old_results_and_hides_other_layers(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            output_root = root / "output" / "susceptibility_新县_v3_20261221"
-            old_output = (
-                root / "output" / "susceptibility_新县_v3_20261220"
-            )
-            old_raster = (
-                old_output
-                / "prediction"
-                / "susceptibility_class.tif"
-            )
-            old_raster.parent.mkdir(parents=True)
-            old_raster.write_bytes(b"old")
-            current_raster = (
-                output_root
-                / "prediction"
-                / "susceptibility_class.tif"
-            )
-            current_raster.parent.mkdir(parents=True)
-            current_raster.write_bytes(b"current")
-            overlay = root / "input" / "river.shp"
-            overlay.parent.mkdir(parents=True)
-            overlay.write_bytes(b"river")
-            session = FakeSession(
-                [
-                    {
-                        "id": "old-auto-layer",
-                        "name": "滑坡易发性_随机森林_20261220_100000",
-                        "source": str(old_raster),
-                    },
-                    {
-                        "id": "current-auto-layer",
-                        "name": "滑坡易发性_随机森林_20261221_100000",
-                        "source": str(current_raster),
-                    },
-                    {
-                        "id": "user-overlay",
-                        "name": "研究区水系",
-                        "source": str(overlay),
-                    },
-                ]
-            )
-
-            removed = asyncio.run(
-                prepare_project_layers_for_mapping(
-                    session,
-                    output_root,
-                )
-            )
-
-            self.assertEqual(
-                [item["id"] for item in removed],
-                ["old-auto-layer", "current-auto-layer"],
-            )
-            self.assertEqual(
-                session.removed,
-                ["old-auto-layer", "current-auto-layer"],
-            )
-            self.assertEqual(
-                session.visibility,
-                {"user-overlay": False},
-            )
-
 
 if __name__ == "__main__":
     unittest.main()

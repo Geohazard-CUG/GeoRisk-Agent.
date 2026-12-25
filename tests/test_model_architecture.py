@@ -17,12 +17,7 @@ from landslide_ai_agent.classification import (
 from landslide_ai_agent.map_catalog import list_mappable_layers
 from landslide_ai_agent.mapping import (
     _raster_class_render_code,
-    _constrain_graticule_density,
-    _layout_extent_code,
-    _padded_extent,
 )
-from landslide_ai_agent.map_specs import GraticuleSpec, LayerSpec
-from landslide_ai_agent.map_styles import resolve_style
 from landslide_ai_agent.models import (
     create_estimator,
     get_model_definition,
@@ -218,69 +213,6 @@ class ModelArchitectureTests(unittest.TestCase):
             self.assertEqual(catalog["root"], str((root / "input").resolve()))
             self.assertIn("gpkg", catalog["supported_formats"])
             self.assertIn("tif", catalog["supported_formats"])
-
-    def test_layer_spec_and_water_style(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary) / "项目"
-            create_project(root, "图层项目")
-            specification = LayerSpec.from_dict(
-                {
-                    "source": "input/river.shp",
-                    "name": "水系",
-                    "style": "water",
-                    "opacity": 0.88,
-                }
-            )
-            set_active_project_root(root)
-            try:
-                resolved = specification.resolve_source()
-            finally:
-                set_active_project_root(None)
-            self.assertEqual(resolved, (root / "input" / "river.shp").resolve())
-        style = resolve_style(specification.style)
-        self.assertEqual(style["fill_color"], "#4FA3D1")
-        self.assertEqual(style["geometry"], "polygon")
-
-    def test_graticule_defaults_and_validation(self):
-        specification = GraticuleSpec.from_dict(None)
-        self.assertTrue(specification.enabled)
-        self.assertEqual(specification.crs, "EPSG:4326")
-        self.assertEqual(specification.interval_x, 0.1)
-        self.assertEqual(specification.font_size, 8.5)
-        with self.assertRaises(ValueError):
-            GraticuleSpec.from_dict({"interval_x": 0})
-
-    def test_layout_map_uses_explicit_raster_extent(self):
-        code = _layout_extent_code(
-            "layout",
-            144098.57,
-            3416793.10,
-            205478.57,
-            3448713.10,
-        )
-        self.assertIn("map_item.zoomToExtent", code)
-        self.assertIn("144098.57", code)
-        self.assertIn("205478.57", code)
-
-    def test_map_extent_padding_adds_visible_margin(self):
-        padded = _padded_extent(0, 0, 100, 50, padding=0.04)
-        self.assertEqual(padded, (-4, -2, 104, 52))
-
-    def test_graticule_density_is_bounded(self):
-        specification = GraticuleSpec.from_dict(
-            {
-                "interval_x": 0.02,
-                "interval_y": 0.02,
-                "precision": 3,
-            }
-        )
-        _constrain_graticule_density(
-            specification,
-            lon_span=0.68,
-            lat_span=0.32,
-        )
-        self.assertEqual(specification.interval_x, 0.1)
-        self.assertEqual(specification.interval_y, 0.05)
 
     def test_qgis_raster_renderer_is_discrete_green_to_red(self):
         code = _raster_class_render_code(

@@ -63,6 +63,45 @@ class ProjectStructureTests(unittest.TestCase):
     def tearDown(self):
         project_meta.set_active_project_root(None)
 
+    def test_external_dataset_binding_is_explicit_to_one_project(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            source = base / "外部工程数据"
+            source.mkdir()
+            bound_root = base / "Projects" / "已绑定项目"
+            wait_root = base / "Projects" / "未绑定项目"
+            project_meta.create_project(
+                bound_root,
+                "已绑定项目",
+                source_dataset_dir=source,
+            )
+            project_meta.create_project(wait_root, "未绑定项目")
+
+            self.assertEqual(
+                project_meta.authorized_source_dataset(bound_root),
+                source.resolve(),
+            )
+            self.assertIsNone(
+                project_meta.authorized_source_dataset(wait_root)
+            )
+
+    def test_preprocessing_tool_refuses_unbound_external_folder(self):
+        import model_tools
+
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            source = base / "桌面工程数据"
+            source.mkdir()
+            root = base / "Projects" / "当前项目"
+            project_meta.create_project(root)
+            with patch.object(model_tools, "_project_root", return_value=root):
+                result = model_tools.call_local_tool(
+                    "run_preprocessing_workflow",
+                    {"source_dir": str(source)},
+                )
+            self.assertEqual(result["status"], "failed")
+            self.assertIn("不能直接绑定外部数据文件夹", result["message"])
+
     def test_create_project_copies_data_and_vector_sidecars(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -493,6 +532,37 @@ class ProjectStructureTests(unittest.TestCase):
                 recent = backend.recent_research_projects()
                 self.assertEqual(recent[0]["root"], created["root"])
                 self.assertTrue(recent[0]["exists"])
+                backend.remove_research_project(created["root"])
+                self.assertTrue(Path(created["root"]).is_dir())
+                self.assertEqual(backend.recent_research_projects(), [])
+                self.assertEqual(
+                    backend.list_research_projects(base / "Projects"),
+                    [],
+                )
+                self.assertEqual(
+                    len(
+                        backend.list_research_projects(
+                            base / "Projects",
+                            include_removed=True,
+                        )
+                    ),
+                    1,
+                )
+                reopened = backend.open_research_project(created["root"])
+                self.assertEqual(reopened["name"], "项目甲")
+                self.assertEqual(
+                    backend.recent_research_projects()[0]["root"],
+                    created["root"],
+                )
+                self.assertEqual(
+                    [
+                        item["name"]
+                        for item in backend.list_research_projects(
+                            base / "Projects"
+                        )
+                    ],
+                    ["项目甲"],
+                )
                 saved = backend.mark_qgis_project_saved(created["root"])
                 self.assertIsNotNone(saved["qgis_project_saved_at"])
 

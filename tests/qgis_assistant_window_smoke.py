@@ -3,11 +3,19 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import time
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+_TEMPORARY_ROOT = Path(
+    tempfile.mkdtemp(prefix="landslide-assistant-smoke-")
+)
+os.environ["QGIS_CUSTOM_CONFIG_PATH"] = str(
+    _TEMPORARY_ROOT / "qgis-config"
+)
 
 from osgeo import gdal, osr  # noqa: E402
 from qgis.core import (  # noqa: E402
@@ -77,6 +85,17 @@ def _create_raster(
     dataset.Close()
 
 
+def _wait_until(app, predicate, timeout_ms: int = 1500) -> bool:
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    while True:
+        app.processEvents()
+        if predicate():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        QTest.qWait(10)
+
+
 def main() -> None:
     gdal.UseExceptions()
     app = QgsApplication([], False)
@@ -85,9 +104,7 @@ def main() -> None:
         f"warning dialog: {text}",
         flush=True,
     )
-    temporary = Path(
-        tempfile.mkdtemp(prefix="landslide-assistant-smoke-")
-    )
+    temporary = _TEMPORARY_ROOT
     project_root = temporary / "项目工作台"
     project_meta.create_project(project_root, "项目工作台")
     slope_path = (
@@ -117,6 +134,7 @@ def main() -> None:
     app.processEvents()
 
     assert window.parent() is None
+    assert window.windowTitle() == "滑坡风险评价智能体"
     assert window.splitter.count() == 2
     assert window.viewer is not None
     assert window.viewer.window() is window
@@ -251,10 +269,19 @@ def main() -> None:
             release_position,
         )
         print("release event done", flush=True)
-        app.processEvents()
+        assert _wait_until(
+            app,
+            lambda: (
+                not view.tool()._drag_finish_pending
+                and view.tool()._drag_item is None
+            ),
+        )
         print("release processed", flush=True)
         dragged_x = title_item.positionWithUnits().x()
         print("post-release position", dragged_x, flush=True)
+        undo_stack = current_layout.undoStack().stack()
+        assert undo_stack is not None
+        assert undo_stack.canUndo()
         assert dragged_x > start_x
         assert window.viewer.designer_panel.title_fields[0].value() == (
             dragged_x
@@ -263,6 +290,13 @@ def main() -> None:
 
         window.activateWindow()
         view.setFocus()
+        assert _wait_until(
+            app,
+            lambda: (
+                QApplication.activeWindow() is window
+                and view.hasFocus()
+            ),
+        )
         print("activating undo", flush=True)
         QTest.keyClick(
             viewport,
@@ -270,8 +304,15 @@ def main() -> None:
             Qt.ControlModifier,
         )
         print("undo key sent", flush=True)
-        app.processEvents()
+        assert _wait_until(
+            app,
+            lambda: (
+                abs(title_item.positionWithUnits().x() - start_x) < 0.2
+                and abs(title_item.positionWithUnits().y() - start_y) < 0.2
+            ),
+        )
         print("undo processed", flush=True)
+        assert undo_stack.canRedo()
         assert abs(title_item.positionWithUnits().x() - start_x) < 0.2
         assert abs(title_item.positionWithUnits().y() - start_y) < 0.2
         print("undo asserted", flush=True)
@@ -282,7 +323,12 @@ def main() -> None:
             Qt.ControlModifier,
         )
         print("redo key sent", flush=True)
-        app.processEvents()
+        assert _wait_until(
+            app,
+            lambda: (
+                abs(title_item.positionWithUnits().x() - dragged_x) < 0.2
+            ),
+        )
         print("redo processed", flush=True)
         assert abs(title_item.positionWithUnits().x() - dragged_x) < 0.2
         print("redo asserted", flush=True)

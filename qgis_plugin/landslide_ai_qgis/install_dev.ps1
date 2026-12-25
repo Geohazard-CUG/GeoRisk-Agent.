@@ -32,5 +32,5 @@ if (Test-Path -LiteralPath $target) {
 New-Item -ItemType Junction -Path $target -Target $pluginSource | Out-Null
 Write-Host "已创建开发目录连接：$target"
 Write-Host "源目录：$pluginSource"
-Write-Host "现在重启 QGIS，在插件管理器中启用 Landslide AI Agent。"
+Write-Host "现在重启 QGIS，在插件管理器中启用滑坡风险评价智能体。"
 
