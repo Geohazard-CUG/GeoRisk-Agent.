@@ -1074,7 +1074,6 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           <span class="tb-title">知识库</span>
         </div>
         <div class="tb-r">
-          <button type="button" class="ghost-btn" id="btnKbSync">重建索引</button>
           <button type="button" class="ghost-btn primary" id="btnOpenUpload">+ 上传文档</button>
         </div>
       </header>
@@ -1092,7 +1091,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           <div class="list-card">
             <table class="list-table">
               <thead>
-                <tr><th>文档名称</th><th>分类</th><th class="col-sub">页数 / 大小</th><th class="col-sub">索引状态</th><th style="text-align:right">操作</th></tr>
+                <tr><th>文档名称</th><th>分类</th><th class="col-sub">页数 / 大小</th><th style="text-align:right">操作</th></tr>
               </thead>
               <tbody id="kbTableBody"></tbody>
             </table>
@@ -1621,7 +1620,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 <div class="modal-bg" id="uploadModal">
   <div class="modal" role="dialog" aria-modal="true">
     <h3>上传文档到知识库</h3>
-    <p>支持 PDF、Word (.docx)、Markdown、纯文本，上传后自动建立全文索引与页码回链。</p>
+    <p>支持 PDF、Word (.docx)、Markdown、表格等格式，上传后可直接在线阅读并在对话中引用。</p>
     <div class="fld">
       <div class="fld-hd"><label for="upKbLib">目标分区</label></div>
       <select id="upKbLib">
@@ -1637,7 +1636,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     <div id="uploadMsg" style="font-size:12px;color:var(--accent-ink);min-height:18px;margin-bottom:8px"></div>
     <div style="display:flex;justify-content:flex-end;gap:8px">
       <button type="button" class="ghost-btn" id="btnCloseUpload">取消</button>
-      <button type="button" class="ghost-btn primary" id="btnDoUpload">上传并索引</button>
+      <button type="button" class="ghost-btn primary" id="btnDoUpload">上传文档</button>
     </div>
   </div>
 </div>
@@ -3349,19 +3348,20 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     const rows = S.kbDocs.filter(d => (S.kbCat === "all" || d.kb_id === S.kbCat) && (!q || String(d.filename || "").toLowerCase().includes(q)));
     const tb = document.getElementById("kbTableBody");
     if(!rows.length){
-      tb.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--ink-3);padding:24px">暂无匹配文档</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:24px">暂无匹配文档</td></tr>`;
       return;
     }
     tb.innerHTML = rows.map(d => {
       const c = KB_CAT_META[d.kb_id] || { name: d.kb_id, cls: "ct-teal" };
       const sz = d.size_bytes ? `${Math.max(1, Math.round(d.size_bytes / 1024))} KB` : "";
-      const st = d.status === "ready" ? "已索引" : d.status === "indexing" ? "解析中" : "仅文件名";
+      const warnTag = d.status === "indexing"
+        ? `<span class="chip-tag ct-amber" style="margin-left:6px">解析中</span>`
+        : (d.status && d.status !== "ready" ? `<span class="chip-tag ct-rose" style="margin-left:6px">待解析</span>` : "");
       const isAct = S.nav === "kb" && S.panelTab === "doc" && S.activeDocId === d.doc_id;
       return `<tr class="${isAct ? "row-active" : ""}" data-row-doc="${escHtml(d.doc_id)}">
-        <td><b>${escHtml(d.filename)}</b></td>
+        <td><b>${escHtml(d.filename)}</b>${warnTag}</td>
         <td><span class="chip-tag ${c.cls}">${c.name}</span></td>
         <td class="col-sub" style="color:var(--ink-3)">${d.page_count || 1} 页${sz ? ` · ${sz}` : ""}</td>
-        <td class="col-sub"><span class="chip-tag ct-teal">${st}</span></td>
         <td style="text-align:right;white-space:nowrap">
           <button type="button" class="ghost-btn" style="height:27px;padding:0 9px;font-size:11.5px;margin-right:4px" data-read-doc="${escHtml(d.doc_id)}">阅读</button>
           <button type="button" class="ghost-btn primary" style="height:27px;padding:0 9px;font-size:11.5px;margin-right:4px" data-ask-doc="${escHtml(d.filename)}" data-ask-id="${escHtml(d.doc_id)}">提问</button>
@@ -3401,11 +3401,6 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       }
     }));
   }
-  document.getElementById("btnKbSync").addEventListener("click", async () => {
-    S.kbDocCache.clear();
-    const r = await fetch(`${API}/kb/sync`, { method: "POST" });
-    if(r.ok){ await refreshKbDocs(); showToast("知识库索引已刷新"); }
-  });
   document.querySelectorAll("#kbTabs .tp").forEach(b => b.addEventListener("click", () => {
     S.kbCat = b.dataset.kb;
     document.querySelectorAll("#kbTabs .tp").forEach(x => x.classList.toggle("active", x === b));
@@ -3425,7 +3420,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   document.getElementById("btnDoUpload").addEventListener("click", async () => {
     const file = document.getElementById("upFile").files[0];
     if(!file){ document.getElementById("uploadMsg").textContent = "请先选择一个文件"; return; }
-    document.getElementById("uploadMsg").textContent = "正在上传并建立全文索引…";
+    document.getElementById("uploadMsg").textContent = "正在上传文档…";
     const buf = await file.arrayBuffer();
     let bin = "";
     const bytes = new Uint8Array(buf);
@@ -3435,7 +3430,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       body: JSON.stringify({ kb_id: document.getElementById("upKbLib").value, filename: file.name, content_base64: btoa(bin) }),
     });
     if(r.ok){
-      document.getElementById("uploadMsg").textContent = "上传并索引完成";
+      document.getElementById("uploadMsg").textContent = "上传成功";
       await refreshKbDocs();
       setTimeout(() => uploadModal.classList.remove("open"), 600);
       showToast(`已导入《${file.name}》到知识库`);
