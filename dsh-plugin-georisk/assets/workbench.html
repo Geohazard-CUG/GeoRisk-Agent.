@@ -1935,7 +1935,17 @@ html,body{
 
   window.addEventListener("resize", renderEarth);
 
+  async function initEventCursor(){
+    try{
+      const r = await fetch(`${API}/projects/${S.projectId}/events?since=0`);
+      if(!r.ok) return;
+      const evs = (await r.json()).events || [];
+      if(evs.length) S.lastEventSeq = evs[evs.length - 1].seq;
+    }catch{}
+  }
+
   /* ---------- Init ---------- */
+  initEventCursor();
   refreshSpatial().then(() => fitBounds(S.bounds, false));
   refreshModelStatus();
   setInterval(pollEvents, 3000);
