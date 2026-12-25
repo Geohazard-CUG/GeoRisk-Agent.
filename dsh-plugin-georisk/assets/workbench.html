@@ -1038,6 +1038,20 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   .map-float-ask{width:calc(100% - 24px)!important;left:50%!important;bottom:max(12px,env(safe-area-inset-bottom))}
   .comp-line textarea{font-size:16px}
 }
+.mob-meta{display:none;align-items:center;gap:6px;flex-wrap:wrap;margin-top:5px;font-size:11.3px;color:var(--ink-3)}
+.cost-mob-bar{display:none;align-items:center;justify-content:space-between;gap:8px;margin-bottom:2px}
+@media(max-width:768px){
+  .col-sub,.col-mob-hide{display:none!important}
+  .mob-meta{display:flex}
+  .mob-card-table{table-layout:auto!important;width:100%!important}
+  .mob-card-table thead{display:none!important}
+  .mob-card-table td{padding:11px 12px!important;vertical-align:middle}
+  .mob-card-table .art-col-ops,.mob-card-table .kb-col-ops{width:40px!important;padding-left:2px!important;padding-right:8px!important}
+  .mob-card-table .art-title-line b{max-width:none;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .mob-card-table .art-sub{max-width:none}
+  .cost-tb-seg{display:none!important}
+  .cost-mob-bar{display:flex!important}
+}
 @media(max-width:540px){
   .cost-kpi-grid{grid-template-columns:1fr 1fr;gap:8px}
   .cost-kpi{padding:10px 12px}
@@ -1045,6 +1059,10 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   .cost-cfg-grid{grid-template-columns:1fr}
   .cost-hit-txt{display:none}
   .home-empty h1{font-size:20px}
+  .map-tl,.map-tr{top:8px;gap:5px}
+  .map-tl{left:8px;max-width:calc(58% - 8px)}
+  .map-tr{right:8px;max-width:calc(42% - 8px)}
+  .mpill{height:30px;padding:0 9px;font-size:11.5px}
 }
 </style>
 </head>
@@ -1244,9 +1262,9 @@ input:-webkit-autofill,textarea:-webkit-autofill{
             <input class="search-in" id="kbSearch" placeholder="按文件名筛选…" autocomplete="off">
           </div>
           <div class="list-card">
-            <table class="list-table">
+            <table class="list-table mob-card-table">
               <thead>
-                <tr><th>文档名称</th><th>分类</th><th class="col-sub">页数 / 大小</th><th class="kb-col-ops" aria-label="操作"></th></tr>
+                <tr><th>文档名称</th><th class="col-mob-hide">分类</th><th class="col-sub">页数 / 大小</th><th class="kb-col-ops" aria-label="操作"></th></tr>
               </thead>
               <tbody id="kbTableBody"></tbody>
             </table>
@@ -1295,11 +1313,11 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           </div>
 
           <div class="list-card">
-            <table class="list-table art-table">
+            <table class="list-table art-table mob-card-table">
               <thead>
                 <tr>
                   <th>成果名称</th>
-                  <th class="art-col-kind">类型</th>
+                  <th class="art-col-kind col-mob-hide">类型</th>
                   <th class="col-sub art-col-sess">来源对话</th>
                   <th class="col-sub art-col-user">创建人</th>
                   <th class="col-sub art-col-time">更新时间</th>
@@ -1327,20 +1345,28 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           <button type="button" class="icon-btn mob-btn" onclick="toggleMobRail()" aria-label="打开菜单">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
           </button>
-          <span class="tb-title" id="costViewTitle">成本与用量统计</span>
+          <span class="tb-title" id="costViewTitle">成本</span>
         </div>
         <div class="tb-r">
-          <div class="scope-seg" id="costRangeSeg">
+          <div class="scope-seg cost-tb-seg" id="costRangeSeg">
             <button type="button" data-cdays="7">7天</button>
             <button type="button" class="active" data-cdays="30">30天</button>
             <button type="button" data-cdays="90">90天</button>
           </div>
           <a class="ghost-btn" id="btnExportCostCsv" href="/georisk/dsh/usage/export.csv?days=30" download>导出 CSV</a>
-          <button type="button" class="ghost-btn" id="btnRefreshCost">刷新</button>
+          <button type="button" class="ghost-btn cost-tb-seg" id="btnRefreshCost">刷新</button>
         </div>
       </header>
       <div class="page-body">
         <div class="page-inner">
+          <div class="cost-mob-bar">
+            <div class="scope-seg" id="costRangeSegMob">
+              <button type="button" data-cdays="7">7天</button>
+              <button type="button" class="active" data-cdays="30">30天</button>
+              <button type="button" data-cdays="90">90天</button>
+            </div>
+            <button type="button" class="ghost-btn" style="height:28px;padding:0 10px;font-size:12px" id="btnRefreshCostMob">刷新</button>
+          </div>
           <div class="cost-kpi-grid" id="costKpiGrid"></div>
 
           <div class="cost-cfg-card hidden" id="adminCostConfigBox">
@@ -1377,8 +1403,8 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           <div id="costByUserWrap" class="hidden">
             <div class="sec-head"><h4>按成员费用统计</h4><small>含今日 / 本月 / 累计费用与缓存命中率</small></div>
             <div class="list-card">
-              <table class="list-table">
-                <thead><tr><th>成员账号</th><th>会话数</th><th>总 Tokens</th><th>缓存命中</th><th>今日</th><th>本月</th><th style="text-align:right">累计费用</th></tr></thead>
+              <table class="list-table mob-card-table">
+                <thead><tr><th>成员账号</th><th class="col-mob-hide">会话数</th><th class="col-mob-hide">总 Tokens</th><th class="col-mob-hide">缓存命中</th><th class="col-mob-hide">今日</th><th class="col-mob-hide">本月</th><th style="text-align:right">累计费用</th></tr></thead>
                 <tbody id="costUserBody"></tbody>
               </table>
             </div>
@@ -1386,8 +1412,8 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 
           <div class="sec-head"><h4>按会话费用明细</h4><small>点击任意行可直达该历史对话</small></div>
           <div class="list-card">
-            <table class="list-table">
-              <thead><tr><th>对话标题</th><th>成员</th><th class="col-sub">模型 / 步数</th><th>总 Tokens</th><th>缓存命中</th><th style="text-align:right">费用 (CNY)</th></tr></thead>
+            <table class="list-table mob-card-table">
+              <thead><tr><th>对话标题</th><th class="col-mob-hide">成员</th><th class="col-sub">模型 / 步数</th><th class="col-mob-hide">总 Tokens</th><th class="col-mob-hide">缓存命中</th><th style="text-align:right">费用 (CNY)</th></tr></thead>
               <tbody id="costSessionBody"></tbody>
             </table>
           </div>
@@ -3794,9 +3820,12 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         : (d.status && d.status !== "ready" ? `<span class="chip-tag ct-rose" style="margin-left:6px">待解析</span>` : "");
       const isAct = S.nav === "kb" && S.panelTab === "doc" && S.activeDocId === d.doc_id;
       return `<tr class="${isAct ? "row-active" : ""}" data-row-doc="${escHtml(d.doc_id)}">
-        <td><b>${escHtml(d.filename)}</b>${warnTag}</td>
-        <td><span class="chip-tag ${c.cls}">${c.name}</span></td>
-        <td class="col-sub" style="color:var(--ink-3)">${d.page_count || 1} 页${sz ? ` · ${sz}` : ""}</td>
+        <td>
+          <div style="font-weight:600;color:var(--ink);line-height:1.4;word-break:break-word">${escHtml(d.filename)}${warnTag}</div>
+          <div class="mob-meta"><span class="chip-tag ${c.cls}">${c.name}</span><span>${d.page_count || 1} 页${sz ? ` · ${sz}` : ""}</span></div>
+        </td>
+        <td class="col-mob-hide"><span class="chip-tag ${c.cls}">${c.name}</span></td>
+        <td class="col-sub" style="color:var(--ink-3);white-space:nowrap">${d.page_count || 1} 页${sz ? ` · ${sz}` : ""}</td>
         <td class="kb-col-ops">
           <button type="button" class="row-more-btn" aria-label="更多操作" title="更多操作" data-kb-more="${escHtml(d.doc_id)}">${MORE_SVG}</button>
         </td>
@@ -4002,10 +4031,11 @@ input:-webkit-autofill,textarea:-webkit-autofill{
                 <span class="ver-badge">${escHtml(item.version_label)}</span>
               </div>
               ${item.description || item.latest_note ? `<div class="art-sub" title="${escHtml(item.description || item.latest_note)}">${escHtml(item.description || item.latest_note)}</div>` : ""}
+              <div class="mob-meta"><span class="chip-tag ${cls}">${escHtml(item.kind_label)}</span><span>${escHtml(item.created_by || "Agent")} · ${fmtTime(item.updated_at)}</span></div>
             </div>
           </div>
         </td>
-        <td class="art-col-kind"><span class="chip-tag ${cls}">${escHtml(item.kind_label)}</span></td>
+        <td class="art-col-kind col-mob-hide"><span class="chip-tag ${cls}">${escHtml(item.kind_label)}</span></td>
         <td class="col-sub art-col-sess">${sessCell}</td>
         <td class="col-sub art-col-user" style="color:var(--ink-2);white-space:nowrap">${escHtml(item.created_by || "Agent")}</td>
         <td class="col-sub art-col-time" style="color:var(--ink-3);white-space:nowrap">${fmtTime(item.updated_at)}</td>
@@ -5884,7 +5914,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     if(!r.ok) return;
     const d = await r.json();
     const isGlobal = d.scope === "global";
-    document.getElementById("costViewTitle").textContent = isGlobal ? "成本与用量管理（全局）" : "我的用量与成本";
+    document.getElementById("costViewTitle").textContent = isGlobal ? "成本 · 全局" : "成本";
     const t = d.totals || {};
     const b = d.budget || {};
     document.getElementById("costMonthBadge").textContent = Number(t.monthCostCny || 0) < 0.01 && t.monthCostCny > 0 ? `¥${Number(t.monthCostCny).toFixed(3)}` : `¥${Number(t.monthCostCny || 0).toFixed(2)}`;
@@ -5917,7 +5947,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         <small>${t.sessions || 0} 个会话 · ${t.steps || 0} 次推理 · ${fmtTokens(t.totalTokens)} Tokens</small>
       </div>
       <div class="cost-kpi">
-        <span>Prompt 缓存命中率</span>
+        <span>缓存命中率</span>
         <strong style="color:var(--sky)">${((t.cacheHitRate || 0) * 100).toFixed(1)}%</strong>
         <small>缓存累计节省 ${fmtCny(t.savedCny)}</small>
       </div>
@@ -5960,13 +5990,16 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       const utb = document.getElementById("costUserBody");
       utb.innerHTML = (d.byUser || []).length
         ? d.byUser.map(u => `<tr>
-            <td><b>${escHtml(u.user)}</b></td>
-            <td>${u.sessions}</td>
-            <td style="font-family:var(--mono)">${fmtTokens(u.totalTokens)}</td>
-            <td style="font-family:var(--mono);color:var(--sky)">${((u.cacheHitRate || 0) * 100).toFixed(1)}%</td>
-            <td style="font-family:var(--mono)">${fmtCny(u.todayCostCny)}</td>
-            <td style="font-family:var(--mono)">${fmtCny(u.monthCostCny)}</td>
-            <td style="text-align:right;font-family:var(--mono);font-weight:700">${fmtCny(u.totalCostCny)}</td>
+            <td>
+              <b>${escHtml(u.user)}</b>
+              <div class="mob-meta"><span>${u.sessions} 会话 · ${fmtTokens(u.totalTokens)} tok · 命中 ${((u.cacheHitRate || 0) * 100).toFixed(0)}%</span></div>
+            </td>
+            <td class="col-mob-hide">${u.sessions}</td>
+            <td class="col-mob-hide" style="font-family:var(--mono)">${fmtTokens(u.totalTokens)}</td>
+            <td class="col-mob-hide" style="font-family:var(--mono);color:var(--sky)">${((u.cacheHitRate || 0) * 100).toFixed(1)}%</td>
+            <td class="col-mob-hide" style="font-family:var(--mono)">${fmtCny(u.todayCostCny)}</td>
+            <td class="col-mob-hide" style="font-family:var(--mono)">${fmtCny(u.monthCostCny)}</td>
+            <td style="text-align:right;font-family:var(--mono);font-weight:700;white-space:nowrap">${fmtCny(u.totalCostCny)}</td>
           </tr>`).join("")
         : `<tr><td colspan="7" style="text-align:center;color:var(--ink-3);padding:18px">暂无成员费用数据</td></tr>`;
     }
@@ -5975,23 +6008,27 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     const stb = document.getElementById("costSessionBody");
     stb.innerHTML = (d.sessions || []).length
       ? d.sessions.map(s => `<tr data-cost-sid="${escHtml(s.sessionId)}">
-          <td><b>${escHtml(s.title)}</b></td>
-          <td>${escHtml(s.owner)}</td>
+          <td>
+            <div style="font-weight:600;color:var(--ink);line-height:1.35">${escHtml(s.title)}</div>
+            <div class="mob-meta"><span>${escHtml(s.owner)} · ${s.steps}步 · ${fmtTokens(s.totalTokens)} tok · 命中 ${((s.cacheHitRate || 0) * 100).toFixed(0)}%</span></div>
+          </td>
+          <td class="col-mob-hide">${escHtml(s.owner)}</td>
           <td class="col-sub" style="color:var(--ink-3);font-size:11.8px">${escHtml(s.model)} · ${s.steps}步</td>
-          <td style="font-family:var(--mono)">${fmtTokens(s.totalTokens)}</td>
-          <td style="font-family:var(--mono);color:var(--sky)">${((s.cacheHitRate || 0) * 100).toFixed(1)}%</td>
-          <td style="text-align:right;font-family:var(--mono);font-weight:700">${fmtCny(s.costCny)}</td>
+          <td class="col-mob-hide" style="font-family:var(--mono)">${fmtTokens(s.totalTokens)}</td>
+          <td class="col-mob-hide" style="font-family:var(--mono);color:var(--sky)">${((s.cacheHitRate || 0) * 100).toFixed(1)}%</td>
+          <td style="text-align:right;font-family:var(--mono);font-weight:700;white-space:nowrap">${fmtCny(s.costCny)}</td>
         </tr>`).join("")
       : `<tr><td colspan="6" style="text-align:center;color:var(--ink-3);padding:18px">暂无会话费用明细</td></tr>`;
     stb.querySelectorAll("[data-cost-sid]").forEach(tr => tr.addEventListener("click", () => loadSession(tr.dataset.costSid)));
   }
 
-  document.querySelectorAll("#costRangeSeg [data-cdays]").forEach(btn => btn.addEventListener("click", () => {
+  document.querySelectorAll("#costRangeSeg [data-cdays], #costRangeSegMob [data-cdays]").forEach(btn => btn.addEventListener("click", () => {
     S.costDays = Number(btn.dataset.cdays) || 30;
-    document.querySelectorAll("#costRangeSeg [data-cdays]").forEach(x => x.classList.toggle("active", x === btn));
+    document.querySelectorAll("#costRangeSeg [data-cdays], #costRangeSegMob [data-cdays]").forEach(x => x.classList.toggle("active", Number(x.dataset.cdays) === S.costDays));
     refreshCostDashboard();
   }));
   document.getElementById("btnRefreshCost").addEventListener("click", refreshCostDashboard);
+  document.getElementById("btnRefreshCostMob")?.addEventListener("click", refreshCostDashboard);
   document.getElementById("btnSaveCostConfig").addEventListener("click", async () => {
     const msgEl = document.getElementById("costCfgMsg");
     const inP = Number(document.getElementById("cfgPriceIn").value || 2);
