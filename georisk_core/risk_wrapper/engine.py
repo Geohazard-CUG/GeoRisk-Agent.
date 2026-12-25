@@ -105,7 +105,12 @@ def render_raster_to_overlay_png(
         if max(w, h) < 480:
             scale = min(4, max(2, 560 // max(w, h)))
             img = img.resize((w * scale, h * scale), resample=Image.Resampling.BICUBIC)
-        img.save(out_png)
+        img.save(out_png, optimize=True)
+        out_webp = out_png.with_suffix(".webp")
+        try:
+            img.save(out_webp, format="WEBP", quality=86, method=4)
+        except Exception:
+            out_webp = None
         b = src.bounds
         wgs = (
             transform_bounds(src.crs, "EPSG:4326", b.left, b.bottom, b.right, b.top)
@@ -113,10 +118,13 @@ def render_raster_to_overlay_png(
             else (b.left, b.bottom, b.right, b.top)
         )
         bounds_wgs84 = [round(float(x), 6) for x in wgs]
+        version_ts = int(out_png.stat().st_mtime)
         meta = {
             "name": out_png.stem,
             "mode": mode,
             "png_path": str(out_png),
+            "webp_path": str(out_webp) if out_webp and out_webp.is_file() else None,
+            "version": version_ts,
             "source_raster": str(raster_path),
             "bounds_wgs84": bounds_wgs84,
             "width": w,
@@ -298,4 +306,9 @@ class RiskAssessmentWrapper:
                     doc.save(report_path)
 
         res["confirmed_insar_landslides_appended"] = confirmed_count
+        self.store.push_map_event(
+            pdir.name,
+            event_type="report_generated",
+            message=f"已生成评估报告：{Path(res['report_path']).name}",
+        )
         return res

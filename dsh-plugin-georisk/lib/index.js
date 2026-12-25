@@ -99,8 +99,8 @@ function proxyToTileServer(req, res, host, port, targetPath) {
     },
     (upRes) => {
       const headers = { ...upRes.headers };
-      if (targetPath.endsWith(".png")) {
-        headers["cache-control"] = "private, max-age=15";
+      if (targetPath.includes(".png") || targetPath.includes(".webp")) {
+        headers["cache-control"] = "private, max-age=3600";
       }
       res.writeHead(upRes.statusCode || 502, headers);
       upRes.pipe(res);
@@ -159,7 +159,8 @@ function extractEventPayload(frame) {
 function decorateGeoRiskLoginHtml(html) {
   if (!html || !html.includes("</head>") || !html.includes('<div class="head">')) return html;
 
-  const geoStyle = `<style id="georisk-login-theme">
+  const geoStyle = `<script>(function(){try{var t=localStorage.getItem("georisk_theme");if(t!=="light"&&t!=="dark"){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+<style id="georisk-login-theme">
 :root{
   --bg:#060A11;--bg2:#0B1220;--surface:rgba(10,15,24,.84);--field:rgba(15,23,42,.72);
   --ink:#F8FAFC;--muted:#94A3B8;--line:rgba(255,255,255,.11);--ctl:#94A3B8;--ctl-hover:#F8FAFC;
@@ -167,6 +168,19 @@ function decorateGeoRiskLoginHtml(html) {
   --danger:#FDA4AF;--danger-bg:rgba(244,63,94,.14);--danger-ring:rgba(244,63,94,.32);
   --btn:#0D9488;--btn-hover:#14B8A6;--btn-active:#0F766E;--btn-ink:#FFFFFF;
   --shadow:0 28px 80px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.08) inset;
+  --card-border:rgba(255,255,255,.12);--head-line:rgba(255,255,255,.08);
+  --label:#CBD5E1;--input-bg:rgba(15,23,42,.72);--input-border:rgba(255,255,255,.13);
+  --meta:#64748B;--meta-link:#94A3B8;--toggle-bg:rgba(255,255,255,.07);--toggle-ink:#E2E8F0;
+}
+html[data-theme="light"]{
+  --bg:#F1F5F9;--bg2:#E2E8F0;--surface:rgba(255,255,255,.88);--field:rgba(248,250,252,.96);
+  --ink:#0F172A;--muted:#64748B;--line:rgba(15,23,42,.10);--ctl:#64748B;--ctl-hover:#0F172A;
+  --focus:#0D9488;--ring:rgba(13,148,136,.18);
+  --danger:#BE123C;--danger-bg:rgba(244,63,94,.08);--danger-ring:rgba(244,63,94,.24);
+  --shadow:0 24px 60px rgba(15,23,42,.10),0 0 0 1px rgba(15,23,42,.06) inset;
+  --card-border:rgba(15,23,42,.09);--head-line:rgba(15,23,42,.08);
+  --label:#334155;--input-bg:#FFFFFF;--input-border:rgba(15,23,42,.14);
+  --meta:#64748B;--meta-link:#475569;--toggle-bg:rgba(15,23,42,.05);--toggle-ink:#334155;
 }
 body{
   background:
@@ -178,47 +192,61 @@ body{
   color:var(--ink)!important;
   -webkit-font-smoothing:antialiased;
 }
+html[data-theme="light"] body{
+  background:
+    radial-gradient(920px 540px at 14% 12%,rgba(20,184,166,.12),transparent 62%),
+    radial-gradient(760px 500px at 86% 86%,rgba(14,165,233,.11),transparent 60%),
+    repeating-radial-gradient(ellipse 140% 90% at 24% 82%,transparent 0 32px,rgba(13,148,136,.045) 32px 33px),
+    linear-gradient(155deg,#F8FAFC 0%,#EFF6FF 52%,#F1F5F9 100%)!important;
+}
 .card{
+  position:relative;
   max-width:24.5rem!important;
   padding:2.2rem 2.1rem 1.85rem!important;
   border-radius:22px!important;
   background:var(--surface)!important;
   backdrop-filter:blur(24px) saturate(165%);
   -webkit-backdrop-filter:blur(24px) saturate(165%);
-  border:1px solid rgba(255,255,255,.12)!important;
+  border:1px solid var(--card-border)!important;
   box-shadow:var(--shadow)!important;
 }
-.head{border-bottom:1px solid rgba(255,255,255,.08)!important;padding-bottom:1.25rem!important;margin-bottom:1.2rem!important}
+.head{border-bottom:1px solid var(--head-line)!important;padding-bottom:1.25rem!important;margin-bottom:1.2rem!important;display:flex;align-items:center;justify-content:space-between;gap:10px}
 .gr-brand{display:flex;align-items:center;gap:13px}
 .gr-orb{
   width:40px;height:40px;border-radius:50%;flex-shrink:0;
   background:radial-gradient(circle at 30% 30%,#5EEAD4,#0D9488 58%,#0369A1);
-  box-shadow:0 0 24px rgba(45,212,191,.48),0 0 0 1px rgba(255,255,255,.22) inset;
+  box-shadow:0 0 24px rgba(45,212,191,.36),0 0 0 1px rgba(255,255,255,.22) inset;
   display:flex;align-items:center;justify-content:center;
-  font-weight:900;font-size:17px;color:#042F2E;letter-spacing:-.04em;
+  font-weight:900;font-size:17px;color:#FFFFFF;letter-spacing:-.04em;
 }
-.gr-name{margin:0;font-size:20px;font-weight:750;letter-spacing:-.02em;color:#F8FAFC;line-height:1.18}
-.gr-sub{margin:3px 0 0;font-size:12.5px;color:#94A3B8;letter-spacing:.01em}
-.hint{color:#94A3B8!important;font-size:12.5px!important;margin-bottom:1.1rem!important}
-label{color:#CBD5E1!important;font-size:12px!important;font-weight:600!important;letter-spacing:.02em}
+.gr-name{margin:0;font-size:20px;font-weight:750;letter-spacing:-.02em;color:var(--ink);line-height:1.18}
+.gr-sub{margin:3px 0 0;font-size:12.5px;color:var(--muted);letter-spacing:.01em}
+.gr-theme-btn{
+  appearance:none;border:1px solid var(--card-border);background:var(--toggle-bg);color:var(--toggle-ink);
+  width:34px;height:34px;border-radius:50%;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;
+  font-size:15px;flex-shrink:0;transition:all .16s;
+}
+.gr-theme-btn:hover{border-color:var(--focus);color:var(--focus)}
+.hint{color:var(--muted)!important;font-size:12.5px!important;margin-bottom:1.1rem!important}
+label{color:var(--label)!important;font-size:12px!important;font-weight:600!important;letter-spacing:.02em}
 input[type=text],input[type=password]{
-  background:rgba(15,23,42,.72)!important;border:1px solid rgba(255,255,255,.13)!important;color:#F8FAFC!important;
+  background:var(--input-bg)!important;border:1px solid var(--input-border)!important;color:var(--ink)!important;
   border-radius:12px!important;height:44px!important;font-size:14px!important;
   transition:border-color .18s,box-shadow .18s;
 }
 input[type=text]:focus,input[type=password]:focus{
-  border-color:#2DD4BF!important;box-shadow:0 0 0 3px rgba(45,212,191,.20)!important;
+  border-color:var(--focus)!important;box-shadow:0 0 0 3px var(--ring)!important;
 }
 button[type=submit]{
   height:44px!important;border-radius:12px!important;font-weight:700!important;font-size:14px!important;
-  background:linear-gradient(135deg,#14B8A6,#0284C7)!important;color:#FFFFFF!important;
+  background:linear-gradient(135deg,#0D9488,#0284C7)!important;color:#FFFFFF!important;
   border:0!important;margin-top:1.35rem!important;letter-spacing:.02em;
-  box-shadow:0 10px 28px rgba(20,184,166,.28)!important;
+  box-shadow:0 10px 28px rgba(13,148,136,.24)!important;
   transition:transform .14s,filter .14s;
 }
-button[type=submit]:hover{filter:brightness(1.08);transform:translateY(-1px)}
-.meta{border-top:1px solid rgba(255,255,255,.08)!important;padding-top:13px!important;margin-top:20px!important;color:#64748B!important;font-size:11.5px!important}
-.meta a{color:#94A3B8!important}
+button[type=submit]:hover{filter:brightness(1.06);transform:translateY(-1px)}
+.meta{border-top:1px solid var(--head-line)!important;padding-top:13px!important;margin-top:20px!important;color:var(--meta)!important;font-size:11.5px!important}
+.meta a{color:var(--meta-link)!important}
 @media(max-width:640px){
   body{padding:16px!important;min-height:100dvh!important}
   .card{padding:1.65rem 1.4rem 1.45rem!important;border-radius:18px!important}
@@ -234,12 +262,16 @@ button[type=submit]:hover{filter:brightness(1.08);transform:translateY(-1px)}
       <p class="gr-sub">空间地质灾害风险评估智能体</p>
     </div>
   </div>
+  <button type="button" class="gr-theme-btn" id="grLoginThemeBtn" title="切换浅色/深色主题" aria-label="切换主题">◐</button>
 </div>`;
+
+  const themeScript = `<script>(function(){var b=document.getElementById("grLoginThemeBtn");if(!b)return;function sync(){var t=document.documentElement.getAttribute("data-theme")==="light"?"light":"dark";b.textContent=t==="light"?"☾":"☀";}sync();b.addEventListener("click",function(){var n=document.documentElement.getAttribute("data-theme")==="light"?"dark":"light";document.documentElement.setAttribute("data-theme",n);try{localStorage.setItem("georisk_theme",n);}catch(e){}sync();});})();</script>`;
 
   let out = html
     .replace(/<title>[^<]*<\/title>/i, "<title>登录 · GeoRisk-Agent 空间地质灾害智能体</title>")
     .replace("</head>", `${geoStyle}\n</head>`)
     .replace(/<div class="head">[\s\S]*?<\/div>/, geoHead)
+    .replace("</body>", `${themeScript}\n</body>`)
     .replace(/<a href="https:\/\/github\.com\/TecFancy\/dsh-auth-gate"[^>]*>[^<]*<\/a>/, "<span>GeoRisk-Agent · Spatial Intelligence</span>")
     .replace(/Use the credentials issued by this instance&#39;s owner\.|使用本实例所有者签发的凭据。/g, "请使用团队账号登录空间工作台。")
     .replace(/<label for="username">Username<\/label>/g, '<label for="username">账号</label>')
@@ -255,54 +287,57 @@ button[type=submit]:hover{filter:brightness(1.08);transform:translateY(-1px)}
 function wrapLoginRouteTheme(ctx) {
   const exactMap = ctx.webServer && ctx.webServer.exact;
   if (!exactMap || typeof exactMap.get !== "function") return null;
-  const route = exactMap.get("/auth/login");
-  if (!route || typeof route.handler !== "function" || route.__georiskThemed) return null;
+  const undos = [];
+  for (const routePath of ["/auth/login", "/auth/password"]) {
+    const route = exactMap.get(routePath);
+    if (!route || typeof route.handler !== "function" || route.__georiskThemed) continue;
+    const origHandler = route.handler;
+    const wrappedHandler = (req, res) => {
+      const origEnd = res.end.bind(res);
+      const origWrite = res.write.bind(res);
+      const chunks = [];
+      let buffering = false;
 
-  const origHandler = route.handler;
-  const wrappedHandler = (req, res) => {
-    const origEnd = res.end.bind(res);
-    const origWrite = res.write.bind(res);
-    const chunks = [];
-    let buffering = false;
-
-    res.write = (chunk, encoding, cb) => {
-      const ct = String(res.getHeader("content-type") || "");
-      if (ct.includes("text/html")) {
-        buffering = true;
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), typeof encoding === "string" ? encoding : "utf-8"));
-        if (typeof encoding === "function") encoding();
-        else if (typeof cb === "function") cb();
-        return true;
-      }
-      return origWrite(chunk, encoding, cb);
-    };
-
-    res.end = (chunk, encoding, cb) => {
-      const ct = String(res.getHeader("content-type") || "");
-      if (buffering || ct.includes("text/html")) {
-        if (chunk !== undefined && chunk !== null && typeof chunk !== "function") {
+      res.write = (chunk, encoding, cb) => {
+        const ct = String(res.getHeader("content-type") || "");
+        if (ct.includes("text/html")) {
+          buffering = true;
           chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), typeof encoding === "string" ? encoding : "utf-8"));
+          if (typeof encoding === "function") encoding();
+          else if (typeof cb === "function") cb();
+          return true;
         }
-        const html = Buffer.concat(chunks).toString("utf-8");
-        const themed = decorateGeoRiskLoginHtml(html);
-        const buf = Buffer.from(themed, "utf-8");
-        try {
-          res.removeHeader("content-length");
-        } catch {}
-        return origEnd(buf, typeof chunk === "function" ? chunk : typeof encoding === "function" ? encoding : cb);
-      }
-      return origEnd(chunk, encoding, cb);
+        return origWrite(chunk, encoding, cb);
+      };
+
+      res.end = (chunk, encoding, cb) => {
+        const ct = String(res.getHeader("content-type") || "");
+        if (buffering || ct.includes("text/html")) {
+          if (chunk !== undefined && chunk !== null && typeof chunk !== "function") {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), typeof encoding === "string" ? encoding : "utf-8"));
+          }
+          const html = Buffer.concat(chunks).toString("utf-8");
+          const themed = decorateGeoRiskLoginHtml(html);
+          const buf = Buffer.from(themed, "utf-8");
+          try {
+            res.removeHeader("content-length");
+          } catch {}
+          return origEnd(buf, typeof chunk === "function" ? chunk : typeof encoding === "function" ? encoding : cb);
+        }
+        return origEnd(chunk, encoding, cb);
+      };
+
+      return origHandler(req, res);
     };
 
-    return origHandler(req, res);
-  };
-
-  route.handler = wrappedHandler;
-  route.__georiskThemed = true;
-  return () => {
-    route.handler = origHandler;
-    delete route.__georiskThemed;
-  };
+    route.handler = wrappedHandler;
+    route.__georiskThemed = true;
+    undos.push(() => {
+      route.handler = origHandler;
+      delete route.__georiskThemed;
+    });
+  }
+  return undos.length ? () => undos.forEach((fn) => fn()) : null;
 }
 
 export async function apply(ctx, config = {}) {

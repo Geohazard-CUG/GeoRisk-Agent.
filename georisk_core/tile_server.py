@@ -23,6 +23,11 @@ class ROIPayload(BaseModel):
     geojson: dict[str, Any]
 
 
+class QuickStatsPayload(BaseModel):
+    geojson: dict[str, Any] | None = None
+    use_saved_roi: bool = False
+
+
 class ReviewPayload(BaseModel):
     candidate_id: str
     decision: str
@@ -85,13 +90,14 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         data = json.loads(target.read_text(encoding="utf-8"))
         return JSONResponse(content=data)
 
-    def _ensure_overlay(project_id: str, layer_id: str) -> tuple[dict[str, Any], Path]:
+    def _ensure_overlay(project_id: str, layer_id: str) -> tuple[dict[str, Any], Path, Path | None]:
         pdir = store.project_dir(project_id)
         clean = layer_id.split(":", 1)[1] if layer_id.startswith("overlay:") else layer_id
         ov_dir = pdir / "outputs" / "overlays"
         meta_path = ov_dir / f"{clean}.json"
         png_path = ov_dir / f"{clean}.png"
-        if not meta_path.is_file() or not png_path.is_file():
+        webp_path = ov_dir / f"{clean}.webp"
+        if not meta_path.is_file() or not png_path.is_file() or not webp_path.is_file():
             candidates = [
                 pdir / "outputs" / "susceptibility_run" / "prediction" / f"{clean}.tif",
                 pdir / "outputs" / "susceptibility_run" / "rasters" / f"{clean}.tif",
@@ -110,17 +116,39 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             meta = render_raster_to_overlay_png(src, png_path, mode=mode)
         else:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        meta["png_url"] = f"/georisk/api/projects/{project_id}/overlay/{clean}.png"
-        return meta, png_path
+        ver = meta.get("version") or int(png_path.stat().st_mtime)
+        meta["version"] = ver
+        meta["png_url"] = f"/georisk/api/projects/{project_id}/overlay/{clean}.png?v={ver}"
+        meta["webp_url"] = (
+            f"/georisk/api/projects/{project_id}/overlay/{clean}.webp?v={ver}"
+            if webp_path.is_file()
+            else meta["png_url"]
+        )
+        return meta, png_path, (webp_path if webp_path.is_file() else None)
+
+    @app.get("/api/projects/{project_id}/overlay/{layer_id}.webp")
+    def get_overlay_webp(project_id: str, layer_id: str) -> FileResponse:
+        _, png_path, webp_path = _ensure_overlay(project_id, layer_id)
+        target = webp_path if webp_path and webp_path.is_file() else png_path
+        mt = "image/webp" if target.suffix == ".webp" else "image/png"
+        return FileResponse(
+            target,
+            media_type=mt,
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
 
     @app.get("/api/projects/{project_id}/overlay/{layer_id}.png")
     def get_overlay_png(project_id: str, layer_id: str) -> FileResponse:
-        _, png_path = _ensure_overlay(project_id, layer_id)
-        return FileResponse(png_path, media_type="image/png")
+        _, png_path, _ = _ensure_overlay(project_id, layer_id)
+        return FileResponse(
+            png_path,
+            media_type="image/png",
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
 
     @app.get("/api/projects/{project_id}/overlay/{layer_id}")
     def get_overlay_meta(project_id: str, layer_id: str) -> dict[str, Any]:
-        meta, _ = _ensure_overlay(project_id, layer_id)
+        meta, _, _ = _ensure_overlay(project_id, layer_id)
         return meta
 
     @app.get("/api/projects/{project_id}/chips/{filename}")
@@ -163,16 +191,34 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     def post_roi(project_id: str, body: ROIPayload) -> dict[str, Any]:
         return store.save_roi(project_id, body.geojson)
 
+    @app.delete("/api/projects/{project_id}/roi")
+    def delete_roi(project_id: str) -> dict[str, Any]:
+        pdir = store.project_dir(project_id)
+        roi_file = pdir / "outputs" / "current_roi.geojson"
+        if roi_file.is_file():
+            roi_file.unlink()
+        return {"ok": True}
+
     @app.post("/api/projects/{project_id}/quick-stats")
-    def quick_stats(project_id: str, body: ROIPayload | None = None) -> dict[str, Any]:
+    def quick_stats(project_id: str, body: QuickStatsPayload | None = None) -> dict[str, Any]:
+        roi_geojson = body.geojson if body else None
+        use_saved = bool(body.use_saved_roi) if body else False
         try:
             return stats.joint_stats(
                 project_id,
-                roi_geojson=body.geojson if body else None,
-                use_saved_map_roi=(body is None),
+                roi_geojson=roi_geojson,
+                use_saved_map_roi=(use_saved and roi_geojson is None),
             )
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            msg = str(exc)
+            if "do not overlap raster" in msg:
+                if roi_geojson is None and use_saved:
+                    return stats.joint_stats(project_id, roi_geojson=None, use_saved_map_roi=False)
+                raise HTTPException(
+                    status_code=400,
+                    detail="框选区域未与示范区栅格重叠，请在虚线研究区边界内重新框选。",
+                ) from exc
+            raise HTTPException(status_code=400, detail=msg) from exc
 
     @app.get("/api/projects/{project_id}/events")
     def get_events(project_id: str, since: int = Query(default=0)) -> dict[str, Any]:
