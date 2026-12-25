@@ -748,6 +748,24 @@ class DeliverablesService:
                     break
             return {**base, "preview_type": "table", "rows": rows}
 
+        if ext in {".xlsx", ".xls"}:
+            try:
+                import openpyxl
+                wb = openpyxl.load_workbook(fp, read_only=True, data_only=True)
+                sheets = []
+                for sname in wb.sheetnames[:8]:
+                    ws = wb[sname]
+                    srows = []
+                    for idx, row in enumerate(ws.iter_rows(values_only=True)):
+                        srows.append(["" if v is None else str(v) for v in row])
+                        if idx >= 150:
+                            break
+                    sheets.append({"name": sname, "rows": srows})
+                wb.close()
+                return {**base, "preview_type": "xlsx", "sheets": sheets}
+            except Exception:
+                return {**base, "preview_type": "binary"}
+
         if ext == ".json":
             txt = fp.read_text(encoding="utf-8", errors="replace")
             try:

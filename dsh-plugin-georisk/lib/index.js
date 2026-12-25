@@ -10,6 +10,70 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, "..");
 const WORKBENCH_HTML_PATH = path.join(PLUGIN_ROOT, "assets", "workbench.html");
 const MAP_HTML_PATH = path.join(PLUGIN_ROOT, "assets", "map.html");
+const VENDOR_DIR = path.join(PLUGIN_ROOT, "assets", "vendor");
+
+const VENDOR_MIMES = {
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".ttf": "font/ttf",
+  ".svg": "image/svg+xml",
+  ".map": "application/json",
+};
+const vendorCache = new Map();
+
+function sendVendorFile(req, res, relPath) {
+  const cleanRel = relPath.replace(/^\/+/, "");
+  if (!cleanRel || cleanRel.includes("..") || cleanRel.includes("\\")) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad path");
+    return;
+  }
+  const abs = path.resolve(VENDOR_DIR, cleanRel);
+  if (!abs.startsWith(VENDOR_DIR + path.sep) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not found");
+    return;
+  }
+  const ext = path.extname(abs).toLowerCase();
+  const mime = VENDOR_MIMES[ext] || "application/octet-stream";
+  const st = fs.statSync(abs);
+  const stamp = `${st.mtimeMs}:${st.size}`;
+  let entry = vendorCache.get(abs);
+  if (!entry || entry.stamp !== stamp) {
+    const raw = fs.readFileSync(abs);
+    const compressible = ext === ".js" || ext === ".css" || ext === ".svg";
+    const gz = compressible ? zlib.gzipSync(raw, { level: 6 }) : null;
+    entry = { stamp, raw, gz, etag: `"v-${crypto.createHash("sha1").update(stamp).digest("hex").slice(0, 12)}"` };
+    vendorCache.set(abs, entry);
+  }
+  if (req.headers["if-none-match"] === entry.etag) {
+    res.writeHead(304, { ETag: entry.etag, "Cache-Control": "public, max-age=604800, immutable" });
+    res.end();
+    return;
+  }
+  const acceptEnc = String(req.headers["accept-encoding"] || "");
+  if (entry.gz && /\bgzip\b/i.test(acceptEnc)) {
+    res.writeHead(200, {
+      "Content-Type": mime,
+      "Content-Encoding": "gzip",
+      "Content-Length": entry.gz.length,
+      ETag: entry.etag,
+      "Cache-Control": "public, max-age=604800, immutable",
+      Vary: "Accept-Encoding",
+    });
+    res.end(entry.gz);
+  } else {
+    res.writeHead(200, {
+      "Content-Type": mime,
+      "Content-Length": entry.raw.length,
+      ETag: entry.etag,
+      "Cache-Control": "public, max-age=604800, immutable",
+    });
+    res.end(entry.raw);
+  }
+}
 
 export const name = "georisk";
 export const inject = ["webServer", "sessionController"];
@@ -1047,6 +1111,12 @@ export async function apply(ctx, config = {}) {
             res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
             res.end(`Failed to load map: ${err.message}`);
           }
+          return;
+        }
+
+        // Local bundled vendor static assets (marked, katex, jszip, docx-preview)
+        if (pathname.startsWith("/georisk/vendor/")) {
+          sendVendorFile(req, res, pathname.slice("/georisk/vendor/".length));
           return;
         }
 

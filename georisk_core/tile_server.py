@@ -527,6 +527,90 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="原文件不存在")
         return FileResponse(path, filename=meta["filename"])
 
+    @app.get("/api/kb/raw/{doc_id}")
+    def kb_raw_file(doc_id: str) -> FileResponse:
+        import mimetypes
+        meta = kb.store.get_document_by_id(doc_id)
+        if not meta:
+            raise HTTPException(status_code=404, detail="文档不存在")
+        path = (cfg.kb_root / meta["kb_id"] / meta["rel_path"]).resolve()
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="原文件不存在")
+        ext = path.suffix.lower()
+        custom = {
+            ".pdf": "application/pdf",
+            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ".md": "text/markdown; charset=utf-8",
+            ".markdown": "text/markdown; charset=utf-8",
+            ".txt": "text/plain; charset=utf-8",
+            ".csv": "text/csv; charset=utf-8",
+            ".json": "application/json; charset=utf-8",
+            ".geojson": "application/geo+json; charset=utf-8",
+        }
+        mt = custom.get(ext) or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        return FileResponse(path, media_type=mt, headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.get("/api/kb/preview/{doc_id}")
+    def kb_preview_document(doc_id: str) -> dict[str, Any]:
+        import csv as _csv
+        import io as _io
+        meta = kb.store.get_document_by_id(doc_id)
+        if not meta:
+            raise HTTPException(status_code=404, detail="文档不存在")
+        path = (cfg.kb_root / meta["kb_id"] / meta["rel_path"]).resolve()
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="原文件不存在")
+        ext = path.suffix.lower()
+        base: dict[str, Any] = {
+            "doc_id": doc_id,
+            "kb_id": meta["kb_id"],
+            "filename": meta["filename"],
+            "rel_path": meta["rel_path"],
+            "ext": ext,
+            "page_count": meta.get("page_count") or 1,
+            "size_bytes": int(path.stat().st_size),
+            "raw_url": f"/georisk/api/kb/raw/{doc_id}",
+            "download_url": f"/georisk/api/kb/file/{doc_id}",
+        }
+        if ext == ".pdf":
+            return {**base, "preview_type": "pdf"}
+        if ext == ".docx":
+            return {**base, "preview_type": "docx"}
+        if ext in {".md", ".markdown", ".txt"}:
+            txt = path.read_text(encoding="utf-8", errors="replace")
+            return {**base, "preview_type": "markdown", "content": txt[:200_000], "truncated": len(txt) > 200_000}
+        if ext == ".csv":
+            txt = path.read_text(encoding="utf-8", errors="replace")
+            rows = [r for _, r in zip(range(200), _csv.reader(_io.StringIO(txt)))]
+            return {**base, "preview_type": "table", "rows": rows}
+        if ext in {".xlsx", ".xls"}:
+            try:
+                import openpyxl
+                wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+                sheets = []
+                for sname in wb.sheetnames[:8]:
+                    ws = wb[sname]
+                    srows = []
+                    for idx, row in enumerate(ws.iter_rows(values_only=True)):
+                        srows.append(["" if v is None else str(v) for v in row])
+                        if idx >= 150:
+                            break
+                    sheets.append({"name": sname, "rows": srows})
+                wb.close()
+                return {**base, "preview_type": "xlsx", "sheets": sheets}
+            except Exception:
+                return {**base, "preview_type": "binary"}
+        if ext in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+            return {**base, "preview_type": "image"}
+        if ext in {".json", ".geojson"}:
+            txt = path.read_text(encoding="utf-8", errors="replace")
+            try:
+                pretty = json.dumps(json.loads(txt), ensure_ascii=False, indent=2)
+            except Exception:
+                pretty = txt
+            return {**base, "preview_type": "json", "content": pretty[:120_000]}
+        return {**base, "preview_type": "binary"}
+
     def _find_latest_report(project_id: str) -> Path | None:
         return deliverables.find_latest_report(project_id)
 
