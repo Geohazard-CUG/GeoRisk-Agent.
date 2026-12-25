@@ -1065,30 +1065,59 @@ export async function apply(ctx, config = {}) {
     }
   }
 
-  // 1. Take over root `/` with the fast, dedicated GeoRisk-Agent Spatial Workbench
-  //    (dsh-auth-gate wraps webServer.register, so `/` stays 100% password-gated!)
+  // 1. Register clean SPA entry routes for the GeoRisk-Agent Spatial Workbench
+  //    (dsh-auth-gate wraps webServer.register, so every route stays 100% password-gated
+  //     and supports deep-link ?next=... return after sign-in!)
+  function serveWorkbenchShell(req, res) {
+    const parsed = new URL(req.url || "/", "http://127.0.0.1");
+    if (parsed.searchParams.has("token")) {
+      parsed.searchParams.delete("token");
+      const cleanLoc = parsed.pathname + (parsed.search ? parsed.search : "");
+      res.writeHead(302, {
+        Location: cleanLoc || "/",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+      });
+      res.end();
+      return;
+    }
+    try {
+      sendHtmlCached(req, res, WORKBENCH_HTML_PATH);
+    } catch (err) {
+      res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end(`Failed to load workbench.html: ${err.message}`);
+    }
+  }
+
   ctx.effect(() =>
     ctx.webServer.register({
       kind: "exact",
       path: "/",
+      handler: serveWorkbenchShell,
+    })
+  );
+
+  for (const spaPrefix of ["/chat", "/map", "/kb", "/artifacts", "/cost"]) {
+    ctx.effect(() =>
+      ctx.webServer.register({
+        kind: "prefix",
+        path: spaPrefix,
+        handler: serveWorkbenchShell,
+      })
+    );
+  }
+
+  // Legacy /deliverables -> /artifacts redirect
+  ctx.effect(() =>
+    ctx.webServer.register({
+      kind: "prefix",
+      path: "/deliverables",
       handler: (req, res) => {
-        const parsed = new URL(req.url || "/", "http://127.0.0.1");
-        if (parsed.searchParams.has("token")) {
-          // Strip launch token from browser address bar after dsh-auth-gate login redirect
-          res.writeHead(302, {
-            Location: "/",
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-          });
-          res.end();
-          return;
-        }
-        try {
-          sendHtmlCached(req, res, WORKBENCH_HTML_PATH);
-        } catch (err) {
-          res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
-          res.end(`Failed to load workbench.html: ${err.message}`);
-        }
+        const parsed = new URL(req.url || "/deliverables", "http://127.0.0.1");
+        const suffix = parsed.pathname.slice("/deliverables".length);
+        const dest = `/artifacts${suffix}${parsed.search || ""}`;
+        res.writeHead(302, { Location: dest, "Cache-Control": "no-store" });
+        res.end();
       },
     })
   );
@@ -1102,15 +1131,28 @@ export async function apply(ctx, config = {}) {
         const parsed = new URL(req.url || "/georisk/map", "http://127.0.0.1");
         const pathname = parsed.pathname;
 
-        // Standalone map fallback
-        if (pathname === "/georisk" || pathname === "/georisk/" || pathname === "/georisk/map" || pathname === "/georisk/map/") {
-          try {
-            const target = parsed.searchParams.get("standalone") === "1" ? MAP_HTML_PATH : WORKBENCH_HTML_PATH;
-            sendHtmlCached(req, res, target);
-          } catch (err) {
-            res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
-            res.end(`Failed to load map: ${err.message}`);
+        // Legacy /georisk/ & /georisk/map redirects (preserve ?standalone=1 map fallback)
+        if (pathname === "/georisk" || pathname === "/georisk/") {
+          parsed.searchParams.delete("token");
+          const dest = `/${parsed.search || ""}`;
+          res.writeHead(302, { Location: dest, "Cache-Control": "no-store" });
+          res.end();
+          return;
+        }
+        if (pathname === "/georisk/map" || pathname === "/georisk/map/") {
+          if (parsed.searchParams.get("standalone") === "1") {
+            try {
+              sendHtmlCached(req, res, MAP_HTML_PATH);
+            } catch (err) {
+              res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+              res.end(`Failed to load map: ${err.message}`);
+            }
+            return;
           }
+          parsed.searchParams.delete("token");
+          const dest = `/map${parsed.search || ""}`;
+          res.writeHead(302, { Location: dest, "Cache-Control": "no-store" });
+          res.end();
           return;
         }
 

@@ -2808,6 +2808,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     if(S.nav === "chat") persistSessionMeta({ lastPanel: null });
     if(S.nav === "kb") renderKbTable();
     if(S.nav === "deliverables") renderDelivTable();
+    syncUrl();
   };
 
   async function openRightPanel(tabId, { docId = null, artifactId = null, version = null } = {}){
@@ -2863,6 +2864,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     }
     if(S.nav === "kb") renderKbTable();
     if(S.nav === "deliverables") renderDelivTable();
+    syncUrl();
 
     if(tabId === "map"){
       mountMapTo(mapSlot);
@@ -3248,6 +3250,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 
       document.getElementById("artVerSelect")?.addEventListener("change", (e) => {
         S.activeArtifactVersion = Number(e.target.value);
+        syncUrl({ replace: true });
         renderArtifactPreview();
       });
       if(d.preview_type === "docx"){
@@ -3377,9 +3380,163 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     if(redraw) scheduleRender();
   }
 
+  /* ---------- History SPA Router (/ | /chat/:id | /map | /kb/:doc | /artifacts/:id?v=N | /cost) ---------- */
+  S.restoringRoute = false;
+
+  function parseRoute(urlStr){
+    let u;
+    try{ u = new URL(urlStr || location.href, location.origin); }
+    catch{ return { nav: "chat", sessionId: null, panel: null, docId: null, artifactId: null, version: null, project: null }; }
+    const p = u.pathname.replace(/\/+$/, "") || "/";
+    const sp = u.searchParams;
+    const project = sp.get("project") || null;
+    const verRaw = sp.get("v");
+    const version = verRaw && /^\d+$/.test(verRaw) ? Number(verRaw) : null;
+
+    if(p === "/map") return { nav: "map", sessionId: null, panel: null, docId: null, artifactId: null, version: null, project };
+    if(p === "/cost") return { nav: "cost", sessionId: null, panel: null, docId: null, artifactId: null, version: null, project };
+    if(p === "/kb" || p.startsWith("/kb/")){
+      const docId = p.startsWith("/kb/") ? decodeURIComponent(p.slice(4)) : null;
+      return { nav: "kb", sessionId: null, panel: docId ? "doc" : null, docId, artifactId: null, version: null, project };
+    }
+    if(p === "/artifacts" || p.startsWith("/artifacts/")){
+      const artifactId = p.startsWith("/artifacts/") ? decodeURIComponent(p.slice(11)) : null;
+      return { nav: "deliverables", sessionId: null, panel: artifactId ? "artifact" : null, docId: null, artifactId, version, project };
+    }
+    if(p.startsWith("/chat/")){
+      const sid = decodeURIComponent(p.slice(6));
+      return {
+        nav: "chat",
+        sessionId: sid || null,
+        panel: sp.get("panel") || null,
+        docId: sp.get("doc") || null,
+        artifactId: sp.get("artifact") || null,
+        version,
+        project,
+      };
+    }
+    return {
+      nav: "chat",
+      sessionId: null,
+      panel: sp.get("panel") || null,
+      docId: sp.get("doc") || null,
+      artifactId: sp.get("artifact") || null,
+      version,
+      project,
+    };
+  }
+
+  function buildRouteUrl(){
+    let pathname = "/";
+    const sp = new URLSearchParams();
+    if(S.projectId && S.projectId !== "demo_zigui"){
+      sp.set("project", S.projectId);
+    }
+    if(S.nav === "map"){
+      pathname = "/map";
+    } else if(S.nav === "cost"){
+      pathname = "/cost";
+    } else if(S.nav === "kb"){
+      pathname = (S.panelTab === "doc" && S.activeDocId) ? `/kb/${encodeURIComponent(S.activeDocId)}` : "/kb";
+    } else if(S.nav === "deliverables"){
+      if(S.panelTab === "artifact" && S.activeArtifactId){
+        pathname = `/artifacts/${encodeURIComponent(S.activeArtifactId)}`;
+        if(S.activeArtifactVersion) sp.set("v", String(S.activeArtifactVersion));
+      } else {
+        pathname = "/artifacts";
+      }
+    } else {
+      pathname = S.sessionId ? `/chat/${encodeURIComponent(S.sessionId)}` : "/";
+      if(S.panelTab){
+        sp.set("panel", S.panelTab);
+        if(S.panelTab === "doc" && S.activeDocId) sp.set("doc", S.activeDocId);
+        if(S.panelTab === "artifact" && S.activeArtifactId){
+          sp.set("artifact", S.activeArtifactId);
+          if(S.activeArtifactVersion) sp.set("v", String(S.activeArtifactVersion));
+        }
+      }
+    }
+    const qs = sp.toString();
+    return qs ? `${pathname}?${qs}` : pathname;
+  }
+
+  function syncDocumentTitle(){
+    if(S.nav === "map") document.title = "地图 · GeoRisk-Agent";
+    else if(S.nav === "kb") document.title = "知识库 · GeoRisk-Agent";
+    else if(S.nav === "deliverables") document.title = "成果 · GeoRisk-Agent";
+    else if(S.nav === "cost") document.title = "成本 · GeoRisk-Agent";
+    else if(S.sessionId){
+      const t = document.getElementById("chatTitle")?.textContent?.trim();
+      document.title = t ? `${t} · GeoRisk-Agent` : "GeoRisk-Agent";
+    } else {
+      document.title = "GeoRisk-Agent";
+    }
+  }
+
+  function syncUrl({ replace = false } = {}){
+    syncDocumentTitle();
+    if(S.restoringRoute) return;
+    const nextUrl = buildRouteUrl();
+    const curUrl = location.pathname + location.search;
+    if(nextUrl === curUrl) return;
+    try{
+      if(replace) history.replaceState(null, "", nextUrl);
+      else history.pushState(null, "", nextUrl);
+    }catch{}
+  }
+
+  async function applyRouteFromLocation({ isInitial = false } = {}){
+    const r = parseRoute(location.href);
+    S.restoringRoute = true;
+    try{
+      if(r.project && r.project !== S.projectId && !isInitial){
+        await switchProject(r.project);
+      }
+      if(r.nav === "chat"){
+        if(r.sessionId){
+          await loadSession(r.sessionId, {
+            forceReload: isInitial,
+            routePanel: r.panel,
+            routeDocId: r.docId,
+            routeArtifactId: r.artifactId,
+            routeVersion: r.version,
+          });
+        } else {
+          await openNewChat({ keepPanel: Boolean(r.panel) });
+          if(r.panel){
+            await openRightPanel(r.panel, { docId: r.docId, artifactId: r.artifactId, version: r.version });
+          }
+        }
+      } else if(r.nav === "map"){
+        switchNav("map");
+      } else if(r.nav === "kb"){
+        switchNav("kb", { keepPanel: Boolean(r.docId) });
+        if(r.docId){
+          await openRightPanel("doc", { docId: r.docId });
+        } else if(S.panelTab){
+          S.panelTab = null; S.panelFull = false; syncSplitLayout();
+        }
+      } else if(r.nav === "deliverables"){
+        switchNav("deliverables", { keepPanel: Boolean(r.artifactId) });
+        if(r.artifactId){
+          await openRightPanel("artifact", { artifactId: r.artifactId, version: r.version });
+        } else if(S.panelTab){
+          S.panelTab = null; S.panelFull = false; syncSplitLayout();
+        }
+      } else if(r.nav === "cost"){
+        switchNav("cost");
+      }
+      syncDocumentTitle();
+    } finally {
+      S.restoringRoute = false;
+    }
+  }
+  window.addEventListener("popstate", () => applyRouteFromLocation());
+
   function switchNav(nav, { keepPanel = false } = {}){
     const changed = S.nav !== nav;
     S.nav = nav;
+    closeSessionCostPop();
     document.getElementById("rail").classList.remove("mob-open");
     document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${nav}`));
     document.querySelectorAll("[data-nav]").forEach(b => b.classList.toggle("active", b.dataset.nav === nav));
@@ -3388,6 +3545,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       syncSplitLayout();
     }
     renderThreadList();
+    syncUrl();
     if(nav === "map"){
       ensureSpatialAssetsLoaded();
       mountMapTo(document.getElementById("standaloneMapSlot"));
@@ -4067,19 +4225,20 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     document.querySelectorAll("[data-starter]").forEach(b => b.addEventListener("click", () => sendPrompt(b.dataset.starter)));
   }
 
-  async function openNewChat(){
+  async function openNewChat({ keepPanel = false } = {}){
     if(S.busy && S.sessionId){
       await fetch(`${DSH}/sessions/${encodeURIComponent(S.sessionId)}/cancel`, { method: "POST" }).catch(() => {});
     }
     if(S.sse){ S.sse.close(); S.sse = null; S.sseSid = null; }
     S.loadSeq++;
     S.sessionId = null; S.hasMessages = false; S.streamingBubble = null; S.streamingText = "";
-    S.panelTab = null; S.panelFull = false;
+    if(!keepPanel){ S.panelTab = null; S.panelFull = false; }
     setBusy(false);
-    switchNav("chat");
+    switchNav("chat", { keepPanel });
     syncSplitLayout();
     renderEmptyHome();
-    document.getElementById("cmdInput").focus();
+    syncUrl();
+    if(!S.restoringRoute) document.getElementById("cmdInput").focus();
   }
   document.getElementById("btnNewChat").addEventListener("click", openNewChat);
   document.getElementById("btnBrandHome").addEventListener("click", openNewChat);
@@ -4143,16 +4302,18 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     }
   }
 
-  async function loadSession(sid){
-    if(S.sessionId === sid && S.nav === "chat" && S.hasMessages) return;
+  async function loadSession(sid, { forceReload = false, routePanel = undefined, routeDocId = null, routeArtifactId = null, routeVersion = null } = {}){
+    if(!forceReload && S.sessionId === sid && S.nav === "chat" && S.hasMessages && routePanel === undefined) return;
     if(S.sse && S.sseSid !== sid){ S.sse.close(); S.sse = null; S.sseSid = null; }
     const seq = ++S.loadSeq;
     const m = S.sessionMeta[sid] || {};
+    const targetPanel = routePanel !== undefined ? routePanel : (m.lastPanel || null);
     S.sessionId = sid; S.streamingBubble = null; S.streamingText = ""; S.hasMessages = true; setBusy(false);
-    switchNav("chat", { keepPanel: Boolean(m.lastPanel) });
+    switchNav("chat", { keepPanel: Boolean(targetPanel) });
     document.getElementById("chatTopbar").classList.remove("clean");
     document.getElementById("chatTitle").textContent = m.title || `会话 ${sid.replace(/^session-/, "").slice(0, 8)}`;
     renderChatHeaderActions();
+    syncUrl();
 
     const inner = document.getElementById("chatInner");
     const cached = S.sessionCache.get(sid);
@@ -4177,8 +4338,13 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       }
     }
 
-    if(m.lastPanel) openRightPanel(m.lastPanel, { docId: m.lastDocId || null, artifactId: m.lastArtifactId || null });
-    else if(S.panelTab){ S.panelTab = null; S.panelFull = false; syncSplitLayout(); }
+    if(targetPanel){
+      openRightPanel(targetPanel, {
+        docId: routeDocId || m.lastDocId || null,
+        artifactId: routeArtifactId || m.lastArtifactId || null,
+        version: routeVersion || null,
+      });
+    } else if(S.panelTab){ S.panelTab = null; S.panelFull = false; syncSplitLayout(); syncUrl({ replace: true }); }
   }
 
   /* ---------- Markdown (GFM via marked + KaTeX) & Human-Readable Tool Trace ---------- */
@@ -4516,6 +4682,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     const cleanTitle = String(firstTitle || "新对话").replace(/\s+/g, " ").slice(0, 22);
     document.getElementById("chatTitle").textContent = cleanTitle;
     await persistSessionMeta({ title: cleanTitle, projectId: S.projectId });
+    syncUrl();
     ensureSse(S.sessionId);
     refreshSessions();
     return S.sessionId;
@@ -4779,6 +4946,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     fitBounds(S.bounds);
     if(!S.hasMessages) renderEmptyHome();
     await refreshDeliverables();
+    syncUrl({ replace: true });
   }
   document.getElementById("projSelect").addEventListener("change", (e) => switchProject(e.target.value));
 
@@ -5504,22 +5672,29 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     }
   });
 
-  /* ---------- Init (2-Phase Priority Boot + Adaptive Visibility-Aware Polling) ---------- */
+  /* ---------- Init (Route-Aware 2-Phase Priority Boot + Adaptive Visibility-Aware Polling) ---------- */
   initPaneResizers();
   applyTheme(S.theme, { persist: false, syncBasemap: false });
   setBasemap(S.basemap, false);
   syncSendButton();
-  renderEmptyHome();
   initEventCursor();
+
+  // Restore exact target view from URL before first paint (zero blank-home flash on reload)
+  applyRouteFromLocation({ isInitial: true });
 
   // Phase 1: Critical lightweight UI state (no heavy rasters/grids blocking startup)
   refreshUserAndModelStatus();
-  refreshSessions();
+  refreshSessions().then(() => {
+    if(S.nav === "chat" && S.sessionId && S.sessionMeta[S.sessionId]?.title){
+      document.getElementById("chatTitle").textContent = S.sessionMeta[S.sessionId].title;
+      syncDocumentTitle();
+    }
+  });
   refreshKbDocs();
   refreshDeliverables();
   refreshCostBadge();
   refreshSpatial({ loadHeavyAssets: false }).then(() => {
-    if(!S.hasMessages && !S.sessionId) renderEmptyHome();
+    if(S.nav === "chat" && !S.hasMessages && !S.sessionId) renderEmptyHome();
     // Phase 2: Defer heavy map rasters & InSAR velocity grid until browser is idle
     const loadDeferred = () => ensureSpatialAssetsLoaded();
     if(window.requestIdleCallback) window.requestIdleCallback(loadDeferred, { timeout: 1200 });
