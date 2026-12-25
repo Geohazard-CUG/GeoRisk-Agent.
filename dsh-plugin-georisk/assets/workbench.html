@@ -67,7 +67,7 @@ html,body{
   pointer-events:none;
 }
 .hud-top > *{pointer-events:auto}
-.hud-group{display:flex;align-items:center;gap:8px;min-width:0}
+.hud-group{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-width:0}
 .hud-tools{display:flex;align-items:center;gap:8px}
 .hud-right-tools{display:flex;align-items:center;gap:8px}
 .hud-account{display:flex;align-items:center;gap:8px;flex-shrink:0}
@@ -426,7 +426,7 @@ html,body{
 
 @media(max-width:960px){
   .hud-top{top:max(10px,env(safe-area-inset-top));left:12px;right:12px;flex-wrap:wrap;gap:8px}
-  .hud-group{width:100%;justify-content:space-between}
+  .hud-group{width:100%;max-width:100%;justify-content:space-between;gap:6px}
   .hud-tools,.hud-right-tools{display:none}
   .mobile-rail{
     display:flex;align-items:center;gap:7px;width:100%;
@@ -435,10 +435,11 @@ html,body{
   }
   .mobile-rail::-webkit-scrollbar{display:none}
   .mobile-rail .glass-pill{height:33px;padding:6px 11px;font-size:12px;flex-shrink:0}
-  .brand-pill{padding:4px 10px 4px 6px;height:34px;max-width:calc(100vw - 154px)}
-  .brand-name{font-size:12.5px}
-  .proj-select{max-width:108px;font-size:11.5px}
-  .hud-account .glass-pill{height:34px;padding:6px 10px;font-size:12px}
+  .brand-pill{padding:4px 10px 4px 6px;height:34px;min-width:0;max-width:calc(100vw - 146px)}
+  .brand-name{font-size:12.5px;white-space:nowrap}
+  .proj-select{max-width:90px;font-size:11.5px;overflow:hidden;text-overflow:ellipsis}
+  .hud-account{gap:6px}
+  .hud-account .glass-pill{height:34px;padding:6px 10px;font-size:11.5px}
 
   .layer-pop{
     top:calc(max(10px,env(safe-area-inset-top)) + 86px);
@@ -450,9 +451,9 @@ html,body{
 
   .command-dock{
     bottom:max(12px,env(safe-area-inset-bottom));
-    width:calc(100vw - 24px);gap:7px;
+    left:12px;right:12px;transform:none;width:auto;max-width:none;gap:7px;
   }
-  .command-dock.shift-left{left:50%;transform:translateX(-50%);width:calc(100vw - 24px)}
+  .command-dock.shift-left{left:12px;right:12px;transform:none;width:auto}
   .intent-bar{
     flex-wrap:nowrap;justify-content:flex-start;
     overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;
@@ -460,9 +461,9 @@ html,body{
   }
   .intent-bar::-webkit-scrollbar{display:none}
   .intent-pill{flex-shrink:0;font-size:11.8px;padding:6px 11px}
-  .island-bar{border-radius:18px;padding:6px 8px 6px 12px;gap:7px}
-  .island-input{font-size:16px}
-  .island-send{height:34px;padding:0 13px;font-size:12.5px}
+  .island-bar{border-radius:18px;padding:6px 8px 6px 12px;gap:7px;max-width:100%}
+  .island-input{font-size:16px;flex:1 1 0%;min-width:0}
+  .island-send{height:34px;padding:0 13px;font-size:12.5px;flex-shrink:0}
   .island-card{max-height:56dvh;border-radius:18px}
   .island-card.tall{max-height:70dvh}
 
@@ -476,6 +477,10 @@ html,body{
   }
   .side-float.open{transform:translateY(0)}
   .toast{top:calc(max(10px,env(safe-area-inset-top)) + 90px);font-size:12px;max-width:calc(100vw - 28px);overflow:hidden;text-overflow:ellipsis}
+}
+@media(max-width:460px){
+  .brand-sep,.proj-select{display:none}
+  .brand-pill{padding:4px 11px 4px 6px}
 }
 </style>
 </head>
@@ -790,8 +795,9 @@ html,body{
     if(!b || b.length !== 4) return;
     const [minx, miny, maxx, maxy] = b;
     const targetCenter = [(miny + maxy) / 2, (minx + maxx) / 2];
-    const w = Math.max(320, window.innerWidth - 180);
-    const h = Math.max(260, window.innerHeight - 200);
+    const isMob = window.innerWidth < 768;
+    const w = Math.max(220, window.innerWidth - (isMob ? 36 : 180));
+    const h = Math.max(220, window.innerHeight - (isMob ? 230 : 200));
     const [p0x, p0y] = ll2px(maxy, minx, 0);
     const [p1x, p1y] = ll2px(miny, maxx, 0);
     const zx = Math.log2(w / Math.max(1e-6, Math.abs(p1x - p0x)));
