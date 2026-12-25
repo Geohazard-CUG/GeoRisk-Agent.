@@ -35,6 +35,13 @@ class ReviewPayload(BaseModel):
     reviewer: str = "专家复核"
 
 
+class KBUploadPayload(BaseModel):
+    kb_id: str
+    filename: str
+    content_base64: str
+    subdir: str = ""
+
+
 def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     cfg = settings or GeoRiskSettings.from_env()
     cfg.ensure_dirs()
@@ -261,6 +268,50 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     def kb_libraries() -> dict[str, Any]:
         return kb.kb_list()
 
+    @app.get("/api/kb/documents")
+    def kb_documents(kb_id: str | None = None) -> dict[str, Any]:
+        kb.sync(kb_id)
+        libs = [kb_id] if kb_id else ["standards", "projects", "general"]
+        docs: list[dict[str, Any]] = []
+        for lib in libs:
+            try:
+                for d in kb.store.list_documents_in_kb(lib):
+                    docs.append({**d, "kb_id": lib})
+            except Exception:
+                continue
+        return {"documents": docs}
+
+    @app.get("/api/kb/documents/{doc_id}")
+    def kb_read_document(doc_id: str, start_page: int | None = None) -> dict[str, Any]:
+        try:
+            return kb.kb_read(doc_id, start_page=start_page, max_chars=30_000)
+        except Exception as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/kb/upload")
+    def kb_upload(body: KBUploadPayload) -> dict[str, Any]:
+        import base64
+        if body.kb_id not in {"standards", "projects", "general"}:
+            raise HTTPException(status_code=400, detail="未知知识库分区")
+        clean_name = Path(body.filename).name.strip()
+        if not clean_name or clean_name in {".", ".."} or "/" in clean_name or "\\" in clean_name:
+            raise HTTPException(status_code=400, detail="文件名非法")
+        raw_bytes = base64.b64decode(body.content_base64, validate=False)
+        if len(raw_bytes) > 25 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="单文件不能超过 25 MB")
+        root = (cfg.kb_root / body.kb_id).resolve()
+        sub = body.subdir.strip().strip("/")
+        dest_dir = (root / sub).resolve() if sub else root
+        if not str(dest_dir).startswith(str(root)):
+            raise HTTPException(status_code=400, detail="非法目录")
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest_file = dest_dir / clean_name
+        dest_file.write_bytes(raw_bytes)
+        sync_res = kb.sync(body.kb_id)
+        rel = dest_file.relative_to(root).as_posix()
+        meta = kb.store.get_document_meta(body.kb_id, rel)
+        return {"ok": True, "document": meta, "sync": sync_res.get(body.kb_id, {})}
+
     @app.get("/api/kb/search")
     def kb_search(kb_id: str, q: str, limit: int = 10) -> dict[str, Any]:
         try:
@@ -288,6 +339,147 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             return preferred
         docx_files = sorted(reports_dir.glob("*.docx"), key=lambda p: p.stat().st_mtime, reverse=True)
         return docx_files[0] if docx_files else None
+
+    @app.get("/api/projects/{project_id}/figures/{filename}")
+    def get_project_figure(project_id: str, filename: str) -> FileResponse:
+        if "/" in filename or "\\" in filename or ".." in filename:
+            raise HTTPException(status_code=400, detail="非法文件名")
+        pdir = store.project_dir(project_id)
+        fig = pdir / "outputs" / "susceptibility_run" / "figures" / filename
+        if not fig.is_file():
+            raise HTTPException(status_code=404, detail="图表不存在")
+        return FileResponse(fig, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.get("/api/projects/{project_id}/report-preview")
+    def report_preview(project_id: str) -> dict[str, Any]:
+        pdir = store.project_dir(project_id)
+        report_docx = _find_latest_report(project_id)
+        blocks: list[dict[str, Any]] = []
+        if report_docx is not None:
+            try:
+                from docx import Document
+                from docx.oxml.table import CT_Tbl
+                from docx.oxml.text.paragraph import CT_P
+                from docx.table import Table
+                from docx.text.paragraph import Paragraph
+
+                doc = Document(str(report_docx))
+                for child in doc.element.body.iterchildren():
+                    if isinstance(child, CT_P):
+                        para = Paragraph(child, doc)
+                        txt = para.text.strip()
+                        if not txt:
+                            continue
+                        style_name = (para.style.name or "").lower() if para.style else ""
+                        if "heading 1" in style_name or "title" in style_name:
+                            blocks.append({"type": "h1", "text": txt})
+                        elif "heading 2" in style_name or "heading 3" in style_name:
+                            blocks.append({"type": "h2", "text": txt})
+                        else:
+                            blocks.append({"type": "p", "text": txt})
+                    elif isinstance(child, CT_Tbl):
+                        tbl = Table(child, doc)
+                        rows = []
+                        for row in tbl.rows:
+                            rows.append([cell.text.strip() for cell in row.cells])
+                        if rows:
+                            blocks.append({"type": "table", "rows": rows[:40]})
+                    if len(blocks) >= 120:
+                        break
+            except Exception as exc:
+                blocks = [{"type": "p", "text": f"报告在线解析失败（可直接下载原文件查看）：{exc}"}]
+
+        eval_path = pdir / "outputs" / "susceptibility_run" / "reports" / "evaluation_summary.json"
+        evaluation = json.loads(eval_path.read_text(encoding="utf-8")) if eval_path.is_file() else None
+
+        fig_dir = pdir / "outputs" / "susceptibility_run" / "figures"
+        figures = []
+        if fig_dir.is_dir():
+            label_map = {
+                "04_roc_pr_curves.png": "ROC / PR 验证曲线",
+                "03_feature_importance.png": "致灾因子重要性排序",
+                "02_class_fractions.png": "五级易发性面积占比",
+                "01_validation_calibration.png": "概率校准与验证诊断",
+            }
+            for fn in ("04_roc_pr_curves.png", "03_feature_importance.png", "02_class_fractions.png", "01_validation_calibration.png"):
+                fp = fig_dir / fn
+                if fp.is_file():
+                    figures.append({
+                        "filename": fn,
+                        "label": label_map.get(fn, fn),
+                        "url": f"/georisk/api/projects/{project_id}/figures/{fn}?v={int(fp.stat().st_mtime)}",
+                    })
+
+        return {
+            "exists": report_docx is not None,
+            "filename": report_docx.name if report_docx else None,
+            "updated_at": int(report_docx.stat().st_mtime) if report_docx else None,
+            "download_url": f"/georisk/api/projects/{project_id}/report-download" if report_docx else None,
+            "blocks": blocks,
+            "evaluation": evaluation,
+            "figures": figures,
+        }
+
+    @app.get("/api/projects/{project_id}/deliverables")
+    def project_deliverables(project_id: str) -> dict[str, Any]:
+        pdir = store.project_dir(project_id)
+        items: list[dict[str, Any]] = []
+        report_docx = _find_latest_report(project_id)
+        if report_docx is not None:
+            items.append({
+                "id": "report_docx",
+                "name": report_docx.name,
+                "kind": "report",
+                "kind_label": "评估报告",
+                "summary": f"Word 评价报告（{round(report_docx.stat().st_size / 1024)} KB）",
+                "updated_at": int(report_docx.stat().st_mtime),
+                "download_url": f"/georisk/api/projects/{project_id}/report-download",
+                "action": "report",
+            })
+        cand_path = pdir / "outputs" / "insar_candidates.geojson"
+        if cand_path.is_file():
+            fc = json.loads(cand_path.read_text(encoding="utf-8"))
+            feats = fc.get("features", [])
+            conf = sum(1 for f in feats if (f.get("properties") or {}).get("review_status") == "confirmed")
+            pend = sum(1 for f in feats if (f.get("properties") or {}).get("review_status", "pending") == "pending")
+            items.append({
+                "id": "insar_candidates",
+                "name": "InSAR 活动滑坡复核台账.geojson",
+                "kind": "inventory",
+                "kind_label": "隐患台账",
+                "summary": f"共 {len(feats)} 处候选靶区（已确认 {conf} 处 · 待复核 {pend} 处）",
+                "updated_at": int(cand_path.stat().st_mtime),
+                "download_url": f"/georisk/api/projects/{project_id}/geojson/output%3Ainsar_candidates",
+                "action": "dossier",
+            })
+        stats_path = pdir / "outputs" / "last_stats_roi.geojson"
+        if stats_path.is_file():
+            items.append({
+                "id": "last_stats_roi",
+                "name": "多 GIS 联合空间统计区.geojson",
+                "kind": "inventory",
+                "kind_label": "空间统计",
+                "summary": "最近一次多图层联合空间统计边界与汇总结果",
+                "updated_at": int(stats_path.stat().st_mtime),
+                "download_url": f"/georisk/api/projects/{project_id}/geojson/output%3Alast_stats_roi",
+                "action": "stats",
+            })
+        ov_dir = pdir / "outputs" / "overlays"
+        if ov_dir.is_dir():
+            ov_names = sorted(p.stem for p in ov_dir.glob("*.png"))
+            if ov_names:
+                latest_ts = max(int(p.stat().st_mtime) for p in ov_dir.glob("*.png"))
+                items.append({
+                    "id": "spatial_overlays",
+                    "name": "专题空间栅格图层组",
+                    "kind": "layer",
+                    "kind_label": "专题图层",
+                    "summary": "已发布图层：" + " / ".join(ov_names),
+                    "updated_at": latest_ts,
+                    "download_url": None,
+                    "action": "map",
+                })
+        return {"project_id": project_id, "deliverables": items}
 
     @app.get("/api/projects/{project_id}/report-status")
     def report_status(project_id: str) -> dict[str, Any]:

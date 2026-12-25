@@ -386,6 +386,28 @@ export async function apply(ctx, config = {}) {
     }
   }
 
+  const dshHome = process.env.DSH_HOME || path.join(repoRoot, ".dsh");
+  const sessionMetaPath = path.join(dshHome, "georisk-sessions-meta.json");
+
+  function readSessionMeta() {
+    try {
+      if (!fs.existsSync(sessionMetaPath)) return {};
+      const parsed = JSON.parse(fs.readFileSync(sessionMetaPath, "utf-8"));
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function writeSessionMeta(meta) {
+    try {
+      fs.mkdirSync(path.dirname(sessionMetaPath), { recursive: true });
+      fs.writeFileSync(sessionMetaPath, JSON.stringify(meta, null, 2), { encoding: "utf-8", mode: 0o600 });
+    } catch {
+      // ignore non-critical metadata write failure
+    }
+  }
+
   // 1. Take over root `/` with the fast, dedicated GeoRisk-Agent Spatial Workbench
   //    (dsh-auth-gate wraps webServer.register, so `/` stays 100% password-gated!)
   ctx.effect(() =>
@@ -507,9 +529,69 @@ export async function apply(ctx, config = {}) {
               return;
             }
 
+            if (sub === "/session-meta" && req.method === "GET") {
+              sendJson(res, 200, { meta: readSessionMeta() });
+              return;
+            }
+
+            if (sub === "/session-meta" && req.method === "POST") {
+              const body = await readBodyJson(req);
+              const sid = String(body.sessionId || "").trim();
+              if (!sid) {
+                sendJson(res, 400, { error: "missing_session_id" });
+                return;
+              }
+              const all = readSessionMeta();
+              const prev = all[sid] || {};
+              all[sid] = {
+                ...prev,
+                ...(typeof body.title === "string" ? { title: body.title.slice(0, 80) } : {}),
+                ...(typeof body.projectId === "string" ? { projectId: body.projectId } : {}),
+                ...(typeof body.dot === "string" ? { dot: body.dot } : {}),
+                ...(body.lastPanel !== undefined ? { lastPanel: body.lastPanel } : {}),
+                ...(body.lastDocId !== undefined ? { lastDocId: body.lastDocId } : {}),
+                ...(typeof body.hidden === "boolean" ? { hidden: body.hidden } : {}),
+                updatedAt: Date.now(),
+              };
+              writeSessionMeta(all);
+              sendJson(res, 200, { ok: true, entry: all[sid] });
+              return;
+            }
+
             if (sub === "/sessions" && req.method === "GET") {
               const list = await ctx.sessionController.list({}, ac.signal);
-              sendJson(res, 200, list);
+              sendJson(res, 200, { ...list, meta: readSessionMeta() });
+              return;
+            }
+
+            const historyMatch = sub.match(/^\/sessions\/([^/]+)\/history$/);
+            if (historyMatch && req.method === "GET") {
+              const sessionId = decodeURIComponent(historyMatch[1]);
+              const histAc = new AbortController();
+              const timer = setTimeout(() => histAc.abort(), 4500);
+              let snapshotRecords = [];
+              try {
+                const iterable = ctx.sessionController.follow(
+                  {
+                    address: { kind: "session", sessionId },
+                    assistantStream: false,
+                    maxMessages: 80,
+                  },
+                  histAc.signal
+                );
+                for await (const frame of iterable) {
+                  if (frame && frame.type === "snapshot") {
+                    snapshotRecords = (frame.records || []).map((r) => r.event).filter(Boolean);
+                    histAc.abort();
+                    break;
+                  }
+                }
+              } catch {
+                // expected abort right after snapshot
+              } finally {
+                clearTimeout(timer);
+              }
+              sendJson(res, 200, { sessionId, events: snapshotRecords });
               return;
             }
 
