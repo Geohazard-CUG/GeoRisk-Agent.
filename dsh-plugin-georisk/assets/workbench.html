@@ -9,7 +9,7 @@
 <script defer src="/georisk/vendor/marked.min.js"></script>
 <script defer src="/georisk/vendor/katex/katex.min.js"></script>
 <script defer src="/georisk/vendor/katex/auto-render.min.js"></script>
-<script defer src="/georisk/vendor/georisk-iui.js?v=1"></script>
+<script defer src="/georisk/vendor/georisk-iui.js?v=2"></script>
 <script>
 (function(){
   try{
@@ -408,9 +408,20 @@ html[data-theme="dark"] .chat-pane.is-home{
 }
 .chat-pane.is-home .topbar{background:transparent}
 
-.chat-scroll{flex:1;overflow-y:auto;padding:20px 22px 16px;display:flex;flex-direction:column}
-.chat-inner{width:100%;max-width:740px;margin:0 auto;display:flex;flex-direction:column;gap:16px;flex:1}
+.chat-scroll{flex:1;overflow-y:auto;padding:22px 24px 20px;display:flex;flex-direction:column}
+.chat-inner{width:100%;max-width:748px;margin:0 auto;display:flex;flex-direction:column;gap:22px;flex:1}
 .split-body.has-panel .chat-inner{max-width:100%}
+.scroll-bottom-btn{
+  position:absolute;left:50%;bottom:88px;transform:translate(-50%,10px);z-index:16;
+  appearance:none;border:1px solid var(--border);background:var(--bg-glass-strong);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:var(--ink-2);
+  height:32px;padding:0 13px;border-radius:999px;font:600 12px/1 var(--sans);
+  display:inline-flex;align-items:center;gap:5px;cursor:pointer;
+  box-shadow:var(--shadow-sm);opacity:0;pointer-events:none;
+  transition:opacity .16s ease,transform .16s ease,border-color .14s,color .14s;
+}
+.scroll-bottom-btn.show{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
+.scroll-bottom-btn:hover{border-color:var(--border-hi);color:var(--accent-ink)}
 
 /* Clean Empty Home */
 .home-empty{margin:auto;width:100%;max-width:684px;padding:8px 0 24px}
@@ -457,32 +468,89 @@ html[data-theme="dark"] .starter{background:var(--bg-soft);border-color:var(--bo
 .starter span{font-size:12px;color:var(--ink-3);line-height:1.55}
 
 /* Messages */
-.msg{display:flex;flex-direction:column;gap:5px}
+.msg{display:flex;flex-direction:column;gap:6px}
 .msg.user{align-items:flex-end}
 .msg.assistant{align-items:flex-start}
-.bubble{font-size:13.5px;line-height:1.7;word-break:break-word;max-width:90%}
+.bubble{font-size:14.4px;line-height:1.78;word-break:break-word;max-width:90%}
 .msg.user .bubble{
   background:var(--bg-soft);border:1px solid var(--border-soft);color:var(--ink);
-  border-radius:16px 16px 4px 16px;padding:10px 14px;
+  border-radius:17px 17px 4px 17px;padding:10px 15px;font-size:14px;line-height:1.68;
 }
 .msg.assistant .bubble{width:100%;max-width:100%;padding:2px 2px}
 .step-trace{
-  display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;
+  display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;
   background:var(--bg-soft);border:1px solid var(--border-soft);
-  font-size:11.5px;color:var(--ink-3);margin-bottom:10px;cursor:default;
+  font-size:11.6px;color:var(--ink-3);margin-bottom:10px;cursor:default;
 }
 .step-trace.err{background:var(--rose-bg);border-color:rgba(225,29,72,.3);color:var(--rose)}
-.bubble h1{font-size:16.8px;font-weight:750;line-height:1.4;margin:14px 0 7px;color:var(--ink)}
-.bubble h2{font-size:15.2px;font-weight:700;line-height:1.45;margin:12px 0 6px;color:var(--ink)}
-.bubble h3{font-size:14px;font-weight:700;line-height:1.45;margin:10px 0 5px;color:var(--ink)}
+.step-trace-box{
+  display:inline-block;max-width:100%;margin-bottom:12px;border-radius:11px;
+  background:var(--bg-soft);border:1px solid var(--border-soft);
+  font-size:11.8px;color:var(--ink-3);overflow:hidden;
+}
+.step-trace-box > summary{
+  list-style:none;display:inline-flex;align-items:center;gap:7px;padding:5px 11px;
+  cursor:pointer;user-select:none;font-weight:550;color:var(--ink-2);
+  transition:background .13s;
+}
+.step-trace-box > summary::-webkit-details-marker{display:none}
+.step-trace-box > summary:hover{background:var(--bg-hover)}
+.step-trace-dot{
+  width:7px;height:7px;border-radius:50%;background:var(--accent);flex-shrink:0;
+  animation:iuiPulse 1.15s ease-in-out infinite;
+}
+.step-trace-ok{color:var(--accent-ink);font-weight:750;font-size:11.5px;line-height:1}
+.step-trace-chev{
+  font-size:10px;color:var(--ink-4);margin-left:2px;transition:transform .16s ease;display:inline-block;
+}
+.step-trace-box[open] .step-trace-chev{transform:rotate(180deg)}
+.step-trace-list{
+  border-top:1px solid var(--border-soft);padding:6px 12px 8px;
+  display:flex;flex-direction:column;gap:4px;background:var(--bg-elev);
+}
+html[data-theme="dark"] .step-trace-list{background:rgba(16,19,27,.6)}
+.step-trace-item{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;
+  font-size:11.6px;color:var(--ink-2);
+}
+.step-trace-item small{font-variant-numeric:tabular-nums;color:var(--ink-4);font-size:11px}
+
+.bubble h1{font-size:18px;font-weight:760;line-height:1.38;letter-spacing:-.02em;margin:18px 0 9px;color:var(--ink)}
+.bubble h2{font-size:16px;font-weight:720;line-height:1.42;letter-spacing:-.015em;margin:16px 0 8px;color:var(--ink)}
+.bubble h3{font-size:14.6px;font-weight:700;line-height:1.45;margin:13px 0 6px;color:var(--ink)}
 .bubble h1:first-child,.bubble h2:first-child,.bubble h3:first-child{margin-top:0}
-.bubble p{margin-bottom:7px;color:var(--ink-2)}
+.bubble p{margin-bottom:10px;color:var(--ink-2)}
 .bubble p:last-child{margin-bottom:0}
-.bubble b,.bubble strong{color:var(--ink)}
-.bubble code{font:11.8px var(--mono);background:var(--code-bg);padding:1px 5px;border-radius:4px;color:var(--accent-ink)}
-.bubble pre{background:var(--pre-bg);border:1px solid var(--border-soft);padding:10px 12px;border-radius:9px;overflow-x:auto;margin:8px 0;font:11.8px/1.5 var(--mono)}
-.bubble table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;border-collapse:collapse;margin:10px 0;font-size:12.2px}
-.bubble th,.bubble td{border:1px solid var(--border);padding:6px 9px;text-align:left;vertical-align:top}
+.bubble b,.bubble strong{color:var(--ink);font-weight:660}
+.bubble code{font:12.2px var(--mono);background:var(--code-bg);padding:1.5px 5.5px;border-radius:5px;color:var(--accent-ink)}
+.bubble pre{background:var(--pre-bg);border:1px solid var(--border-soft);padding:12px 14px;border-radius:10px;overflow-x:auto;margin:10px 0;font:12.2px/1.58 var(--mono)}
+.code-box{
+  margin:12px 0;border-radius:11px;border:1px solid var(--border);background:var(--pre-bg);overflow:hidden;
+}
+.code-box-hd{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;
+  background:var(--bg-soft);border-bottom:1px solid var(--border-soft);font:600 11px var(--mono);color:var(--ink-3);
+}
+.code-copy-btn{
+  appearance:none;border:1px solid var(--border);background:var(--bg-elev);color:var(--ink-2);
+  height:22px;padding:0 8px;border-radius:6px;font:580 11px var(--sans);cursor:pointer;transition:all .13s;
+}
+.code-copy-btn:hover{border-color:var(--border-hi);color:var(--accent-ink);background:var(--accent-bg)}
+.code-box pre{margin:0!important;border:0!important;border-radius:0!important;background:transparent!important;padding:12px 14px!important}
+.code-box pre code{background:transparent!important;padding:0!important;color:var(--ink-2)!important}
+.md-tbl-wrap{
+  margin:12px 0;border-radius:11px;border:1px solid var(--border);overflow-x:auto;
+  -webkit-overflow-scrolling:touch;background:var(--bg-elev);
+}
+.bubble .md-tbl-wrap table{display:table;width:100%;margin:0;border-collapse:collapse;font-size:12.8px}
+.bubble .md-tbl-wrap th,.bubble .md-tbl-wrap td{
+  border:0;border-bottom:1px solid var(--border-soft);padding:8px 12px;text-align:left;vertical-align:top;
+}
+.bubble .md-tbl-wrap th{background:var(--bg-soft);font-size:11.6px;font-weight:640;color:var(--ink-3);white-space:nowrap}
+.bubble .md-tbl-wrap tr:last-child td{border-bottom:0}
+.bubble .md-tbl-wrap tbody tr:hover td{background:var(--bg-hover)}
+.bubble table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;border-collapse:collapse;margin:10px 0;font-size:12.6px}
+.bubble th,.bubble td{border:1px solid var(--border-soft);padding:7px 10px;text-align:left;vertical-align:top}
 .bubble th{background:var(--bg-soft);font-weight:650;color:var(--ink)}
 .cite{
   display:inline-flex;align-items:center;gap:4px;padding:1px 7px;margin:0 2px;
@@ -1006,18 +1074,18 @@ html[data-theme="dark"] .composer:focus-within{background:#141925;box-shadow:var
 .doc-prose th,.doc-prose td{border:1px solid var(--border);padding:8px 12px;text-align:left;vertical-align:top}
 .doc-prose th{background:var(--bg-soft);font-weight:680;color:var(--ink)}
 .doc-prose hr{border:0;border-top:1px solid var(--border-soft);margin:20px 0}
-.md-prose ul,.md-prose ol{padding-left:20px;margin:6px 0}
-.md-prose li{margin:3px 0}
+.md-prose ul,.md-prose ol{padding-left:22px;margin:8px 0 11px}
+.md-prose li{margin:5px 0;color:var(--ink-2)}
 .md-prose blockquote{
-  margin:8px 0;padding:6px 12px;border-left:3px solid var(--accent);
-  background:var(--bg-soft);border-radius:0 8px 8px 0;color:var(--ink-2);
+  margin:10px 0;padding:8px 14px;border-left:3px solid var(--accent);
+  background:var(--bg-soft);border-radius:0 9px 9px 0;color:var(--ink-2);
 }
-.md-prose hr{border:0;border-top:1px solid var(--border-soft);margin:14px 0}
-.katex-display{overflow-x:auto;overflow-y:hidden;padding:4px 0}
+.md-prose hr{border:0;border-top:1px solid var(--border-soft);margin:16px 0}
+.katex-display{overflow-x:auto;overflow-y:hidden;padding:6px 0}
 
-/* ===== GEORISK INTELLIGENT UI (GENERATIVE STREAMING COMPONENTS) ===== */
+/* ===== GEORISK INTELLIGENT UI (GENERATIVE STREAMING COMPONENTS 2.0) ===== */
 .iui-card{
-  margin:12px 0;border-radius:14px;background:var(--bg-elev);
+  margin:14px 0;border-radius:14px;background:var(--bg-elev);
   border:1px solid var(--border);box-shadow:var(--shadow-xs);overflow:hidden;
   animation:popIn .18s cubic-bezier(.16,1,.3,1);
 }
@@ -1026,9 +1094,48 @@ html[data-theme="dark"] .iui-card{background:var(--bg-soft);box-shadow:var(--rim
   padding:11px 14px;border-bottom:1px solid var(--border-soft);
   display:flex;align-items:center;justify-content:space-between;gap:10px;
 }
+.iui-card-hd.is-minimal{padding:6px 10px 0;border-bottom:0;justify-content:flex-end}
 .iui-card-hd-l{min-width:0}
-.iui-card-hd-l b{display:block;font-size:13.2px;font-weight:700;color:var(--ink);line-height:1.35}
-.iui-card-hd-l span{display:block;font-size:11.4px;color:var(--ink-3);margin-top:1px}
+.iui-card-hd-l b{display:block;font-size:13.4px;font-weight:700;color:var(--ink);line-height:1.35}
+.iui-card-hd-l span{display:block;font-size:11.5px;color:var(--ink-3);margin-top:1px}
+.iui-card-hd-r{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.iui-expand-btn{
+  appearance:none;border:1px solid transparent;background:transparent;color:var(--ink-3);
+  width:26px;height:26px;border-radius:7px;cursor:pointer;display:inline-flex;
+  align-items:center;justify-content:center;transition:all .13s;
+}
+.iui-expand-btn:hover{background:var(--bg-hover);border-color:var(--border-soft);color:var(--ink)}
+.iui-expand-btn svg{width:13.5px;height:13.5px}
+.iui-expand-modal{
+  position:fixed;inset:0;z-index:110;background:rgba(15,23,42,.52);backdrop-filter:blur(7px);
+  display:none;align-items:center;justify-content:center;padding:24px;
+}
+.iui-expand-modal.open{display:flex}
+.iui-expand-shell{
+  width:min(940px,100%);max-height:90dvh;display:flex;flex-direction:column;overflow:hidden;
+  background:var(--bg-elev);border:1px solid var(--border);border-radius:18px;box-shadow:var(--shadow-md);
+  animation:modalIn .18s cubic-bezier(.16,1,.3,1);
+}
+.iui-expand-bar{
+  height:46px;padding:0 16px;border-bottom:1px solid var(--border-soft);flex-shrink:0;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+}
+.iui-expand-bar span{font-size:12.4px;font-weight:650;color:var(--ink-2)}
+.iui-expand-stage{flex:1;min-height:0;overflow-y:auto;padding:16px 20px}
+.iui-expand-stage .iui-card{margin:0;border:0;box-shadow:none;background:transparent}
+.iui-expand-stage .iui-expand-btn{display:none}
+.iui-card-placeholder{
+  margin:14px 0;padding:14px 16px;border-radius:14px;border:1px dashed var(--border-hi);
+  background:var(--accent-bg);color:var(--accent-ink);font-size:12.4px;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+}
+.iui-skel-chips{display:flex;flex-wrap:wrap;gap:7px}
+.iui-skel-chip{
+  display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:9px;
+  background:var(--bg-soft);border:1px solid var(--border-soft);font-size:11.6px;color:var(--ink-2);
+}
+.iui-skel-chip b{font-weight:580;color:var(--ink-3)}
+.iui-skel-chip i{font-style:normal;font-weight:700;color:var(--accent-ink);font-variant-numeric:tabular-nums}
 .iui-card-bd{padding:13px 14px;display:flex;flex-direction:column;gap:12px}
 .iui-pill{
   display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;
@@ -1137,16 +1244,65 @@ html[data-theme="dark"] .iui-cmp-row{background:rgba(16,19,27,.62)}
 .iui-cmp-col p{margin:0!important;font-size:12.2px;line-height:1.55;color:var(--ink-2)}
 .iui-cmp-note{margin-top:7px;font-size:11.5px;color:var(--ink-3);line-height:1.5}
 
-/* Interactive Parameter Calculator */
-.iui-calc-grid{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;align-items:start}
-.iui-calc-inputs{display:flex;flex-direction:column;gap:11px}
-.iui-calc-fhd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;font-size:12px}
-.iui-calc-fhd span{color:var(--ink-2);font-weight:550}
-.iui-calc-read{font:700 12.6px var(--sans);font-variant-numeric:tabular-nums;color:var(--accent-ink)}
-.iui-slider{
-  width:100%;height:5px;border-radius:99px;accent-color:var(--accent);cursor:pointer;display:block;
+/* Interactive Parameter Calculator (2.0 Custom Track + Presets + Threshold Gauge) */
+.iui-presets{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border-soft)}
+.iui-presets-lbl{font-size:11.2px;font-weight:620;color:var(--ink-3);flex-shrink:0}
+.iui-presets-row{display:flex;flex-wrap:wrap;gap:6px}
+.iui-preset-btn{
+  appearance:none;border:1px solid var(--border);background:var(--bg-elev);color:var(--ink-2);
+  height:27px;padding:0 11px;border-radius:999px;font:580 11.6px var(--sans);cursor:pointer;
+  transition:all .14s;
 }
-.iui-slider-ticks{display:flex;justify-content:space-between;font-size:10.4px;color:var(--ink-4);margin-top:3px;font-variant-numeric:tabular-nums}
+.iui-preset-btn:hover{border-color:var(--border-hi);color:var(--accent-ink);background:var(--accent-bg)}
+.iui-preset-btn.active{background:var(--accent-bg);border-color:var(--accent);color:var(--accent-ink);font-weight:650}
+.iui-calc-grid{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;align-items:start}
+.iui-calc-inputs{display:flex;flex-direction:column;gap:12px}
+.iui-calc-fhd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:12.2px}
+.iui-calc-fhd span{color:var(--ink-2);font-weight:550}
+.iui-calc-read{font:700 12.8px var(--sans);font-variant-numeric:tabular-nums;color:var(--accent-ink)}
+.iui-slider{
+  -webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:99px;cursor:pointer;display:block;outline:none;
+  background:linear-gradient(90deg,var(--accent) 0%,var(--accent) var(--pct,50%),var(--border) var(--pct,50%),var(--border) 100%);
+}
+.iui-slider::-webkit-slider-thumb{
+  -webkit-appearance:none;appearance:none;width:16px;height:16px;border-radius:50%;
+  background:#FFFFFF;border:2.2px solid var(--accent);box-shadow:0 1px 4px rgba(15,23,42,.22);
+  cursor:grab;transition:transform .12s,box-shadow .12s;
+}
+.iui-slider::-webkit-slider-thumb:hover{transform:scale(1.1);box-shadow:0 0 0 4px var(--accent-bg)}
+.iui-slider:active::-webkit-slider-thumb{cursor:grabbing;transform:scale(1.14);box-shadow:0 0 0 5px var(--accent-bg)}
+.iui-slider::-moz-range-thumb{
+  width:16px;height:16px;border-radius:50%;background:#FFFFFF;border:2.2px solid var(--accent);
+  box-shadow:0 1px 4px rgba(15,23,42,.22);cursor:grab;
+}
+.iui-slider-ticks{display:flex;justify-content:space-between;font-size:10.4px;color:var(--ink-4);margin-top:4px;font-variant-numeric:tabular-nums}
+.iui-gauge{margin-top:10px}
+.iui-gauge-bar{
+  position:relative;height:8px;border-radius:99px;display:flex;overflow:visible;
+  background:var(--border-soft);
+}
+.iui-gauge-seg{height:100%;display:block;opacity:.86}
+.iui-gauge-seg:first-child{border-radius:99px 0 0 99px}
+.iui-gauge-seg:last-of-type{border-radius:0 99px 99px 0}
+.iui-gauge-tick{
+  position:absolute;top:-3px;bottom:-3px;width:1.5px;background:var(--bg-elev);
+  transform:translateX(-50%);pointer-events:none;
+}
+.iui-gauge-tick i{
+  position:absolute;top:13px;left:50%;transform:translateX(-50%);
+  font-style:normal;font:600 9.8px/1 var(--sans);font-variant-numeric:tabular-nums;
+  color:var(--ink-3);white-space:nowrap;
+}
+.iui-gauge-pin{
+  position:absolute;top:50%;width:12px;height:12px;border-radius:50%;
+  background:var(--ink);border:2.5px solid var(--bg-elev);
+  box-shadow:0 1px 5px rgba(15,23,42,.35);
+  transform:translate(-50%,-50%);transition:left .12s cubic-bezier(.22,1,.36,1);
+}
+.iui-gauge-ends{
+  display:flex;justify-content:space-between;font:500 9.8px/1 var(--sans);
+  font-variant-numeric:tabular-nums;color:var(--ink-4);margin-top:15px;
+}
 .iui-choice-row{display:flex;flex-wrap:wrap;gap:5px}
 .iui-choice-btn{
   appearance:none;border:1px solid var(--border);background:var(--bg-elev);color:var(--ink-2);
@@ -1211,13 +1367,12 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
   .iui-donut-wrap{flex-direction:column;align-items:stretch}
 }
 .msg-foot-actions{
-  display:flex;align-items:center;gap:6px;margin-top:8px;padding-top:6px;
-  border-top:1px dashed var(--border-soft);opacity:.76;transition:opacity .14s;
+  display:flex;align-items:center;gap:4px;margin-top:8px;opacity:.68;transition:opacity .15s;
 }
 .msg.assistant:hover .msg-foot-actions{opacity:1}
 .msg-mini-btn{
   appearance:none;border:1px solid transparent;background:transparent;color:var(--ink-3);
-  height:24px;padding:0 8px;border-radius:6px;font:550 11.4px var(--sans);cursor:pointer;
+  height:25px;padding:0 8px;border-radius:7px;font:550 11.4px var(--sans);cursor:pointer;
   display:inline-flex;align-items:center;gap:4px;transition:all .13s;
 }
 .msg-mini-btn:hover{background:var(--bg-hover);border-color:var(--border-soft);color:var(--ink)}
@@ -1492,6 +1647,15 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
   <div class="cost-pop" id="sessionCostPop" role="dialog" aria-label="本会话费用明细"></div>
   <div class="row-menu" id="rowActionMenu" role="menu"></div>
   <div class="img-lightbox" id="imgLightbox"><img id="imgLightboxPic" alt="图片预览"></div>
+  <div class="iui-expand-modal" id="iuiExpandModal" role="dialog" aria-modal="true" aria-label="交互视图展开">
+    <div class="iui-expand-shell">
+      <div class="iui-expand-bar">
+        <span id="iuiExpandTitle">交互视图</span>
+        <button type="button" class="ghost-btn" style="height:28px;padding:0 10px;font-size:11.8px" id="btnCloseIuiExpand">收起 (Esc)</button>
+      </div>
+      <div class="iui-expand-stage" id="iuiExpandStage"></div>
+    </div>
+  </div>
 
   <!-- User Popover Menu -->
   <div class="user-pop" id="userPop" role="menu">
@@ -1541,6 +1705,7 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
         <div class="chat-scroll" id="chatScroll">
           <div class="chat-inner" id="chatInner"></div>
         </div>
+        <button type="button" class="scroll-bottom-btn" id="btnScrollBottom" aria-label="回到底部">↓ 回到最新</button>
         <div class="composer-area">
           <div class="composer" id="chatComposer">
             <div class="ctx-bar" id="ctxBar">
@@ -5148,10 +5313,10 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
         }
         const txt = extractTextFromBlocks(raw);
         if(txt){
-          const trace = buildTraceSummary(pendingTools);
+          const traceHtml = buildTraceHtml(pendingTools, false);
           const cardsHtml = pendingArtifacts.map(a => buildArtifactCardHtml(a)).join("");
           const rich = renderMdRich(txt, { allowUi: true });
-          const b = appendMsg("assistant", (trace ? `<div class="step-trace">✓ ${escHtml(trace)}</div>` : "") + rich.html + cardsHtml);
+          const b = appendMsg("assistant", traceHtml + rich.html + cardsHtml);
           if(window.GeoRiskIUI && rich.slots.length) window.GeoRiskIUI.mountInto(b, rich.slots, IUI_HOST);
           attachAssistantFootActions(b, txt);
           pendingTools = new Map();
@@ -5291,6 +5456,52 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
       if((k === "send_prompt" || k === "prompt") && act.prompt){ IUI_HOST.sendPrompt(act.prompt); return; }
       if(act.prompt) IUI_HOST.sendPrompt(act.prompt);
     },
+    expandCard: (cardEl) => openIuiExpandModal(cardEl),
+  };
+
+  let _expandedCard = null;
+  let _expandedPlaceholder = null;
+  const iuiExpandModal = document.getElementById("iuiExpandModal");
+  const iuiExpandStage = document.getElementById("iuiExpandStage");
+  const iuiExpandTitle = document.getElementById("iuiExpandTitle");
+  function closeIuiExpandModal(){
+    if(_expandedCard && _expandedPlaceholder && _expandedPlaceholder.parentNode){
+      _expandedPlaceholder.replaceWith(_expandedCard);
+    }
+    _expandedCard = null;
+    _expandedPlaceholder = null;
+    iuiExpandStage.innerHTML = "";
+    iuiExpandModal.classList.remove("open");
+  }
+  function openIuiExpandModal(cardEl){
+    if(!cardEl) return;
+    closeIuiExpandModal();
+    const hasOwnTitle = Boolean(cardEl.querySelector(".iui-card-hd-l b")?.textContent?.trim());
+    const title = cardEl.querySelector(".iui-card-hd-l b")?.textContent?.trim() || "交互视图";
+    iuiExpandTitle.textContent = hasOwnTitle ? "大屏交互视图" : title;
+    const ph = document.createElement("div");
+    ph.className = "iui-card-placeholder";
+    ph.innerHTML = `<span>正在大屏查看「${escHtml(title)}」…</span><button type="button" class="iui-mini-toggle">收回到对话</button>`;
+    ph.querySelector("button")?.addEventListener("click", closeIuiExpandModal);
+    cardEl.replaceWith(ph);
+    iuiExpandStage.appendChild(cardEl);
+    _expandedCard = cardEl;
+    _expandedPlaceholder = ph;
+    iuiExpandModal.classList.add("open");
+  }
+  document.getElementById("btnCloseIuiExpand")?.addEventListener("click", closeIuiExpandModal);
+  iuiExpandModal?.addEventListener("click", (e) => { if(e.target === iuiExpandModal) closeIuiExpandModal(); });
+  document.addEventListener("keydown", (e) => { if(e.key === "Escape" && iuiExpandModal?.classList.contains("open")) closeIuiExpandModal(); });
+
+  window.copyCodeBlock = async function(btn){
+    const code = btn?.closest(".code-box")?.querySelector("pre code")?.textContent || "";
+    if(!code) return;
+    try{
+      await navigator.clipboard.writeText(code);
+      const orig = btn.textContent;
+      btn.textContent = "已复制";
+      setTimeout(() => { btn.textContent = orig; }, 1400);
+    }catch{}
   };
 
   function renderMdRich(md, { allowUi = false, streaming = false } = {}){
@@ -5351,6 +5562,19 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
         const safeSrc = escHtml(src);
         const safeAlt = escHtml(alt || "图像");
         return `<figure style="margin:10px 0"><img src="${safeSrc}" alt="${safeAlt}" loading="lazy" decoding="async" onclick="openImageLightbox('${safeSrc}')" style="max-width:100%;max-height:360px;border-radius:10px;border:1px solid var(--border);cursor:zoom-in;display:block;background:var(--bg-soft)">${alt ? `<figcaption style="font-size:11.5px;color:var(--ink-3);margin-top:4px">${safeAlt}</figcaption>` : ""}</figure>`;
+      };
+      renderer.code = function(arg1, arg2){
+        const text = typeof arg1 === "object" ? (arg1.text || "") : (arg1 || "");
+        const lang = (typeof arg1 === "object" ? (arg1.lang || "") : (arg2 || "")).trim().split(/\s+/)[0] || "text";
+        return `<div class="code-box"><div class="code-box-hd"><span>${escHtml(lang)}</span><button type="button" class="code-copy-btn" onclick="copyCodeBlock(this)">复制</button></div><pre><code>${escHtml(text)}</code></pre></div>`;
+      };
+      renderer.table = function(arg1, arg2){
+        if(typeof arg1 === "object" && arg1 && Array.isArray(arg1.header)){
+          const headHtml = `<tr>${arg1.header.map((c, idx) => `<th${arg1.align?.[idx] ? ` style="text-align:${arg1.align[idx]}"` : ""}>${this.parser.parseInline(c.tokens)}</th>`).join("")}</tr>`;
+          const bodyHtml = (arg1.rows || []).map(r => `<tr>${r.map((c, idx) => `<td${arg1.align?.[idx] ? ` style="text-align:${arg1.align[idx]}"` : ""}>${this.parser.parseInline(c.tokens)}</td>`).join("")}</tr>`).join("");
+          return `<div class="md-tbl-wrap"><table><thead>${headHtml}</thead><tbody>${bodyHtml}</tbody></table></div>`;
+        }
+        return `<div class="md-tbl-wrap"><table><thead>${arg1 || ""}</thead><tbody>${arg2 || ""}</tbody></table></div>`;
       };
       try{
         return window.marked.parse(safeSrc, { gfm: true, breaks: true, renderer });
@@ -5421,6 +5645,59 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
     return content.map(b => typeof b === "string" ? b : (b?.type === "text" ? (b.text || "") : "")).join("");
   }
 
+  function buildTraceHtml(toolMap, running = false){
+    const summary = buildTraceSummary(toolMap);
+    if(!summary){
+      return running
+        ? `<div class="step-trace"><span class="step-trace-dot"></span><span>正在思考与规划分析步骤…</span></div>`
+        : "";
+    }
+    const items = [];
+    for(const [k, cnt] of toolMap.entries()){
+      const lbl = TOOL_LABELS[k] || k;
+      items.push(`<div class="step-trace-item"><span>${escHtml(lbl)}</span><small>${cnt > 1 ? `×${cnt}` : "1 次"}</small></div>`);
+    }
+    const lead = running
+      ? `<span class="step-trace-dot"></span><span>正在执行：${escHtml(summary)}</span>`
+      : `<span class="step-trace-ok">✓</span><span>${escHtml(summary)}</span>`;
+    return `<details class="step-trace-box"><summary>${lead}<span class="step-trace-chev">▾</span></summary><div class="step-trace-list">${items.join("")}</div></details>`;
+  }
+
+  /* Smart Auto-Scroll: respect user scroll-up during streaming + floating Jump-to-Bottom button */
+  S.chatPinnedToBottom = true;
+  const chatScrollEl = document.getElementById("chatScroll");
+  const btnScrollBottom = document.getElementById("btnScrollBottom");
+  function syncScrollBottomBtn(){
+    if(!chatScrollEl || !btnScrollBottom) return;
+    const dist = chatScrollEl.scrollHeight - chatScrollEl.scrollTop - chatScrollEl.clientHeight;
+    S.chatPinnedToBottom = dist <= 64;
+    btnScrollBottom.classList.toggle("show", S.hasMessages && dist > 140);
+  }
+  function scrollChatIfPinned({ force = false } = {}){
+    if(!chatScrollEl) return;
+    if(force){ S.chatPinnedToBottom = true; }
+    if(S.chatPinnedToBottom){
+      chatScrollEl.scrollTop = chatScrollEl.scrollHeight;
+    }
+    syncScrollBottomBtn();
+  }
+  chatScrollEl?.addEventListener("scroll", syncScrollBottomBtn, { passive: true });
+  btnScrollBottom?.addEventListener("click", () => {
+    if(!chatScrollEl) return;
+    S.chatPinnedToBottom = true;
+    chatScrollEl.scrollTo({ top: chatScrollEl.scrollHeight, behavior: "smooth" });
+  });
+
+  let _streamMathTimer = null;
+  function scheduleStreamMath(el){
+    if(!el) return;
+    if(_streamMathTimer) return;
+    _streamMathTimer = setTimeout(() => {
+      _streamMathTimer = null;
+      if(el.isConnected) renderMathIn(el);
+    }, 220);
+  }
+
   function appendMsg(role, html){
     const inner = document.getElementById("chatInner");
     if(!S.hasMessages){ inner.innerHTML = ""; S.hasMessages = true; }
@@ -5434,8 +5711,7 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
     renderMathIn(b);
     wrap.appendChild(b);
     inner.appendChild(wrap);
-    const sc = document.getElementById("chatScroll");
-    sc.scrollTop = sc.scrollHeight;
+    scrollChatIfPinned({ force: role === "user" });
     return b;
   }
 
@@ -5587,27 +5863,29 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
 
   function ensureTurnBubble(){
     if(!S.streamingBubble){
-      S.streamingBubble = appendMsg("assistant", `<div class="step-trace">正在分析与调用专业工具…</div>`);
+      S.streamingBubble = appendMsg("assistant", `<div class="step-trace"><span class="step-trace-dot"></span><span>正在分析与调用专业工具…</span></div>`);
     }
     return S.streamingBubble;
   }
   function renderTurnBubble(){
     const b = ensureTurnBubble();
     const prevWidgets = window.GeoRiskIUI ? window.GeoRiskIUI.snapshotMountedWidgets(b) : null;
-    const trace = buildTraceSummary(S.turnToolCounts);
-    const traceHtml = trace
-      ? `<div class="step-trace">${S.busy ? "正在执行：" : "✓ "}${escHtml(trace)}</div>`
-      : (S.busy ? `<div class="step-trace">正在思考…</div>` : "");
+    const prevTraceOpen = Boolean(b.querySelector(".step-trace-box")?.open);
+    const traceHtml = buildTraceHtml(S.turnToolCounts, S.busy);
     const rich = S.streamingText
       ? renderMdRich(S.streamingText, { allowUi: true, streaming: S.busy })
       : { html: S.busy ? `<p style="color:var(--ink-3)">正在整理实算结果…</p>` : "", slots: [] };
     b.innerHTML = traceHtml + rich.html;
+    if(prevTraceOpen){
+      const tb = b.querySelector(".step-trace-box");
+      if(tb) tb.open = true;
+    }
     if(window.GeoRiskIUI && rich.slots.length){
       window.GeoRiskIUI.mountInto(b, rich.slots, IUI_HOST, prevWidgets);
     }
-    if(!S.busy) renderMathIn(b);
-    const sc = document.getElementById("chatScroll");
-    sc.scrollTop = sc.scrollHeight;
+    if(S.busy) scheduleStreamMath(b);
+    else renderMathIn(b);
+    scrollChatIfPinned();
   }
   function recordTurnTool(rawName, callId){
     const tname = String(rawName || "").replace(/^mcp__georisk__/, "").trim();
@@ -5679,11 +5957,13 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
 
   function appendPostTurnActions(){
     if(!S.streamingBubble) return;
+    const hasInlineCite = Boolean(S.streamingBubble.querySelector(".cite, .iui-cite-btn"));
+    const hasInlineMapAct = Boolean(S.streamingBubble.querySelector(".iui-actions, .iui-cand-card"));
     const links = [];
-    if(S.turnUsedKb && S.kbDocs.length){
+    if(S.turnUsedKb && S.kbDocs.length && !hasInlineCite){
       links.push(`<button type="button" class="ghost-btn" onclick="openRightPanel('doc')">查看知识库原文</button>`);
     }
-    if(S.turnUsedMap){
+    if(S.turnUsedMap && !hasInlineMapAct){
       links.push(`<button type="button" class="ghost-btn" onclick="openRightPanel('map')">在地图中查看</button>`);
     }
     if(links.length){
@@ -5710,8 +5990,7 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
       `);
     }
     attachAssistantFootActions(S.streamingBubble, S.streamingText);
-    const sc = document.getElementById("chatScroll");
-    sc.scrollTop = sc.scrollHeight;
+    scrollChatIfPinned();
   }
 
   function formatFriendlyError(raw){

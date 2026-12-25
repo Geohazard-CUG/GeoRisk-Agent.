@@ -45,6 +45,15 @@ assert.equal(p1.slots[1].streaming, true);
 assert.equal(p1.slots[1].hint, "边坡稳定性试算");
 assert.ok(!p1.markdown.includes('"inputs"'), "Raw partial JSON must not leak during streaming");
 
+// 5b. Progressive streaming preview extracts partial metrics/slider labels
+const mdProg = '```georisk-ui\n{"title":"易发性评估","subtitle":"5x5 CV","items":[{"label":"ROC-AUC","value":"0.914"},{"label":"高易发","value":34.2}';
+const pProg = IUI.preprocessMarkdown(mdProg, { streaming: true });
+assert.equal(pProg.slots.length, 1);
+assert.equal(pProg.slots[0].subtitle, "5x5 CV");
+assert.equal(pProg.slots[0].partialItems.length, 2);
+assert.equal(pProg.slots[0].partialItems[0].label, "ROC-AUC");
+assert.equal(pProg.slots[0].partialItems[0].value, "0.914");
+
 // 6. Invalid closed JSON degrades gracefully
 const p2 = IUI.preprocessMarkdown("正文\n```georisk-ui\n{not valid json\n```\n后续", { streaming: false });
 assert.equal(p2.slots.length, 0);

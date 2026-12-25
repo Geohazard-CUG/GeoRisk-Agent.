@@ -331,10 +331,24 @@
         }
         i = j + 1;
       } else {
-        // Still streaming an unclosed georisk-ui block
+        // Still streaming an unclosed georisk-ui block: extract progressive preview metadata & fields
         const idx = slots.length;
         const partialTitle = (rawJson.match(/"title"\s*:\s*"([^"\n]{1,60})/) || [])[1] || "";
+        const partialSubtitle = (rawJson.match(/"subtitle"\s*:\s*"([^"\n]{1,80})/) || [])[1] || "";
         const partialType = (rawJson.match(/"type"\s*:\s*"([^"\n]{1,24})/) || [])[1] || "";
+        const partialItems = [];
+        const kvRe = /"label"\s*:\s*"([^"\n]{1,30})"\s*,\s*"value"\s*:\s*(?:"([^"\n]{1,24})"|(-?\d+(?:\.\d+)?))/g;
+        let km;
+        while ((km = kvRe.exec(rawJson)) && partialItems.length < 4) {
+          partialItems.push({ label: km[1], value: km[2] ?? km[3] ?? "" });
+        }
+        if (!partialItems.length) {
+          const inpRe = /"id"\s*:\s*"[^"]+"\s*,\s*"label"\s*:\s*"([^"\n]{1,24})"/g;
+          let im;
+          while ((im = inpRe.exec(rawJson)) && partialItems.length < 4) {
+            partialItems.push({ label: im[1], value: "滑块" });
+          }
+        }
         const typeLabelMap = {
           metrics: "核心指标卡",
           chart: "交互式图表",
@@ -346,7 +360,7 @@
           card: "交互视图",
         };
         const hint = partialTitle || typeLabelMap[partialType] || "交互式视图";
-        slots.push({ idx, hash: `skel_${idx}`, streaming: true, hint });
+        slots.push({ idx, hash: `skel_${idx}`, streaming: true, hint, subtitle: partialSubtitle, partialItems });
         out.push(`\n<div class="iui-slot iui-slot-skel" data-iui-idx="${idx}" data-iui-hash="skel_${idx}"></div>\n`);
         if (!streaming) {
           // If stream already ended with an unclosed fence, try parsing leniently once
@@ -643,9 +657,78 @@
     return null;
   }
 
+  function buildOutputGaugeHtml(val, outputDef) {
+    if (!Number.isFinite(val)) return "";
+    let g = outputDef.gauge && typeof outputDef.gauge === "object" ? outputDef.gauge : null;
+    // Auto-derive a crisp threshold scale when 2+ threshold bounds exist (e.g. Fs < 1.05 / < 1.15 / >= 1.15)
+    if (!g && Array.isArray(outputDef.thresholds) && outputDef.thresholds.length >= 2) {
+      const cuts = [];
+      for (const th of outputDef.thresholds) {
+        const b = th.lt ?? th.lte ?? th.gt ?? th.gte;
+        if (b !== undefined && Number.isFinite(Number(b))) cuts.push(Number(b));
+      }
+      const uniq = [...new Set(cuts)].sort((a, b) => a - b);
+      if (uniq.length >= 1) {
+        const loCut = uniq[0];
+        const hiCut = uniq[uniq.length - 1];
+        const span = Math.max(hiCut - loCut, Math.abs(loCut) * 0.35, 0.3);
+        const min = Math.max(0, Number((loCut - span * 1.4).toFixed(2)));
+        const max = Number((hiCut + span * 2.2).toFixed(2));
+        const zones = [];
+        for (const th of outputDef.thresholds) {
+          const upper = th.lt ?? th.lte;
+          if (upper !== undefined && Number.isFinite(Number(upper))) {
+            zones.push({ to: Number(upper), tone: th.tone || "amber" });
+          }
+        }
+        const lastTone = outputDef.thresholds[outputDef.thresholds.length - 1]?.tone || "teal";
+        zones.sort((a, b) => a.to - b.to);
+        zones.push({ to: max, tone: lastTone });
+        g = { min, max, zones, markers: uniq.map((m) => ({ value: m, label: String(m) })) };
+      }
+    }
+    if (!g || !Number.isFinite(Number(g.min)) || !Number.isFinite(Number(g.max)) || Number(g.max) <= Number(g.min)) return "";
+
+    const min = Number(g.min);
+    const max = Number(g.max);
+    const range = max - min;
+    const pctOf = (v) => Math.max(0, Math.min(100, ((Number(v) - min) / range) * 100));
+    const curPct = pctOf(val);
+
+    let prev = min;
+    const zones = Array.isArray(g.zones) && g.zones.length
+      ? g.zones
+      : [{ to: max, tone: "teal" }];
+    const segsHtml = zones.map((z) => {
+      const end = Math.min(max, Math.max(prev, Number(z.to ?? max)));
+      const w = ((end - prev) / range) * 100;
+      prev = end;
+      if (w <= 0) return "";
+      const col = PALETTE[z.tone] || PALETTE.teal;
+      return `<span class="iui-gauge-seg" style="width:${w.toFixed(2)}%;background:${col}"></span>`;
+    }).join("");
+
+    const markers = Array.isArray(g.markers) ? g.markers : [];
+    const markersHtml = markers.map((mk) => {
+      const p = pctOf(mk.value);
+      return `<span class="iui-gauge-tick" style="left:${p.toFixed(2)}%"><i>${escHtml(mk.label ?? fmtNum(mk.value))}</i></span>`;
+    }).join("");
+
+    return `
+      <div class="iui-gauge" aria-hidden="true">
+        <div class="iui-gauge-bar">
+          ${segsHtml}
+          ${markersHtml}
+          <span class="iui-gauge-pin" style="left:${curPct.toFixed(2)}%"></span>
+        </div>
+        <div class="iui-gauge-ends"><span>${escHtml(fmtNum(min))}</span><span>${escHtml(fmtNum(max))}</span></div>
+      </div>`;
+  }
+
   function renderCalculatorBlock(blk, host) {
     const inputs = Array.isArray(blk.inputs) ? blk.inputs : [];
     const outputs = Array.isArray(blk.outputs) ? blk.outputs : [];
+    const presets = Array.isArray(blk.presets) ? blk.presets : [];
     const state = {};
     const defaults = {};
     for (const inp of inputs) {
@@ -656,6 +739,19 @@
 
     const wrap = document.createElement("div");
     wrap.className = "iui-calc";
+
+    const presetsHtml = presets.length ? `
+      <div class="iui-presets">
+        <span class="iui-presets-lbl">工况预设</span>
+        <div class="iui-presets-row">
+          ${presets.map((p, idx) => `<button type="button" class="iui-preset-btn" data-preset-idx="${idx}">${escHtml(p.label || `工况 ${idx + 1}`)}</button>`).join("")}
+        </div>
+      </div>` : "";
+
+    const sliderPct = (val, min, max) => {
+      const span = max - min;
+      return span > 0 ? Math.max(0, Math.min(100, ((val - min) / span) * 100)) : 0;
+    };
 
     const inputsHtml = inputs.map((inp) => {
       if (inp.kind === "choice" && Array.isArray(inp.options)) {
@@ -674,6 +770,7 @@
       const min = Number(inp.min ?? 0);
       const max = Number(inp.max ?? 100);
       const step = Number(inp.step ?? ((max - min) / 100 || 1));
+      const pct = sliderPct(state[inp.id], min, max);
       return `
         <div class="iui-calc-fld">
           <div class="iui-calc-fhd">
@@ -681,12 +778,14 @@
             <strong class="iui-calc-read" data-read-id="${escHtml(inp.id)}">${escHtml(fmtNum(state[inp.id]))}${escHtml(inp.unit || "")}</strong>
           </div>
           <input type="range" class="iui-slider" data-input-id="${escHtml(inp.id)}"
+            style="--pct:${pct.toFixed(1)}%"
             min="${min}" max="${max}" step="${step}" value="${state[inp.id]}">
           <div class="iui-slider-ticks"><span>${escHtml(fmtNum(min))}${escHtml(inp.unit || "")}</span><span>${escHtml(fmtNum(max))}${escHtml(inp.unit || "")}</span></div>
         </div>`;
     }).join("");
 
     wrap.innerHTML = `
+      ${presetsHtml}
       <div class="iui-calc-grid">
         <div class="iui-calc-inputs">${inputsHtml}</div>
         <div class="iui-calc-outputs"></div>
@@ -697,12 +796,40 @@
       </div>`;
 
     const outBox = wrap.querySelector(".iui-calc-outputs");
+    const syncPresetHighlight = () => {
+      wrap.querySelectorAll("[data-preset-idx]").forEach((btn) => {
+        const p = presets[Number(btn.dataset.presetIdx)];
+        const vals = p && p.values && typeof p.values === "object" ? p.values : null;
+        const match = Boolean(vals) && Object.entries(vals).every(([k, v]) => Math.abs((state[k] ?? NaN) - Number(v)) < 1e-6);
+        btn.classList.toggle("active", match);
+      });
+    };
+    const syncControlUi = (id) => {
+      const inp = inputs.find((x) => x.id === id);
+      if (!inp) return;
+      const sl = wrap.querySelector(`[data-input-id="${CSS.escape(id)}"]`);
+      if (sl) {
+        const min = Number(inp.min ?? 0);
+        const max = Number(inp.max ?? 100);
+        sl.value = String(state[id]);
+        sl.style.setProperty("--pct", `${sliderPct(state[id], min, max).toFixed(1)}%`);
+      }
+      const rd = wrap.querySelector(`[data-read-id="${CSS.escape(id)}"]`);
+      if (rd) rd.textContent = `${fmtNum(state[id])}${inp.unit || ""}`;
+      const row = wrap.querySelector(`[data-choice-id="${CSS.escape(id)}"]`);
+      if (row) {
+        row.querySelectorAll(".iui-choice-btn").forEach((b) =>
+          b.classList.toggle("active", Math.abs(Number(b.dataset.val) - state[id]) < 1e-9)
+        );
+      }
+    };
     const recompute = () => {
       outBox.innerHTML = outputs.map((o) => {
         const val = evalSafeExpr(o.expr, state);
         const th = evalThresholdBadge(val, o.thresholds);
         const tone = (th && th.tone) || o.tone || "teal";
         const colorVar = tone === "teal" ? "accent-ink" : (PALETTE[tone] ? tone : "ink");
+        const gaugeHtml = buildOutputGaugeHtml(val, o);
         return `
           <div class="iui-calc-out">
             <div class="iui-calc-out-top">
@@ -710,18 +837,32 @@
               ${th && th.label ? `<span class="iui-pill t-${escHtml(tone)}">${escHtml(th.label)}</span>` : ""}
             </div>
             <div class="iui-calc-out-val" style="color:var(--${escHtml(colorVar)})">${escHtml(fmtNum(val, o.digits))}${o.unit ? `<small>${escHtml(o.unit)}</small>` : ""}</div>
+            ${gaugeHtml}
             ${o.formula ? `<div class="iui-calc-formula">${escHtml(o.formula)}</div>` : ""}
           </div>`;
       }).join("");
+      syncPresetHighlight();
     };
+
+    wrap.querySelectorAll("[data-preset-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const p = presets[Number(btn.dataset.presetIdx)];
+        if (!p || !p.values) return;
+        for (const [k, v] of Object.entries(p.values)) {
+          if (Object.prototype.hasOwnProperty.call(state, k) && Number.isFinite(Number(v))) {
+            state[k] = Number(v);
+            syncControlUi(k);
+          }
+        }
+        recompute();
+      });
+    });
 
     wrap.querySelectorAll("[data-input-id]").forEach((sl) => {
       const id = sl.dataset.inputId;
-      const inp = inputs.find((x) => x.id === id) || {};
       sl.addEventListener("input", () => {
         state[id] = Number(sl.value);
-        const rd = wrap.querySelector(`[data-read-id="${CSS.escape(id)}"]`);
-        if (rd) rd.textContent = `${fmtNum(state[id])}${inp.unit || ""}`;
+        syncControlUi(id);
         recompute();
       });
     });
@@ -731,7 +872,7 @@
       row.querySelectorAll(".iui-choice-btn").forEach((btn) => {
         btn.addEventListener("click", () => {
           state[id] = Number(btn.dataset.val);
-          row.querySelectorAll(".iui-choice-btn").forEach((b) => b.classList.toggle("active", b === btn));
+          syncControlUi(id);
           recompute();
         });
       });
@@ -740,16 +881,7 @@
     wrap.querySelector("[data-calc-reset]")?.addEventListener("click", () => {
       for (const inp of inputs) {
         state[inp.id] = defaults[inp.id];
-        const sl = wrap.querySelector(`[data-input-id="${CSS.escape(inp.id)}"]`);
-        if (sl) sl.value = String(defaults[inp.id]);
-        const rd = wrap.querySelector(`[data-read-id="${CSS.escape(inp.id)}"]`);
-        if (rd) rd.textContent = `${fmtNum(defaults[inp.id])}${inp.unit || ""}`;
-        const row = wrap.querySelector(`[data-choice-id="${CSS.escape(inp.id)}"]`);
-        if (row) {
-          row.querySelectorAll(".iui-choice-btn").forEach((b) =>
-            b.classList.toggle("active", Math.abs(Number(b.dataset.val) - defaults[inp.id]) < 1e-9)
-          );
-        }
+        syncControlUi(inp.id);
       }
       recompute();
     });
@@ -946,12 +1078,19 @@
       const sk = document.createElement("div");
       sk.className = "iui-card iui-skeleton";
       sk.dataset.iuiHash = slot.hash;
+      const items = Array.isArray(slot.partialItems) ? slot.partialItems : [];
+      const previewChips = items.length
+        ? `<div class="iui-skel-chips">${items.map((x) => `<span class="iui-skel-chip"><b>${escHtml(x.label)}</b>${x.value ? `<i>${escHtml(x.value)}</i>` : ""}</span>`).join("")}</div>`
+        : `<div class="iui-skel-bars"><span></span><span></span><span></span></div>`;
       sk.innerHTML = `
         <div class="iui-skel-hd">
           <span class="iui-skel-dot"></span>
-          <span>正在构建交互视图 · ${escHtml(slot.hint || "分析卡片")}…</span>
+          <div style="min-width:0">
+            <div>正在构建 · ${escHtml(slot.hint || "交互视图")}…</div>
+            ${slot.subtitle ? `<div style="font-size:11px;color:var(--ink-4);font-weight:450;margin-top:1px">${escHtml(slot.subtitle)}</div>` : ""}
+          </div>
         </div>
-        <div class="iui-skel-bars"><span></span><span></span><span></span></div>`;
+        ${previewChips}`;
       return sk;
     }
 
@@ -960,15 +1099,24 @@
     card.className = "iui-card";
     card.dataset.iuiHash = slot.hash;
 
-    if (spec.title || spec.badge || spec.subtitle) {
+    const expandSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`;
+    const canExpand = Boolean(host && typeof host.expandCard === "function");
+
+    if (spec.title || spec.badge || spec.subtitle || canExpand) {
       const hd = document.createElement("div");
-      hd.className = "iui-card-hd";
+      hd.className = `iui-card-hd${(!spec.title && !spec.badge && !spec.subtitle) ? " is-minimal" : ""}`;
       hd.innerHTML = `
         <div class="iui-card-hd-l">
           ${spec.title ? `<b>${escHtml(spec.title)}</b>` : ""}
           ${spec.subtitle ? `<span>${escHtml(spec.subtitle)}</span>` : ""}
         </div>
-        ${spec.badge ? `<span class="iui-pill t-${escHtml(spec.badgeTone || "teal")}">${escHtml(spec.badge)}</span>` : ""}`;
+        <div class="iui-card-hd-r">
+          ${spec.badge ? `<span class="iui-pill t-${escHtml(spec.badgeTone || "teal")}">${escHtml(spec.badge)}</span>` : ""}
+          ${canExpand ? `<button type="button" class="iui-expand-btn" title="展开大屏查看" aria-label="展开大屏查看">${expandSvg}</button>` : ""}
+        </div>`;
+      if (canExpand) {
+        hd.querySelector(".iui-expand-btn")?.addEventListener("click", () => host.expandCard(card));
+      }
       card.appendChild(hd);
     }
 
