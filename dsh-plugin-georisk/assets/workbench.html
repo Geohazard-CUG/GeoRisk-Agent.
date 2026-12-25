@@ -699,6 +699,37 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   background:var(--amber-bg);border:1px solid rgba(217,119,6,.28);color:var(--ink-2);
   display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.4px;
 }
+.cost-kpi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.cost-kpi{
+  background:var(--bg-elev);border:1px solid var(--border);border-radius:13px;padding:13px 15px;box-shadow:var(--shadow-xs);
+}
+.cost-kpi span{display:block;font-size:11.5px;color:var(--ink-3)}
+.cost-kpi strong{display:block;font:750 20px/1.35 var(--mono);margin:2px 0}
+.cost-kpi small{display:block;font-size:11px;color:var(--ink-3)}
+.prog-bar{height:6px;border-radius:99px;background:var(--bg-soft);overflow:hidden;margin-top:6px}
+.prog-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,#0D9488,#0284C7);transition:width .25s ease}
+.prog-fill.warn{background:linear-gradient(90deg,#F59E0B,#D97706)}
+.prog-fill.over{background:linear-gradient(90deg,#E11D48,#F43F5E)}
+.cost-chart{
+  background:var(--bg-elev);border:1px solid var(--border);border-radius:14px;padding:14px 16px;box-shadow:var(--shadow-xs);
+}
+.chart-bars{display:flex;align-items:flex-end;gap:6px;height:112px;padding-top:12px;overflow-x:auto}
+.cbar-col{flex:1;min-width:22px;display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end}
+.cbar-val{font:600 10px var(--mono);color:var(--ink-3);white-space:nowrap}
+.cbar-bar{width:100%;max-width:28px;min-height:4px;border-radius:6px 6px 2px 2px;background:linear-gradient(180deg,#0D9488,#0284C7)}
+.cbar-day{font:500 10px var(--mono);color:var(--ink-4);white-space:nowrap}
+.cost-cfg-card{
+  background:var(--bg-soft);border:1px solid var(--border-soft);border-radius:14px;padding:14px 16px;
+}
+.cost-cfg-grid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:8px}
+.cost-cfg-grid label{display:block;font-size:11px;font-weight:600;color:var(--ink-3);margin-bottom:4px}
+.cost-cfg-grid input{width:100%;height:32px;padding:0 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);font:12px var(--mono);outline:none}
+.cost-pill{
+  font:600 11px/1 var(--mono);color:var(--ink-3);background:var(--bg-soft);border:1px solid var(--border-soft);
+  height:28px;padding:0 9px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;
+}
+.cost-pill:hover{border-color:var(--border-hi);color:var(--accent-ink);background:var(--accent-bg)}
+@media(max-width:960px){.cost-kpi-grid,.cost-cfg-grid{grid-template-columns:1fr 1fr}}
 .modal h3{font-size:15.5px;font-weight:700;margin-bottom:4px}
 .modal p{font-size:12px;color:var(--ink-3);margin-bottom:14px}
 .fld{margin-bottom:12px}
@@ -796,6 +827,13 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           <span class="hide-col">成果</span>
         </span>
         <span class="nav-badge hide-col" id="delivCountBadge">0</span>
+      </button>
+      <button type="button" class="nav-btn" data-nav="cost" title="成本与用量">
+        <span class="nav-l">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+          <span class="hide-col">成本</span>
+        </span>
+        <span class="nav-badge hide-col" id="costMonthBadge">¥0</span>
       </button>
     </div>
 
@@ -973,6 +1011,81 @@ input:-webkit-autofill,textarea:-webkit-autofill{
                 <tr><th>产出名称</th><th>类型</th><th class="col-sub">摘要与状态</th><th class="col-sub">更新时间</th><th style="text-align:right">操作</th></tr>
               </thead>
               <tbody id="delivTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 5: COST & USAGE MANAGEMENT -->
+    <section class="view" id="view-cost">
+      <header class="topbar">
+        <div class="tb-l">
+          <button type="button" class="icon-btn mob-btn" onclick="toggleMobRail()" aria-label="打开菜单">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+          </button>
+          <span class="tb-title" id="costViewTitle">成本与用量统计</span>
+        </div>
+        <div class="tb-r">
+          <div class="scope-seg" id="costRangeSeg">
+            <button type="button" data-cdays="7">7天</button>
+            <button type="button" class="active" data-cdays="30">30天</button>
+            <button type="button" data-cdays="90">90天</button>
+          </div>
+          <a class="ghost-btn" id="btnExportCostCsv" href="/georisk/dsh/usage/export.csv?days=30" download>导出 CSV</a>
+          <button type="button" class="ghost-btn" id="btnRefreshCost">刷新</button>
+        </div>
+      </header>
+      <div class="page-body">
+        <div class="page-inner">
+          <div class="cost-kpi-grid" id="costKpiGrid"></div>
+
+          <div class="cost-cfg-card hidden" id="adminCostConfigBox">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+              <div>
+                <b style="font-size:13px">预算配额与单价管理（管理员）</b>
+                <span style="font-size:11.5px;color:var(--ink-3);margin-left:8px">单价按元 / 百万 Tokens（CNY），预算设 0 表示不限制</span>
+              </div>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer">
+                <input type="checkbox" id="cfgHardLimit"> 开启超预算自动熔断拦截
+              </label>
+            </div>
+            <div class="cost-cfg-grid">
+              <div><label for="cfgMonthlyBudget">月度总预算 (¥)</label><input id="cfgMonthlyBudget" type="number" step="1" min="0"></div>
+              <div><label for="cfgDailyUserLimit">单人日限额 (¥)</label><input id="cfgDailyUserLimit" type="number" step="0.5" min="0"></div>
+              <div><label for="cfgPriceIn">输入单价 (¥/M)</label><input id="cfgPriceIn" type="number" step="0.1" min="0"></div>
+              <div><label for="cfgPriceCache">缓存读单价 (¥/M)</label><input id="cfgPriceCache" type="number" step="0.05" min="0"></div>
+              <div><label for="cfgPriceOut">输出单价 (¥/M)</label><input id="cfgPriceOut" type="number" step="0.1" min="0"></div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px">
+              <span id="costCfgMsg" style="font-size:11.8px;color:var(--accent-ink)"></span>
+              <button type="button" class="ghost-btn primary" id="btnSaveCostConfig">保存预算与单价</button>
+            </div>
+          </div>
+
+          <div class="cost-chart">
+            <div class="sec-head" style="margin:0 0 4px">
+              <h4>每日费用趋势</h4>
+              <small id="costTrendSub">单位：人民币 (CNY)</small>
+            </div>
+            <div class="chart-bars" id="costDailyBars"></div>
+          </div>
+
+          <div id="costByUserWrap" class="hidden">
+            <div class="sec-head"><h4>按成员费用统计</h4><small>含今日 / 本月 / 累计费用与缓存命中率</small></div>
+            <div class="list-card">
+              <table class="list-table">
+                <thead><tr><th>成员账号</th><th>会话数</th><th>总 Tokens</th><th>缓存命中</th><th>今日</th><th>本月</th><th style="text-align:right">累计费用</th></tr></thead>
+                <tbody id="costUserBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="sec-head"><h4>按会话费用明细</h4><small>点击任意行可直达该历史对话</small></div>
+          <div class="list-card">
+            <table class="list-table">
+              <thead><tr><th>对话标题</th><th>成员</th><th class="col-sub">模型 / 步数</th><th>总 Tokens</th><th>缓存命中</th><th style="text-align:right">费用 (CNY)</th></tr></thead>
+              <tbody id="costSessionBody"></tbody>
             </table>
           </div>
         </div>
@@ -2478,6 +2591,8 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     syncSplitLayout();
   });
 
+  S.kbDocCache = new Map();
+
   async function renderDocReader(){
     const wrap = document.getElementById("panelDocWrap");
     if(!S.activeDocId && S.kbDocs.length) S.activeDocId = S.kbDocs[0].doc_id;
@@ -2485,11 +2600,8 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       wrap.innerHTML = `<div class="sheet"><p>知识库中暂无可预览文档。</p></div>`;
       return;
     }
-    wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">正在读取原文…</p></div>`;
-    try{
-      const r = await fetch(`${API}/kb/documents/${encodeURIComponent(S.activeDocId)}`);
-      if(!r.ok) throw new Error(`HTTP ${r.status}`);
-      const d = await r.json();
+    const docId = S.activeDocId;
+    const renderDocObj = (d) => {
       const cat = KB_CAT_META[d.kb_id] || { name: d.kb_id, cls: "ct-teal" };
       const fname = d.filename || d.rel_path || "知识库文档";
       const text = d.content || d.text || (Array.isArray(d.pages) ? d.pages.map(p => `[第 ${p.page_num} 页]\n${p.text}`).join("\n\n") : "");
@@ -2503,20 +2615,31 @@ input:-webkit-autofill,textarea:-webkit-autofill{
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
               <button type="button" class="ghost-btn primary" id="btnAskFromReader">基于此文档提问</button>
-              <a class="ghost-btn" href="${API}/kb/file/${encodeURIComponent(S.activeDocId)}" download>下载原件</a>
+              <a class="ghost-btn" href="${API}/kb/file/${encodeURIComponent(docId)}" download>下载原件</a>
             </div>
           </div>
           ${bodyHtml}
         </div>
       `;
       document.getElementById("btnAskFromReader")?.addEventListener("click", () => {
-        const docId = S.activeDocId;
         openNewChat();
         openRightPanel("doc", { docId });
         document.getElementById("cmdInput").value = `请精读《${fname}》，总结其中的核心要求与关键参数，并标注原文页码。`;
         autoResizeInput(); syncSendButton();
         document.getElementById("cmdInput").focus();
       });
+    };
+    if(S.kbDocCache.has(docId)){
+      renderDocObj(S.kbDocCache.get(docId));
+      return;
+    }
+    wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">正在读取原文…</p></div>`;
+    try{
+      const r = await fetch(`${API}/kb/documents/${encodeURIComponent(docId)}`);
+      if(!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      S.kbDocCache.set(docId, d);
+      if(S.activeDocId === docId) renderDocObj(d);
     }catch(err){
       wrap.innerHTML = `<div class="sheet"><p style="color:var(--rose)">读取原文失败：${escHtml(err.message)}</p></div>`;
     }
@@ -2625,13 +2748,17 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     }
     renderThreadList();
     if(nav === "map"){
+      ensureSpatialAssetsLoaded();
       mountMapTo(document.getElementById("standaloneMapSlot"));
       setTimeout(() => fitBounds(S.bounds, false), 60);
     } else if(nav === "kb"){
       refreshKbDocs();
     } else if(nav === "deliverables"){
       refreshDeliverables();
+    } else if(nav === "cost"){
+      refreshCostDashboard();
     } else if(nav === "chat" && S.panelTab === "map"){
+      ensureSpatialAssetsLoaded();
       mountMapTo(document.getElementById("panelMapSlot"));
     }
   }
@@ -2695,6 +2822,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       if(!confirm(`确认从知识库永久删除《${name}》吗？`)) return;
       const r = await fetch(`${API}/kb/documents/${encodeURIComponent(id)}`, { method: "DELETE" });
       if(r.ok){
+        S.kbDocCache.delete(id);
         if(S.activeDocId === id){ S.activeDocId = null; closeRightPanel(); }
         await refreshKbDocs();
         showToast(`已删除《${name}》`);
@@ -2705,6 +2833,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     }));
   }
   document.getElementById("btnKbSync").addEventListener("click", async () => {
+    S.kbDocCache.clear();
     const r = await fetch(`${API}/kb/sync`, { method: "POST" });
     if(r.ok){ await refreshKbDocs(); showToast("知识库索引已刷新"); }
   });
@@ -2943,6 +3072,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   }));
 
   S.sessionCache = new Map();
+  S.sessionUsage = new Map();
   S.sessionInflight = new Map();
   S.loadSeq = 0;
   S.sseSid = null;
@@ -2964,6 +3094,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       .then(d => {
         const evs = d.events || [];
         S.sessionCache.set(sid, evs);
+        if(d.usage) S.sessionUsage.set(sid, d.usage);
         S.sessionInflight.delete(sid);
         return evs;
       })
@@ -3038,6 +3169,11 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       return;
     }
     let html = "";
+    const su = S.sessionId ? S.sessionUsage.get(S.sessionId) : null;
+    if(su && su.totalTokens > 0){
+      const hitPct = Math.round((su.cacheHitRate || 0) * 100);
+      html += `<button type="button" class="cost-pill" title="点击查看成本与用量详情" onclick="switchNav('cost')">¥${Number(su.costCny || 0).toFixed(3)} · ${hitPct}%缓存</button>`;
+    }
     if(S.reportInfo?.exists && S.panelTab !== "report"){
       html += `<button type="button" class="ghost-btn" onclick="openRightPanel('report')">评估报告</button>`;
     }
@@ -3415,8 +3551,8 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           if(S.turnGeneratedReport && S.reportInfo?.exists) openRightPanel("report");
           else if(S.turnUsedMap && S.panelTab !== "map") openRightPanel("map");
           S.streamingBubble = null; S.streamingText = "";
-          if(S.sessionId) S.sessionCache.delete(S.sessionId);
-          refreshSessions(); refreshDeliverables();
+          if(S.sessionId){ S.sessionCache.delete(S.sessionId); S.sessionUsage.delete(S.sessionId); }
+          refreshSessions(); refreshDeliverables(); refreshCostBadge();
         });
       } else if(ev.type === "agent/error" || ev.type === "turn/error"){
         setBusy(false); S.streamingBubble = null;
@@ -3477,7 +3613,22 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   });
 
   /* ---------- Spatial Refresh & Event Sync ---------- */
-  async function refreshSpatial(){
+  S.spatialAssetsLoaded = false;
+
+  async function ensureSpatialAssetsLoaded(){
+    if(S.spatialAssetsLoaded) return;
+    S.spatialAssetsLoaded = true;
+    await Promise.all([
+      ...S.rasterLayers.filter(r => r.active).map(loadRasterLayer),
+      ...S.vectorLayers.filter(v => v.active).map(loadVectorLayer),
+    ]);
+    const insarL = S.rasterLayers.find(r => r.id === "insar_los_vel");
+    if(insarL && !insarL.img) loadRasterLayer(insarL);
+    if(!S.insarGrid) loadInsarGrid();
+    buildLayerControls(); updateMapBadges(); updateLegend(); scheduleRender();
+  }
+
+  async function refreshSpatial({ loadHeavyAssets = true } = {}){
     try{
       const [lr, rr, pr] = await Promise.all([
         fetch(`${API}/projects/${S.projectId}/layers`),
@@ -3503,10 +3654,13 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         if(Array.isArray(b) && b.length === 4) S.bounds = b;
       }
       if(rr.ok) S.reportInfo = await rr.json();
-      await Promise.all([
-        ...S.rasterLayers.filter(r => r.active).map(loadRasterLayer),
-        ...S.vectorLayers.filter(v => v.active).map(loadVectorLayer),
-      ]);
+      if(loadHeavyAssets){
+        S.spatialAssetsLoaded = true;
+        await Promise.all([
+          ...S.rasterLayers.filter(r => r.active).map(loadRasterLayer),
+          ...S.vectorLayers.filter(v => v.active).map(loadVectorLayer),
+        ]);
+      }
       buildLayerControls(); updateMapBadges(); updateLegend(); scheduleRender();
       if(document.getElementById("dossierDrawer").classList.contains("open")) renderDossier();
     }catch{}
@@ -4044,25 +4198,213 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     });
   }
 
-  /* ---------- Init ---------- */
+  /* ---------- Cost & Usage Dashboard ---------- */
+  S.costDays = 30;
+
+  function fmtTokens(n){
+    const v = Number(n || 0);
+    if(v >= 1e6) return (v / 1e6).toFixed(2) + "M";
+    if(v >= 1e3) return (v / 1e3).toFixed(1) + "K";
+    return String(v);
+  }
+  function fmtCny(v){
+    const n = Number(v || 0);
+    if(n === 0) return "¥0.00";
+    if(n < 0.01) return "¥" + n.toFixed(4);
+    return "¥" + n.toFixed(2);
+  }
+
+  async function refreshCostBadge(){
+    try{
+      const r = await fetch(`${DSH}/usage?days=30`);
+      if(!r.ok) return null;
+      const d = await r.json();
+      const m = Number(d.totals?.monthCostCny || 0);
+      document.getElementById("costMonthBadge").textContent = m < 0.01 && m > 0 ? `¥${m.toFixed(3)}` : `¥${m.toFixed(2)}`;
+      return d;
+    }catch{ return null; }
+  }
+
+  async function refreshCostDashboard(){
+    const exportBtn = document.getElementById("btnExportCostCsv");
+    if(exportBtn) exportBtn.href = `${DSH}/usage/export.csv?days=${S.costDays}`;
+    const r = await fetch(`${DSH}/usage?days=${S.costDays}`);
+    if(!r.ok) return;
+    const d = await r.json();
+    const isGlobal = d.scope === "global";
+    document.getElementById("costViewTitle").textContent = isGlobal ? "成本与用量管理（全局）" : "我的用量与成本";
+    const t = d.totals || {};
+    const b = d.budget || {};
+    document.getElementById("costMonthBadge").textContent = Number(t.monthCostCny || 0) < 0.01 && t.monthCostCny > 0 ? `¥${Number(t.monthCostCny).toFixed(3)}` : `¥${Number(t.monthCostCny || 0).toFixed(2)}`;
+
+    // Monthly & daily progress bars
+    const mBudget = Number(b.monthlyBudgetCny || 0);
+    const mPct = mBudget > 0 ? Math.min(100, (t.monthCostCny / mBudget) * 100) : 0;
+    const mCls = mPct >= 100 ? "over" : mPct >= (b.warnRatio || 0.8) * 100 ? "warn" : "";
+    const dLimit = isGlobal ? Number(b.dailyUserLimitCny || 0) : Number(b.myDailyLimitCny || 0);
+    const dCur = isGlobal ? Number(t.todayCostCny || 0) : Number(b.myTodayCostCny || 0);
+    const dPct = dLimit > 0 ? Math.min(100, (dCur / dLimit) * 100) : 0;
+    const dCls = dPct >= 100 ? "over" : dPct >= (b.warnRatio || 0.8) * 100 ? "warn" : "";
+
+    document.getElementById("costKpiGrid").innerHTML = `
+      <div class="cost-kpi">
+        <span>今日费用 (${escHtml(d.todayStr)})</span>
+        <strong style="color:var(--accent-ink)">${fmtCny(t.todayCostCny)}</strong>
+        <small>${dLimit > 0 ? `日限额 ¥${dLimit.toFixed(2)} (${dPct.toFixed(0)}%)` : "未设置单日限额"}</small>
+        ${dLimit > 0 ? `<div class="prog-bar"><div class="prog-fill ${dCls}" style="width:${dPct.toFixed(1)}%"></div></div>` : ""}
+      </div>
+      <div class="cost-kpi">
+        <span>本月费用 (${escHtml(d.monthPrefix)})</span>
+        <strong>${fmtCny(t.monthCostCny)}</strong>
+        <small>${mBudget > 0 ? `月预算 ¥${mBudget.toFixed(2)} (${mPct.toFixed(0)}%)${b.enforceHardLimit ? " · 硬熔断已开" : ""}` : "未设置月度预算"}</small>
+        ${mBudget > 0 ? `<div class="prog-bar"><div class="prog-fill ${mCls}" style="width:${mPct.toFixed(1)}%"></div></div>` : ""}
+      </div>
+      <div class="cost-kpi">
+        <span>累计总费用</span>
+        <strong>${fmtCny(t.totalCostCny)}</strong>
+        <small>${t.sessions || 0} 个会话 · ${t.steps || 0} 次推理 · ${fmtTokens(t.totalTokens)} Tokens</small>
+      </div>
+      <div class="cost-kpi">
+        <span>Prompt 缓存命中率</span>
+        <strong style="color:var(--sky)">${((t.cacheHitRate || 0) * 100).toFixed(1)}%</strong>
+        <small>缓存累计节省 ${fmtCny(t.savedCny)}</small>
+      </div>
+    `;
+
+    // Admin cost config box
+    const cfgBox = document.getElementById("adminCostConfigBox");
+    cfgBox.classList.toggle("hidden", !isGlobal);
+    if(isGlobal){
+      const pDef = (d.pricing && (d.pricing["deepseek-flash"] || d.pricing.default)) || { inputPerM: 2, cacheReadPerM: 0.2, outputPerM: 3 };
+      document.getElementById("cfgMonthlyBudget").value = String(b.monthlyBudgetCny || 0);
+      document.getElementById("cfgDailyUserLimit").value = String(b.dailyUserLimitCny || 0);
+      document.getElementById("cfgPriceIn").value = String(pDef.inputPerM ?? 2);
+      document.getElementById("cfgPriceCache").value = String(pDef.cacheReadPerM ?? 0.2);
+      document.getElementById("cfgPriceOut").value = String(pDef.outputPerM ?? 3);
+      document.getElementById("cfgHardLimit").checked = Boolean(b.enforceHardLimit);
+    }
+
+    // Daily trend bar chart
+    const daily = d.daily || [];
+    const barsEl = document.getElementById("costDailyBars");
+    if(!daily.length){
+      barsEl.innerHTML = `<div style="margin:auto;color:var(--ink-4);font-size:12px">近 ${S.costDays} 天暂无模型调用记录</div>`;
+    } else {
+      const maxCost = Math.max(...daily.map(x => x.costCny), 0.0001);
+      barsEl.innerHTML = daily.map(x => {
+        const h = Math.max(6, Math.round((x.costCny / maxCost) * 76));
+        return `<div class="cbar-col" title="${x.day}：${fmtCny(x.costCny)}（${fmtTokens(x.totalTokens)} Tokens）">
+          <span class="cbar-val">${fmtCny(x.costCny)}</span>
+          <div class="cbar-bar" style="height:${h}px"></div>
+          <span class="cbar-day">${x.day.slice(5)}</span>
+        </div>`;
+      }).join("");
+    }
+
+    // By User table (admin only)
+    const userWrap = document.getElementById("costByUserWrap");
+    userWrap.classList.toggle("hidden", !isGlobal);
+    if(isGlobal){
+      const utb = document.getElementById("costUserBody");
+      utb.innerHTML = (d.byUser || []).length
+        ? d.byUser.map(u => `<tr>
+            <td><b>${escHtml(u.user)}</b></td>
+            <td>${u.sessions}</td>
+            <td style="font-family:var(--mono)">${fmtTokens(u.totalTokens)}</td>
+            <td style="font-family:var(--mono);color:var(--sky)">${((u.cacheHitRate || 0) * 100).toFixed(1)}%</td>
+            <td style="font-family:var(--mono)">${fmtCny(u.todayCostCny)}</td>
+            <td style="font-family:var(--mono)">${fmtCny(u.monthCostCny)}</td>
+            <td style="text-align:right;font-family:var(--mono);font-weight:700">${fmtCny(u.totalCostCny)}</td>
+          </tr>`).join("")
+        : `<tr><td colspan="7" style="text-align:center;color:var(--ink-3);padding:18px">暂无成员费用数据</td></tr>`;
+    }
+
+    // Session detail table
+    const stb = document.getElementById("costSessionBody");
+    stb.innerHTML = (d.sessions || []).length
+      ? d.sessions.map(s => `<tr data-cost-sid="${escHtml(s.sessionId)}">
+          <td><b>${escHtml(s.title)}</b></td>
+          <td>${escHtml(s.owner)}</td>
+          <td class="col-sub" style="color:var(--ink-3);font-size:11.8px">${escHtml(s.model)} · ${s.steps}步</td>
+          <td style="font-family:var(--mono)">${fmtTokens(s.totalTokens)}</td>
+          <td style="font-family:var(--mono);color:var(--sky)">${((s.cacheHitRate || 0) * 100).toFixed(1)}%</td>
+          <td style="text-align:right;font-family:var(--mono);font-weight:700">${fmtCny(s.costCny)}</td>
+        </tr>`).join("")
+      : `<tr><td colspan="6" style="text-align:center;color:var(--ink-3);padding:18px">暂无会话费用明细</td></tr>`;
+    stb.querySelectorAll("[data-cost-sid]").forEach(tr => tr.addEventListener("click", () => loadSession(tr.dataset.costSid)));
+  }
+
+  document.querySelectorAll("#costRangeSeg [data-cdays]").forEach(btn => btn.addEventListener("click", () => {
+    S.costDays = Number(btn.dataset.cdays) || 30;
+    document.querySelectorAll("#costRangeSeg [data-cdays]").forEach(x => x.classList.toggle("active", x === btn));
+    refreshCostDashboard();
+  }));
+  document.getElementById("btnRefreshCost").addEventListener("click", refreshCostDashboard);
+  document.getElementById("btnSaveCostConfig").addEventListener("click", async () => {
+    const msgEl = document.getElementById("costCfgMsg");
+    const inP = Number(document.getElementById("cfgPriceIn").value || 2);
+    const cacheP = Number(document.getElementById("cfgPriceCache").value || 0.2);
+    const outP = Number(document.getElementById("cfgPriceOut").value || 3);
+    const r = await fetch(`${DSH}/admin/cost-config`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        monthlyBudgetCny: Number(document.getElementById("cfgMonthlyBudget").value || 0),
+        dailyUserLimitCny: Number(document.getElementById("cfgDailyUserLimit").value || 0),
+        enforceHardLimit: document.getElementById("cfgHardLimit").checked,
+        pricing: {
+          default: { inputPerM: inP, cacheReadPerM: cacheP, outputPerM: outP },
+          "deepseek-flash": { inputPerM: inP, cacheReadPerM: cacheP, outputPerM: outP },
+          "deepseek-chat": { inputPerM: inP, cacheReadPerM: cacheP, outputPerM: outP },
+        },
+      }),
+    });
+    if(r.ok){
+      msgEl.textContent = "已保存并实时生效";
+      await refreshCostDashboard();
+      showToast("预算与单价配置已更新");
+    } else {
+      const err = await r.json().catch(() => ({}));
+      msgEl.textContent = err.message || "保存失败";
+    }
+  });
+
+  /* ---------- Init (2-Phase Priority Boot + Adaptive Visibility-Aware Polling) ---------- */
   initPaneResizers();
   applyTheme(S.theme, { persist: false, syncBasemap: false });
   setBasemap(S.basemap, false);
   syncSendButton();
   renderEmptyHome();
   initEventCursor();
+
+  // Phase 1: Critical lightweight UI state (no heavy rasters/grids blocking startup)
   refreshUserAndModelStatus();
   refreshSessions();
   refreshKbDocs();
   refreshDeliverables();
-  refreshSpatial().then(() => {
+  refreshCostBadge();
+  refreshSpatial({ loadHeavyAssets: false }).then(() => {
     if(!S.hasMessages && !S.sessionId) renderEmptyHome();
-    // Preload InSAR raster & grid quietly for 0ms lens activation
-    const insarL = S.rasterLayers.find(r => r.id === "insar_los_vel");
-    if(insarL && !insarL.img) loadRasterLayer(insarL);
-    if(!S.insarGrid) loadInsarGrid();
+    // Phase 2: Defer heavy map rasters & InSAR velocity grid until browser is idle
+    const loadDeferred = () => ensureSpatialAssetsLoaded();
+    if(window.requestIdleCallback) window.requestIdleCallback(loadDeferred, { timeout: 1200 });
+    else setTimeout(loadDeferred, 500);
   });
-  setInterval(pollEvents, 3500);
+
+  // Visibility-aware adaptive polling: pauses in background tabs, 3s when AI is busy, 15s when idle
+  let pollTimer = null;
+  function scheduleNextPoll(){
+    clearTimeout(pollTimer);
+    if(document.hidden) return;
+    pollTimer = setTimeout(async () => {
+      if(!document.hidden) await pollEvents();
+      scheduleNextPoll();
+    }, S.busy ? 3000 : 15000);
+  }
+  document.addEventListener("visibilitychange", () => {
+    if(!document.hidden){ pollEvents(); scheduleNextPoll(); }
+    else clearTimeout(pollTimer);
+  });
+  scheduleNextPoll();
 })();
 </script>
 </body>

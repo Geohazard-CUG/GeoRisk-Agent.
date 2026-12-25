@@ -28,36 +28,73 @@ function probeHealth(host, port) {
   });
 }
 
-function sendJson(res, status, payload) {
-  const body = Buffer.from(JSON.stringify(payload), "utf-8");
-  res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store",
-    "Content-Length": String(body.length),
-  });
-  res.end(body);
+const KEEP_ALIVE_AGENT = new http.Agent({
+  keepAlive: true,
+  maxSockets: 32,
+  keepAliveMsecs: 30_000,
+});
+
+const htmlAssetCache = new Map();
+
+function getCachedHtmlAsset(filePath) {
+  const st = fs.statSync(filePath);
+  const stamp = `${st.mtimeMs}:${st.size}`;
+  const hit = htmlAssetCache.get(filePath);
+  if (hit && hit.stamp === stamp) return hit;
+  const raw = fs.readFileSync(filePath);
+  const gz = zlib.gzipSync(raw, { level: 6 });
+  const entry = { stamp, raw, gz, etag: `"${crypto.createHash("sha1").update(stamp).digest("hex").slice(0, 16)}"` };
+  htmlAssetCache.set(filePath, entry);
+  return entry;
 }
 
-function sendHtmlGzip(req, res, htmlBuffer) {
-  const accept = String(req.headers["accept-encoding"] || "");
-  if (accept.includes("gzip")) {
-    const gz = zlib.gzipSync(htmlBuffer, { level: 6 });
-    res.writeHead(200, {
-      "Content-Type": "text/html; charset=utf-8",
+function sendJson(res, status, payload, req = null) {
+  const raw = Buffer.from(JSON.stringify(payload), "utf-8");
+  const accept = req ? String(req.headers["accept-encoding"] || "") : "";
+  if (accept.includes("gzip") && raw.length > 1024) {
+    const gz = zlib.gzipSync(raw, { level: 4 });
+    res.writeHead(status, {
+      "Content-Type": "application/json; charset=utf-8",
       "Content-Encoding": "gzip",
-      "Cache-Control": "no-cache",
       Vary: "Accept-Encoding",
+      "Cache-Control": "no-store",
       "Content-Length": String(gz.length),
     });
     res.end(gz);
     return;
   }
-  res.writeHead(200, {
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Length": String(raw.length),
+  });
+  res.end(raw);
+}
+
+function sendHtmlCached(req, res, filePath) {
+  const asset = getCachedHtmlAsset(filePath);
+  const accept = String(req.headers["accept-encoding"] || "");
+  const headers = {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-cache",
-    "Content-Length": String(htmlBuffer.length),
-  });
-  res.end(htmlBuffer);
+    ETag: asset.etag,
+    Vary: "Accept-Encoding",
+  };
+  if (req.headers["if-none-match"] === asset.etag) {
+    res.writeHead(304, headers);
+    res.end();
+    return;
+  }
+  if (accept.includes("gzip")) {
+    headers["Content-Encoding"] = "gzip";
+    headers["Content-Length"] = String(asset.gz.length);
+    res.writeHead(200, headers);
+    res.end(asset.gz);
+    return;
+  }
+  headers["Content-Length"] = String(asset.raw.length);
+  res.writeHead(200, headers);
+  res.end(asset.raw);
 }
 
 function readBodyJson(req, maxBytes = 256 * 1024) {
@@ -99,6 +136,7 @@ function proxyToTileServer(req, res, host, port, targetPath, actor = null) {
       port,
       path: targetPath,
       method: req.method,
+      agent: KEEP_ALIVE_AGENT,
       headers: fwdHeaders,
     },
     (upRes) => {
@@ -392,9 +430,69 @@ export async function apply(ctx, config = {}) {
 
   const dshHome = process.env.DSH_HOME || path.join(repoRoot, ".dsh");
   const sessionMetaPath = path.join(dshHome, "georisk-sessions-meta.json");
+  const costConfigPath = path.join(dshHome, "georisk-cost-config.json");
   const manageUsersScript = path.join(repoRoot, "scripts", "manage-users.sh");
   const historyCache = new Map();
   const actorCache = new Map();
+  let sessionMetaCache = { stamp: "", data: {} };
+
+  const DEFAULT_COST_CONFIG = {
+    currency: "CNY",
+    pricing: {
+      default: { inputPerM: 2.0, cacheReadPerM: 0.2, outputPerM: 3.0 },
+      "deepseek-chat": { inputPerM: 2.0, cacheReadPerM: 0.2, outputPerM: 3.0 },
+      "deepseek-flash": { inputPerM: 2.0, cacheReadPerM: 0.2, outputPerM: 3.0 },
+      "deepseek-reasoner": { inputPerM: 4.0, cacheReadPerM: 1.0, outputPerM: 16.0 },
+    },
+    monthlyBudgetCny: 0,
+    dailyUserLimitCny: 0,
+    warnRatio: 0.8,
+    enforceHardLimit: false,
+    perUserLimits: {},
+  };
+
+  function readCostConfig() {
+    try {
+      if (!fs.existsSync(costConfigPath)) return JSON.parse(JSON.stringify(DEFAULT_COST_CONFIG));
+      const raw = JSON.parse(fs.readFileSync(costConfigPath, "utf-8"));
+      return {
+        ...DEFAULT_COST_CONFIG,
+        ...raw,
+        pricing: { ...DEFAULT_COST_CONFIG.pricing, ...(raw.pricing || {}) },
+        perUserLimits: { ...(raw.perUserLimits || {}) },
+      };
+    } catch {
+      return JSON.parse(JSON.stringify(DEFAULT_COST_CONFIG));
+    }
+  }
+
+  function writeCostConfig(cfgObj) {
+    fs.mkdirSync(path.dirname(costConfigPath), { recursive: true });
+    const tmp = `${costConfigPath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(cfgObj, null, 2), { encoding: "utf-8", mode: 0o600 });
+    fs.renameSync(tmp, costConfigPath);
+  }
+
+  function priceForModel(costCfg, modelName) {
+    const m = String(modelName || "").toLowerCase();
+    const table = costCfg.pricing || DEFAULT_COST_CONFIG.pricing;
+    if (table[m]) return table[m];
+    if (m.includes("reasoner") || m.includes("r1")) return table["deepseek-reasoner"] || table.default;
+    if (m.includes("flash")) return table["deepseek-flash"] || table.default;
+    return table.default || DEFAULT_COST_CONFIG.pricing.default;
+  }
+
+  function calcTokenCost(costCfg, modelName, { inputTokens = 0, cacheReadTokens = 0, outputTokens = 0 }) {
+    const p = priceForModel(costCfg, modelName);
+    const inCost = (inputTokens / 1e6) * Number(p.inputPerM || 0);
+    const cacheCost = (cacheReadTokens / 1e6) * Number(p.cacheReadPerM || 0);
+    const outCost = (outputTokens / 1e6) * Number(p.outputPerM || 0);
+    const savedByCache = (cacheReadTokens / 1e6) * Math.max(0, Number(p.inputPerM || 0) - Number(p.cacheReadPerM || 0));
+    return {
+      costCny: inCost + cacheCost + outCost,
+      savedCny: savedByCache,
+    };
+  }
 
   function fetchLocalAuthEndpoint(req, authPath) {
     return new Promise((resolve) => {
@@ -404,6 +502,7 @@ export async function apply(ctx, config = {}) {
           host: "127.0.0.1",
           port,
           path: authPath,
+          agent: KEEP_ALIVE_AGENT,
           timeout: 1500,
           headers: {
             cookie: req.headers.cookie || "",
@@ -543,7 +642,76 @@ export async function apply(ctx, config = {}) {
     return out;
   }
 
-  function readSessionHistoryFast(sessionId) {
+  function extractUsageFromRawEvents(rawEvents) {
+    let model = "deepseek-flash";
+    let inputTokens = 0;
+    let cacheReadTokens = 0;
+    let cacheWriteTokens = 0;
+    let outputTokens = 0;
+    let totalTokens = 0;
+    let steps = 0;
+    let turns = 0;
+    let firstTs = 0;
+    let lastTs = 0;
+    const daily = {};
+
+    for (const ev of rawEvents) {
+      if (!ev || typeof ev !== "object") continue;
+      const ts = Number(ev.time || 0);
+      if (ts > 0) {
+        if (!firstTs || ts < firstTs) firstTs = ts;
+        if (ts > lastTs) lastTs = ts;
+      }
+      const ed = ev.data || ev;
+      if (ev.type === "request/header" && ed?.header?.config?.model) {
+        model = String(ed.header.config.model);
+      } else if (ev.type === "request/context" && ed?.model) {
+        model = String(ed.model);
+      } else if (ev.type === "turn/start") {
+        turns++;
+      } else if (ev.type === "assistant/message" && ed?.usage) {
+        const u = ed.usage;
+        const inp = Number(u.inputTokens || 0);
+        const cr = Number(u.cacheReadTokens || 0);
+        const cw = Number(u.cacheWriteTokens || 0);
+        const out = Number(u.outputTokens || 0);
+        const tot = Number(u.totalTokens || inp + cr + cw + out);
+        inputTokens += inp;
+        cacheReadTokens += cr;
+        cacheWriteTokens += cw;
+        outputTokens += out;
+        totalTokens += tot;
+        steps++;
+        if (ts > 0) {
+          const day = new Date(ts + 8 * 3600_000).toISOString().slice(0, 10);
+          const b = daily[day] || (daily[day] = { inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, totalTokens: 0, steps: 0 });
+          b.inputTokens += inp;
+          b.cacheReadTokens += cr;
+          b.outputTokens += out;
+          b.totalTokens += tot;
+          b.steps++;
+        }
+      }
+    }
+    const promptDenom = inputTokens + cacheReadTokens;
+    const cacheHitRate = promptDenom > 0 ? cacheReadTokens / promptDenom : 0;
+    return {
+      model,
+      turns,
+      steps,
+      inputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      outputTokens,
+      totalTokens,
+      cacheHitRate,
+      firstTs,
+      lastTs,
+      daily,
+    };
+  }
+
+  function readSessionLogParsed(sessionId) {
     return new Promise((resolve) => {
       const logFile = findSessionLogFile(sessionId);
       if (!logFile) return resolve(null);
@@ -556,7 +724,7 @@ export async function apply(ctx, config = {}) {
       const stamp = `${stat.mtimeMs}:${stat.size}`;
       const cached = historyCache.get(sessionId);
       if (cached && cached.stamp === stamp) {
-        return resolve(cached.events);
+        return resolve(cached);
       }
       execFile("zstd", ["-dc", logFile], { maxBuffer: 25 * 1024 * 1024 }, (err, stdout) => {
         if (err) return resolve(null);
@@ -570,21 +738,195 @@ export async function apply(ctx, config = {}) {
           }
         }
         const events = compactHistoryEvents(rawEvents);
-        if (historyCache.size > 60) {
+        const usage = extractUsageFromRawEvents(rawEvents);
+        const entry = { stamp, events, usage };
+        if (historyCache.size > 120) {
           const oldestKey = historyCache.keys().next().value;
           historyCache.delete(oldestKey);
         }
-        historyCache.set(sessionId, { stamp, events });
-        resolve(events);
+        historyCache.set(sessionId, entry);
+        resolve(entry);
       });
     });
+  }
+
+  function listAllSessionIdsOnDisk() {
+    const sessionsRoot = path.join(dshHome, "sessions");
+    const ids = new Set();
+    if (!fs.existsSync(sessionsRoot)) return [];
+    try {
+      for (const slug of fs.readdirSync(sessionsRoot)) {
+        const slugDir = path.join(sessionsRoot, slug);
+        if (!fs.statSync(slugDir).isDirectory()) continue;
+        for (const sid of fs.readdirSync(slugDir)) {
+          if (fs.existsSync(path.join(slugDir, sid, "session.v4.jsonl.zstd"))) {
+            ids.add(sid);
+          }
+        }
+      }
+    } catch {
+      // ignore read errors
+    }
+    return [...ids];
+  }
+
+  async function computeUsageReport(actor, { days = 30, forceGlobal = false } = {}) {
+    const costCfg = readCostConfig();
+    const allMeta = readSessionMeta();
+    const isAdminGlobal = forceGlobal || actor.role === "admin";
+    const sids = listAllSessionIdsOnDisk();
+    const parsedList = await Promise.all(
+      sids.map(async (sid) => ({ sid, parsed: await readSessionLogParsed(sid) }))
+    );
+
+    const nowMs = Date.now();
+    const tzNow = new Date(nowMs + 8 * 3600_000);
+    const todayStr = tzNow.toISOString().slice(0, 10);
+    const monthPrefix = todayStr.slice(0, 7);
+    const cutoffDay = new Date(nowMs + 8 * 3600_000 - Math.max(1, days - 1) * 86400_000).toISOString().slice(0, 10);
+
+    const totals = {
+      todayCostCny: 0,
+      monthCostCny: 0,
+      totalCostCny: 0,
+      savedCny: 0,
+      inputTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+      sessions: 0,
+      steps: 0,
+    };
+    const dailyMap = {};
+    const byUser = {};
+    const byProject = {};
+    const sessionRows = [];
+
+    for (const { sid, parsed } of parsedList) {
+      if (!parsed || !parsed.usage || parsed.usage.totalTokens === 0) continue;
+      const meta = allMeta[sid] || {};
+      const owner = meta.owner || "历史会话";
+      if (!isAdminGlobal && meta.owner !== actor.name) continue;
+
+      const u = parsed.usage;
+      const { costCny, savedCny } = calcTokenCost(costCfg, u.model, u);
+      let sTodayCost = 0;
+      let sMonthCost = 0;
+
+      for (const [day, db] of Object.entries(u.daily || {})) {
+        const dc = calcTokenCost(costCfg, u.model, db);
+        if (day === todayStr) sTodayCost += dc.costCny;
+        if (day.startsWith(monthPrefix)) sMonthCost += dc.costCny;
+        if (day >= cutoffDay) {
+          const dm = dailyMap[day] || (dailyMap[day] = { day, costCny: 0, totalTokens: 0, steps: 0 });
+          dm.costCny += dc.costCny;
+          dm.totalTokens += db.totalTokens;
+          dm.steps += db.steps;
+        }
+      }
+
+      totals.todayCostCny += sTodayCost;
+      totals.monthCostCny += sMonthCost;
+      totals.totalCostCny += costCny;
+      totals.savedCny += savedCny;
+      totals.inputTokens += u.inputTokens;
+      totals.cacheReadTokens += u.cacheReadTokens;
+      totals.outputTokens += u.outputTokens;
+      totals.totalTokens += u.totalTokens;
+      totals.sessions++;
+      totals.steps += u.steps;
+
+      const ur = byUser[owner] || (byUser[owner] = {
+        user: owner,
+        sessions: 0,
+        inputTokens: 0,
+        cacheReadTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        todayCostCny: 0,
+        monthCostCny: 0,
+        totalCostCny: 0,
+      });
+      ur.sessions++;
+      ur.inputTokens += u.inputTokens;
+      ur.cacheReadTokens += u.cacheReadTokens;
+      ur.outputTokens += u.outputTokens;
+      ur.totalTokens += u.totalTokens;
+      ur.todayCostCny += sTodayCost;
+      ur.monthCostCny += sMonthCost;
+      ur.totalCostCny += costCny;
+
+      const pid = meta.projectId || "demo_zigui";
+      const pr = byProject[pid] || (byProject[pid] = { projectId: pid, sessions: 0, totalTokens: 0, totalCostCny: 0 });
+      pr.sessions++;
+      pr.totalTokens += u.totalTokens;
+      pr.totalCostCny += costCny;
+
+      sessionRows.push({
+        sessionId: sid,
+        title: meta.title || `会话 ${sid.replace(/^session-/, "").slice(0, 8)}`,
+        owner,
+        projectId: pid,
+        model: u.model,
+        turns: u.turns,
+        steps: u.steps,
+        inputTokens: u.inputTokens,
+        cacheReadTokens: u.cacheReadTokens,
+        outputTokens: u.outputTokens,
+        totalTokens: u.totalTokens,
+        cacheHitRate: u.cacheHitRate,
+        costCny,
+        lastTs: u.lastTs,
+      });
+    }
+
+    const promptDenom = totals.inputTokens + totals.cacheReadTokens;
+    totals.cacheHitRate = promptDenom > 0 ? totals.cacheReadTokens / promptDenom : 0;
+
+    const dailySeries = Object.values(dailyMap).sort((a, b) => a.day.localeCompare(b.day));
+    const userRows = Object.values(byUser)
+      .map((u) => ({
+        ...u,
+        cacheHitRate: u.inputTokens + u.cacheReadTokens > 0 ? u.cacheReadTokens / (u.inputTokens + u.cacheReadTokens) : 0,
+      }))
+      .sort((a, b) => b.totalCostCny - a.totalCostCny);
+    const projectRows = Object.values(byProject).sort((a, b) => b.totalCostCny - a.totalCostCny);
+    sessionRows.sort((a, b) => (b.lastTs || 0) - (a.lastTs || 0));
+
+    const myTodayCost = byUser[actor.name]?.todayCostCny || 0;
+    const myDailyLimit = Number(costCfg.perUserLimits?.[actor.name] ?? costCfg.dailyUserLimitCny ?? 0);
+
+    return {
+      scope: isAdminGlobal ? "global" : "personal",
+      todayStr,
+      monthPrefix,
+      totals,
+      daily: dailySeries,
+      byUser: isAdminGlobal ? userRows : userRows.filter((u) => u.user === actor.name),
+      byProject: projectRows,
+      sessions: sessionRows.slice(0, 40),
+      budget: {
+        monthlyBudgetCny: Number(costCfg.monthlyBudgetCny || 0),
+        dailyUserLimitCny: Number(costCfg.dailyUserLimitCny || 0),
+        myDailyLimitCny: myDailyLimit,
+        myTodayCostCny: myTodayCost,
+        warnRatio: Number(costCfg.warnRatio || 0.8),
+        enforceHardLimit: Boolean(costCfg.enforceHardLimit),
+      },
+      pricing: costCfg.pricing,
+    };
   }
 
   function readSessionMeta() {
     try {
       if (!fs.existsSync(sessionMetaPath)) return {};
+      const st = fs.statSync(sessionMetaPath);
+      const stamp = `${st.mtimeMs}:${st.size}`;
+      if (sessionMetaCache.stamp === stamp) return { ...sessionMetaCache.data };
       const parsed = JSON.parse(fs.readFileSync(sessionMetaPath, "utf-8"));
-      return parsed && typeof parsed === "object" ? parsed : {};
+      const clean = parsed && typeof parsed === "object" ? parsed : {};
+      sessionMetaCache = { stamp, data: clean };
+      return { ...clean };
     } catch {
       return {};
     }
@@ -593,7 +935,10 @@ export async function apply(ctx, config = {}) {
   function writeSessionMeta(meta) {
     try {
       fs.mkdirSync(path.dirname(sessionMetaPath), { recursive: true });
-      fs.writeFileSync(sessionMetaPath, JSON.stringify(meta, null, 2), { encoding: "utf-8", mode: 0o600 });
+      const tmp = `${sessionMetaPath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(meta, null, 2), { encoding: "utf-8", mode: 0o600 });
+      fs.renameSync(tmp, sessionMetaPath);
+      sessionMetaCache = { stamp: "", data: {} };
     } catch {
       // ignore non-critical metadata write failure
     }
@@ -618,8 +963,7 @@ export async function apply(ctx, config = {}) {
           return;
         }
         try {
-          const html = fs.readFileSync(WORKBENCH_HTML_PATH);
-          sendHtmlGzip(req, res, html);
+          sendHtmlCached(req, res, WORKBENCH_HTML_PATH);
         } catch (err) {
           res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
           res.end(`Failed to load workbench.html: ${err.message}`);
@@ -641,7 +985,7 @@ export async function apply(ctx, config = {}) {
         if (pathname === "/georisk" || pathname === "/georisk/" || pathname === "/georisk/map" || pathname === "/georisk/map/") {
           try {
             const target = parsed.searchParams.get("standalone") === "1" ? MAP_HTML_PATH : WORKBENCH_HTML_PATH;
-            sendHtmlGzip(req, res, fs.readFileSync(target));
+            sendHtmlCached(req, res, target);
           } catch (err) {
             res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
             res.end(`Failed to load map: ${err.message}`);
@@ -729,6 +1073,88 @@ export async function apply(ctx, config = {}) {
                 hasDeepSeekKey: Boolean(process.env.DEEPSEEK_API_KEY),
                 hasVlmKey: Boolean(process.env.GEORISK_VLM_API_KEY && process.env.GEORISK_VLM_BASE_URL),
               });
+              return;
+            }
+
+            // ===== COST TELEMETRY, BUDGETS & CSV EXPORT =====
+            if (sub === "/usage" && req.method === "GET") {
+              const days = Math.min(365, Math.max(1, Number(parsed.searchParams.get("days") || 30)));
+              const report = await computeUsageReport(actor, { days });
+              sendJson(res, 200, report, req);
+              return;
+            }
+
+            if (sub === "/usage/export.csv" && req.method === "GET") {
+              const days = Math.min(365, Math.max(1, Number(parsed.searchParams.get("days") || 30)));
+              const report = await computeUsageReport(actor, { days });
+              const escCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+              const header = ["会话ID", "对话标题", "成员账号", "研究区", "模型", "步数", "输入Tokens", "缓存命中Tokens", "输出Tokens", "总Tokens", "缓存命中率", "费用(CNY)", "最近活跃"];
+              const lines = [header.map(escCsv).join(",")];
+              for (const s of report.sessions || []) {
+                lines.push([
+                  s.sessionId,
+                  s.title,
+                  s.owner,
+                  s.projectId,
+                  s.model,
+                  s.steps,
+                  s.inputTokens,
+                  s.cacheReadTokens,
+                  s.outputTokens,
+                  s.totalTokens,
+                  `${(s.cacheHitRate * 100).toFixed(1)}%`,
+                  s.costCny.toFixed(4),
+                  s.lastTs ? new Date(s.lastTs).toISOString() : "",
+                ].map(escCsv).join(","));
+              }
+              const csvBuf = Buffer.from("\uFEFF" + lines.join("\n"), "utf-8");
+              res.writeHead(200, {
+                "Content-Type": "text/csv; charset=utf-8",
+                "Content-Disposition": `attachment; filename="georisk-cost-${report.todayStr}.csv"`,
+                "Cache-Control": "no-store",
+                "Content-Length": String(csvBuf.length),
+              });
+              res.end(csvBuf);
+              return;
+            }
+
+            if (sub === "/admin/cost-config" && req.method === "GET") {
+              if (actor.role !== "admin") {
+                sendJson(res, 403, { error: "forbidden", message: "仅管理员可查看预算与单价配置" });
+                return;
+              }
+              sendJson(res, 200, readCostConfig(), req);
+              return;
+            }
+
+            if (sub === "/admin/cost-config" && req.method === "POST") {
+              if (actor.role !== "admin") {
+                sendJson(res, 403, { error: "forbidden", message: "仅管理员可修改预算与单价配置" });
+                return;
+              }
+              const body = await readBodyJson(req);
+              const cur = readCostConfig();
+              const next = {
+                ...cur,
+                ...(body.monthlyBudgetCny !== undefined ? { monthlyBudgetCny: Math.max(0, Number(body.monthlyBudgetCny) || 0) } : {}),
+                ...(body.dailyUserLimitCny !== undefined ? { dailyUserLimitCny: Math.max(0, Number(body.dailyUserLimitCny) || 0) } : {}),
+                ...(body.warnRatio !== undefined ? { warnRatio: Math.min(0.99, Math.max(0.1, Number(body.warnRatio) || 0.8)) } : {}),
+                ...(typeof body.enforceHardLimit === "boolean" ? { enforceHardLimit: body.enforceHardLimit } : {}),
+              };
+              if (body.pricing && typeof body.pricing === "object") {
+                next.pricing = { ...cur.pricing };
+                for (const [k, v] of Object.entries(body.pricing)) {
+                  if (v && typeof v === "object") {
+                    next.pricing[k] = {
+                      inputPerM: Math.max(0, Number(v.inputPerM) || 0),
+                      cacheReadPerM: Math.max(0, Number(v.cacheReadPerM) || 0),
+                      outputPerM: Math.max(0, Number(v.outputPerM) || 0),
+                    };
+                  }
+                }
+              }
+              writeCostConfig(next);
+              sendJson(res, 200, { ok: true, config: next }, req);
               return;
             }
 
@@ -910,7 +1336,7 @@ export async function apply(ctx, config = {}) {
                 meta: visibleMeta,
                 scope,
                 actor: { name: actor.name, role: actor.role },
-              });
+              }, req);
               return;
             }
 
@@ -922,9 +1348,16 @@ export async function apply(ctx, config = {}) {
                 sendJson(res, 403, { error: "forbidden", message: "无权查看该会话" });
                 return;
               }
-              const fastEvents = await readSessionHistoryFast(sessionId);
-              if (fastEvents !== null) {
-                sendJson(res, 200, { sessionId, events: fastEvents, fast: true });
+              const parsedLog = await readSessionLogParsed(sessionId);
+              if (parsedLog !== null) {
+                const costCfg = readCostConfig();
+                const { costCny, savedCny } = calcTokenCost(costCfg, parsedLog.usage.model, parsedLog.usage);
+                sendJson(res, 200, {
+                  sessionId,
+                  events: parsedLog.events,
+                  usage: { ...parsedLog.usage, costCny, savedCny },
+                  fast: true,
+                }, req);
                 return;
               }
               const histAc = new AbortController();
@@ -991,6 +1424,27 @@ export async function apply(ctx, config = {}) {
               if (!rawText) {
                 sendJson(res, 400, { error: "empty_prompt", message: "请输入分析问题或指令" });
                 return;
+              }
+              // Hard budget enforcement gate when enabled by admin
+              const costCfg = readCostConfig();
+              if (costCfg.enforceHardLimit && (costCfg.monthlyBudgetCny > 0 || costCfg.dailyUserLimitCny > 0)) {
+                const usageSnap = await computeUsageReport(actor, { days: 31, forceGlobal: true });
+                if (costCfg.monthlyBudgetCny > 0 && usageSnap.totals.monthCostCny >= costCfg.monthlyBudgetCny) {
+                  sendJson(res, 402, {
+                    error: "monthly_budget_exceeded",
+                    message: `团队本月费用已达 ¥${usageSnap.totals.monthCostCny.toFixed(2)}（上限 ¥${costCfg.monthlyBudgetCny.toFixed(2)}），请联系管理员在「成本」中调整预算。`,
+                  });
+                  return;
+                }
+                const userLimit = Number(costCfg.perUserLimits?.[actor.name] ?? costCfg.dailyUserLimitCny ?? 0);
+                const userToday = (usageSnap.byUser.find((u) => u.user === actor.name)?.todayCostCny) || 0;
+                if (userLimit > 0 && userToday >= userLimit) {
+                  sendJson(res, 402, {
+                    error: "daily_limit_exceeded",
+                    message: `您的今日用量已达 ¥${userToday.toFixed(2)}（日限额 ¥${userLimit.toFixed(2)}），请联系管理员调高限额或明日再试。`,
+                  });
+                  return;
+                }
               }
               const projectId = typeof body.projectId === "string" && body.projectId.trim() ? body.projectId.trim() : "";
               const projectName = typeof body.projectName === "string" && body.projectName.trim() ? body.projectName.trim() : projectId;

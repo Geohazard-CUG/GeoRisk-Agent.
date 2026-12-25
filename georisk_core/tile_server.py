@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
@@ -80,13 +82,33 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     insar = InSARLandslideEngine(cfg, store)
     deliverables = DeliverablesService(store)
 
-    app = FastAPI(title="GeoRisk-Agent Spatial & KB API", version="0.1.0")
+    app = FastAPI(title="GeoRisk-Agent Spatial & KB API", version="1.0.0")
+    app.add_middleware(GZipMiddleware, minimum_size=500)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Lightweight mtime-validated response caches for sub-millisecond reads
+    _layers_cache: dict[str, tuple[str, dict[str, Any]]] = {}
+    _inventory_cache: dict[str, tuple[str, dict[str, Any]]] = {}
+    _report_preview_cache: dict[str, tuple[str, dict[str, Any]]] = {}
+    _insar_grid_cache: dict[str, tuple[str, dict[str, Any]]] = {}
+    _kb_last_sync: dict[str, float] = {}
+
+    def _dir_signature(pdir: Path) -> str:
+        parts: list[str] = []
+        for sub in ("", "rasters", "vectors", "outputs", "outputs/overlays"):
+            d = pdir / sub if sub else pdir
+            if not d.is_dir():
+                continue
+            for fp in sorted(d.iterdir()):
+                if fp.is_file() and fp.suffix in {".json", ".tif", ".geojson", ".png", ".webp"}:
+                    st = fp.stat()
+                    parts.append(f"{sub}/{fp.name}:{st.st_mtime_ns}:{st.st_size}")
+        return "|".join(parts)
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -146,7 +168,14 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     @app.get("/api/projects/{project_id}/inventory")
     def project_inventory(project_id: str) -> dict[str, Any]:
         try:
-            return store.data_inventory(project_id)
+            pdir = store.project_dir(project_id)
+            sig = _dir_signature(pdir)
+            hit = _inventory_cache.get(project_id)
+            if hit and hit[0] == sig:
+                return hit[1]
+            data = store.data_inventory(project_id)
+            _inventory_cache[project_id] = (sig, data)
+            return data
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -188,9 +217,15 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     @app.get("/api/projects/{project_id}/layers")
     def list_layers(project_id: str) -> dict[str, Any]:
         try:
+            pdir = store.project_dir(project_id)
+            sig = _dir_signature(pdir)
+            hit = _layers_cache.get(project_id)
+            if hit and hit[0] == sig:
+                return hit[1]
             meta = store.get_project_meta(project_id)
             layers = stats.list_layers(project_id)
             layers["project"] = meta
+            _layers_cache[project_id] = (sig, layers)
             return layers
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -280,6 +315,11 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         src_path = pdir / "rasters" / "insar_los_vel.tif"
         if not src_path.is_file():
             raise HTTPException(status_code=404, detail="InSAR 栅格不存在")
+        st = src_path.stat()
+        sig = f"{st.st_mtime_ns}:{st.st_size}"
+        hit = _insar_grid_cache.get(project_id)
+        if hit and hit[0] == sig:
+            return JSONResponse(content=hit[1], headers={"Cache-Control": "private, max-age=3600"})
         with rasterio.open(src_path) as src:
             arr = src.read(1).astype(np.float64)
             h, w = arr.shape
@@ -290,17 +330,16 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
                 else (b.left, b.bottom, b.right, b.top)
             )
             vals = np.where(np.isfinite(arr), np.round(arr * 10.0), -32768).astype(np.int16).ravel().tolist()
-        return JSONResponse(
-            content={
-                "bounds_wgs84": [round(float(x), 6) for x in wgs],
-                "width": w,
-                "height": h,
-                "scale": 0.1,
-                "nodata": -32768,
-                "values": vals,
-            },
-            headers={"Cache-Control": "private, max-age=3600"},
-        )
+        payload = {
+            "bounds_wgs84": [round(float(x), 6) for x in wgs],
+            "width": w,
+            "height": h,
+            "scale": 0.1,
+            "nodata": -32768,
+            "values": vals,
+        }
+        _insar_grid_cache[project_id] = (sig, payload)
+        return JSONResponse(content=payload, headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/api/projects/{project_id}/chips/{filename}")
     def get_candidate_chip(project_id: str, filename: str) -> FileResponse:
@@ -382,7 +421,11 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
 
     @app.get("/api/kb/documents")
     def kb_documents(kb_id: str | None = None) -> dict[str, Any]:
-        kb.sync(kb_id)
+        sync_key = kb_id or "__all__"
+        now = time.monotonic()
+        if now - _kb_last_sync.get(sync_key, 0.0) > 10.0:
+            kb.sync(kb_id)
+            _kb_last_sync[sync_key] = now
         libs = [kb_id] if kb_id else ["standards", "projects", "general"]
         docs: list[dict[str, Any]] = []
         for lib in libs:
@@ -442,6 +485,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     @app.post("/api/kb/sync")
     def kb_sync_endpoint(kb_id: str | None = None) -> dict[str, Any]:
         res = kb.sync(kb_id)
+        _kb_last_sync.clear()
         return {"ok": True, "sync": res}
 
     @app.get("/api/kb/search")
@@ -478,12 +522,25 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     def report_preview(project_id: str) -> dict[str, Any]:
         pdir = store.project_dir(project_id)
         report_docx = _find_latest_report(project_id)
-        blocks = parse_docx_blocks(report_docx) if report_docx is not None else []
-
         eval_path = pdir / "outputs" / "susceptibility_run" / "reports" / "evaluation_summary.json"
-        evaluation = json.loads(eval_path.read_text(encoding="utf-8")) if eval_path.is_file() else None
-
         fig_dir = pdir / "outputs" / "susceptibility_run" / "figures"
+
+        sig_parts = [
+            f"docx:{report_docx.stat().st_mtime_ns}:{report_docx.stat().st_size}" if report_docx else "docx:none",
+            f"eval:{eval_path.stat().st_mtime_ns}" if eval_path.is_file() else "eval:none",
+        ]
+        if fig_dir.is_dir():
+            for fn in FIGURE_LABELS:
+                fp = fig_dir / fn
+                if fp.is_file():
+                    sig_parts.append(f"{fn}:{fp.stat().st_mtime_ns}")
+        sig = "|".join(sig_parts)
+        hit = _report_preview_cache.get(project_id)
+        if hit and hit[0] == sig:
+            return hit[1]
+
+        blocks = parse_docx_blocks(report_docx) if report_docx is not None else []
+        evaluation = json.loads(eval_path.read_text(encoding="utf-8")) if eval_path.is_file() else None
         figures = []
         if fig_dir.is_dir():
             for fn, label in FIGURE_LABELS.items():
@@ -495,7 +552,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
                         "url": f"/georisk/api/projects/{project_id}/figures/{fn}?v={int(fp.stat().st_mtime)}",
                     })
 
-        return {
+        payload = {
             "exists": report_docx is not None,
             "is_adopted": False,
             "filename": report_docx.name if report_docx else None,
@@ -505,6 +562,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             "evaluation": evaluation,
             "figures": figures,
         }
+        _report_preview_cache[project_id] = (sig, payload)
+        return payload
 
     @app.get("/api/projects/{project_id}/deliverables")
     def project_deliverables(project_id: str) -> dict[str, Any]:
