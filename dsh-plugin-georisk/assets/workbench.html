@@ -60,12 +60,18 @@ html,body{
 }
 .map-tip.show{opacity:1}
 
-/* ===== WEIGHTLESS FLOATING TOP CORNERS ===== */
-.hud-tl,.hud-tr{
-  position:fixed;top:16px;z-index:30;display:flex;align-items:center;gap:8px;
+/* ===== WEIGHTLESS FLOATING TOP HUD (Desktop corners -> Mobile 2-row compact rail) ===== */
+.hud-top{
+  position:fixed;top:16px;left:18px;right:18px;z-index:30;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  pointer-events:none;
 }
-.hud-tl{left:18px}
-.hud-tr{right:18px}
+.hud-top > *{pointer-events:auto}
+.hud-group{display:flex;align-items:center;gap:8px;min-width:0}
+.hud-tools{display:flex;align-items:center;gap:8px}
+.hud-right-tools{display:flex;align-items:center;gap:8px}
+.hud-account{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.mobile-rail{display:none}
 
 .glass-pill{
   background:var(--obsidian);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);
@@ -191,6 +197,10 @@ html,body{
   transition:transform .28s cubic-bezier(.22,1,.36,1),opacity .22s ease;
 }
 .side-float.open{transform:translateX(0);opacity:1;pointer-events:auto}
+.sheet-grabber{
+  display:none;width:40px;height:4px;border-radius:99px;
+  background:rgba(255,255,255,.22);margin:9px auto 2px;flex-shrink:0;
+}
 .sf-head{
   padding:15px 16px 12px;border-bottom:1px solid rgba(255,255,255,.08);
   display:flex;justify-content:space-between;align-items:flex-start;gap:10px;
@@ -414,14 +424,58 @@ html,body{
 .field input:focus{border-color:var(--teal)}
 .modal-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 
-@media(max-width:900px){
-  .hud-tl,.hud-tr{top:12px;gap:6px}
-  .hud-tl{left:12px}
-  .hud-tr{right:12px}
-  .brand-sep,.proj-select,.hud-bl{display:none}
+@media(max-width:960px){
+  .hud-top{top:max(10px,env(safe-area-inset-top));left:12px;right:12px;flex-wrap:wrap;gap:8px}
+  .hud-group{width:100%;justify-content:space-between}
+  .hud-tools,.hud-right-tools{display:none}
+  .mobile-rail{
+    display:flex;align-items:center;gap:7px;width:100%;
+    overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;
+    padding:1px 0 3px;
+  }
+  .mobile-rail::-webkit-scrollbar{display:none}
+  .mobile-rail .glass-pill{height:33px;padding:6px 11px;font-size:12px;flex-shrink:0}
+  .brand-pill{padding:4px 10px 4px 6px;height:34px;max-width:calc(100vw - 154px)}
+  .brand-name{font-size:12.5px}
+  .proj-select{max-width:108px;font-size:11.5px}
+  .hud-account .glass-pill{height:34px;padding:6px 10px;font-size:12px}
+
+  .layer-pop{
+    top:calc(max(10px,env(safe-area-inset-top)) + 86px);
+    left:12px;right:12px;width:auto;max-height:58dvh;overflow-y:auto;
+  }
+  .zoom-stack{left:auto;right:12px;top:52%;gap:5px}
+  .z-btn{width:34px;height:34px;font-size:15px}
+  .hud-bl{display:none}
+
+  .command-dock{
+    bottom:max(12px,env(safe-area-inset-bottom));
+    width:calc(100vw - 24px);gap:7px;
+  }
   .command-dock.shift-left{left:50%;transform:translateX(-50%);width:calc(100vw - 24px)}
-  .side-float{top:auto;left:12px;right:12px;bottom:12px;width:auto;height:66vh;transform:translateY(110%)}
+  .intent-bar{
+    flex-wrap:nowrap;justify-content:flex-start;
+    overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;
+    padding-bottom:2px;
+  }
+  .intent-bar::-webkit-scrollbar{display:none}
+  .intent-pill{flex-shrink:0;font-size:11.8px;padding:6px 11px}
+  .island-bar{border-radius:18px;padding:6px 8px 6px 12px;gap:7px}
+  .island-input{font-size:16px}
+  .island-send{height:34px;padding:0 13px;font-size:12.5px}
+  .island-card{max-height:56dvh;border-radius:18px}
+  .island-card.tall{max-height:70dvh}
+
+  .sheet-grabber{display:block}
+  .side-float{
+    top:auto;left:0;right:0;bottom:0;width:100%;max-width:100%;
+    height:72dvh;max-height:78dvh;border-radius:22px 22px 0 0;
+    border-left:0;border-right:0;border-bottom:0;
+    padding-bottom:env(safe-area-inset-bottom);
+    transform:translateY(108%);
+  }
   .side-float.open{transform:translateY(0)}
+  .toast{top:calc(max(10px,env(safe-area-inset-top)) + 90px);font-size:12px;max-width:calc(100vw - 28px);overflow:hidden;text-overflow:ellipsis}
 }
 </style>
 </head>
@@ -435,53 +489,72 @@ html,body{
 </div>
 <div class="map-tip" id="mapTip"></div>
 
-<!-- ===== TOP-LEFT FLOATING GLASS HUD ===== -->
-<div class="hud-tl">
-  <div class="glass-pill brand-pill">
-    <span class="brand-orb">G</span>
-    <span class="brand-name">GeoRisk-Agent</span>
-    <span class="brand-sep"></span>
-    <select class="proj-select" id="projSelect" title="切换示范区项目">
-      <option value="demo_zigui">三峡库区秭归示范区</option>
-    </select>
-  </div>
-  <button class="glass-pill" id="btnLayers">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/></svg>
-    <span>图层</span>
-  </button>
-  <button class="glass-pill" id="btnDraw">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="4 3"/></svg>
-    <span>框选 ROI</span>
-  </button>
-  <button class="glass-pill" id="btnLens">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/></svg>
-    <span>InSAR 透视</span>
-  </button>
-</div>
+<!-- ===== RESPONSIVE FLOATING TOP HUD ===== -->
+<header class="hud-top">
+  <div class="hud-group">
+    <div style="display:flex;align-items:center;gap:8px;min-width:0">
+      <div class="glass-pill brand-pill">
+        <span class="brand-orb">G</span>
+        <span class="brand-name">GeoRisk-Agent</span>
+        <span class="brand-sep"></span>
+        <select class="proj-select" id="projSelect" title="切换示范区项目">
+          <option value="demo_zigui">三峡库区秭归示范区</option>
+        </select>
+      </div>
+      <div class="hud-tools">
+        <button class="glass-pill" data-action="layers" id="btnLayers">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/></svg>
+          <span>图层</span>
+        </button>
+        <button class="glass-pill" data-action="draw" id="btnDraw">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="4 3"/></svg>
+          <span>框选 ROI</span>
+        </button>
+        <button class="glass-pill" data-action="lens" id="btnLens">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/></svg>
+          <span>InSAR 透视</span>
+        </button>
+      </div>
+    </div>
 
-<!-- ===== TOP-RIGHT FLOATING GLASS HUD ===== -->
-<div class="hud-tr">
-  <button class="glass-pill" id="btnDossier">
-    <span>滑坡复核</span>
-    <span class="pill-count" id="candCount">0</span>
-  </button>
-  <button class="glass-pill" id="btnStats">
-    <span>空间统计</span>
-  </button>
-  <a class="glass-pill accent hidden" id="btnReport" href="#" download>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-    <span>Word 报告</span>
-  </a>
-  <button class="glass-pill" id="btnSettings" title="配置大模型与 VLM API Key">
-    <span class="status-dot dot-warn" id="modelDot"></span>
-    <span id="modelLabel">配模型 Key</span>
-  </button>
-  <form method="POST" action="/auth/logout" style="margin:0">
-    <button class="glass-pill" type="submit" title="退出登录" style="padding:7px 11px">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-    </button>
-  </form>
-</div>
+    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+      <div class="hud-right-tools">
+        <button class="glass-pill" data-action="dossier" id="btnDossier">
+          <span>滑坡复核</span>
+          <span class="pill-count cand-count">0</span>
+        </button>
+        <button class="glass-pill" data-action="stats" id="btnStats">
+          <span>空间统计</span>
+        </button>
+        <a class="glass-pill accent hidden report-link" id="btnReport" href="#" download>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          <span>Word 报告</span>
+        </a>
+      </div>
+      <div class="hud-account">
+        <button class="glass-pill" id="btnSettings" title="配置大模型与 VLM API Key">
+          <span class="status-dot dot-warn" id="modelDot"></span>
+          <span id="modelLabel">配模型 Key</span>
+        </button>
+        <form method="POST" action="/auth/logout" style="margin:0">
+          <button class="glass-pill" type="submit" title="退出登录" style="padding:7px 10px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile Horizontal Swipeable Tool Rail (<=960px only) -->
+  <nav class="mobile-rail" aria-label="地图工具">
+    <button class="glass-pill" data-action="layers"><span>图层</span></button>
+    <button class="glass-pill" data-action="dossier"><span>滑坡复核</span><span class="pill-count cand-count">0</span></button>
+    <button class="glass-pill" data-action="stats"><span>空间统计</span></button>
+    <button class="glass-pill" data-action="draw"><span>框选 ROI</span></button>
+    <button class="glass-pill" data-action="lens"><span>InSAR 透视</span></button>
+    <a class="glass-pill accent hidden report-link" href="#" download><span>Word 报告</span></a>
+  </nav>
+</header>
 
 <!-- ===== COMPACT LAYER & BASEMAP POPOVER ===== -->
 <div class="layer-pop" id="layerPop">
@@ -523,6 +596,7 @@ html,body{
 
 <!-- ===== FLOATING RIGHT DRAWER: INSAR + OPTICAL DOSSIER ===== -->
 <aside class="side-float" id="dossierFloat">
+  <div class="sheet-grabber"></div>
   <div class="sf-head">
     <div>
       <div class="sf-kicker" style="color:var(--teal)">INSAR × OPTICAL VERIFICATION</div>
@@ -535,6 +609,7 @@ html,body{
 
 <!-- ===== FLOATING RIGHT DRAWER: MULTI-GIS TELEMETRY ===== -->
 <aside class="side-float" id="statsFloat">
+  <div class="sheet-grabber"></div>
   <div class="sf-head">
     <div>
       <div class="sf-kicker" style="color:var(--sky)">MULTI-GIS SPATIAL TELEMETRY</div>
@@ -663,6 +738,7 @@ html,body{
     hasMessages: false,
     streamingBubble: null,
     streamingText: "",
+    seenTools: new Set(),
     animId: null,
   };
 
@@ -828,7 +904,7 @@ html,body{
     const denom = Math.max(1000, Math.round(591657550 / Math.pow(2, S.zoom) / 1000) * 1000);
     document.getElementById("hudScale").textContent = `1:${denom.toLocaleString()}`;
     const cands = getCandidates();
-    document.getElementById("candCount").textContent = String(cands.length);
+    document.querySelectorAll(".cand-count").forEach(el => { el.textContent = String(cands.length); });
     document.getElementById("hudConfirmed").textContent = String(cands.filter(f => f.properties.review_status === "confirmed").length);
   }
 
@@ -1125,11 +1201,15 @@ html,body{
                     document.getElementById("statsFloat").classList.contains("open");
     document.getElementById("commandDock").classList.toggle("shift-left", anyOpen);
   }
+  function setActionActive(act, on){
+    document.querySelectorAll(`[data-action="${act}"]`).forEach(el => el.classList.toggle("active", Boolean(on)));
+  }
+
   window.closeSidePanels = function(){
     document.getElementById("dossierFloat").classList.remove("open");
     document.getElementById("statsFloat").classList.remove("open");
-    document.getElementById("btnDossier").classList.remove("active");
-    document.getElementById("btnStats").classList.remove("active");
+    setActionActive("dossier", false);
+    setActionActive("stats", false);
     syncDockShift();
   };
 
@@ -1139,9 +1219,9 @@ html,body{
     else if(!S.selectedCandId && cands.length) S.selectedCandId = cands[0].properties.candidate_id;
     renderDossier();
     document.getElementById("statsFloat").classList.remove("open");
-    document.getElementById("btnStats").classList.remove("active");
+    setActionActive("stats", false);
     document.getElementById("dossierFloat").classList.add("open");
-    document.getElementById("btnDossier").classList.add("active");
+    setActionActive("dossier", true);
     syncDockShift();
     renderEarth();
   }
@@ -1283,9 +1363,9 @@ html,body{
       const d = await r.json();
       renderStatsPanel(d);
       document.getElementById("dossierFloat").classList.remove("open");
-      document.getElementById("btnDossier").classList.remove("active");
+      setActionActive("dossier", false);
       document.getElementById("statsFloat").classList.add("open");
-      document.getElementById("btnStats").classList.add("active");
+      setActionActive("stats", true);
       syncDockShift();
       const hl = S.vectorLayers.find(x => x.id === "output:last_stats_roi");
       if(hl){ hl.active = Boolean(roi); if(hl.active) await loadVectorLayer(hl); }
@@ -1314,8 +1394,9 @@ html,body{
       }
       if(rr.ok){
         const rd = await rr.json();
-        const btn = document.getElementById("btnReport");
-        if(rd.exists && rd.download_url){ btn.href = rd.download_url; btn.classList.remove("hidden"); }
+        document.querySelectorAll(".report-link").forEach(btn => {
+          if(rd.exists && rd.download_url){ btn.href = rd.download_url; btn.classList.remove("hidden"); }
+        });
       }
       await Promise.all([
         ...S.rasterLayers.filter(r => r.active).map(loadRasterLayer),
@@ -1444,27 +1525,36 @@ html,body{
       if(f.type === "start"){
         setBusy(true);
         S.streamingText = "";
-        S.streamingBubble = appendMsg("assistant", "<p style='color:var(--slate)'>正在调度专业地灾工具…</p>");
+        S.seenTools = new Set();
+        S.streamingBubble = appendMsg("assistant", "<p style='color:var(--slate)'>正在思考与调度专业地灾工具…</p>");
       } else if(f.type === "chunk" && f.chunk){
         const c = f.chunk;
-        if(c.type === "text_delta" || c.type === "text" || typeof c.delta === "string" || typeof c.text === "string"){
-          const piece = c.delta || c.text || "";
+        if(c.type === "text-delta" || c.type === "text_delta" || c.type === "text"){
+          const piece = c.text || c.delta || "";
           if(piece){
             S.streamingText += piece;
             if(!S.streamingBubble) S.streamingBubble = appendMsg("assistant", "");
             S.streamingBubble.innerHTML = renderMd(S.streamingText);
             chatLog.scrollTop = chatLog.scrollHeight;
           }
-        } else if(c.type === "tool_use" || c.type === "tool_call" || c.name){
-          const tname = String(c.name || "").replace(/^mcp__georisk__/, "");
-          if(tname){
+        } else if(c.type === "reasoning-delta"){
+          document.getElementById("aiStateLabel").textContent = "深度推理中…";
+        } else if(c.type === "tool-call-delta" || c.type === "tool_use" || c.type === "tool_call"){
+          const rawName = String(c.name || "");
+          const callId = c.id || rawName;
+          if(rawName && !S.seenTools.has(callId)){
+            S.seenTools.add(callId);
+            const tname = rawName.replace(/^mcp__georisk__/, "");
             if(!S.streamingBubble) S.streamingBubble = appendMsg("assistant", "");
+            if(!S.streamingText) S.streamingBubble.innerHTML = "";
             S.streamingBubble.insertAdjacentHTML("beforeend", `<span class="tool-pill">⚙ ${escHtml(tname)}</span>`);
             chatLog.scrollTop = chatLog.scrollHeight;
           }
         }
       } else if(f.type === "end"){
-        setBusy(false);
+        if(S.streamingText && S.streamingBubble){
+          S.streamingBubble.innerHTML = renderMd(S.streamingText);
+        }
         S.streamingBubble = null;
         S.streamingText = "";
         pollEvents();
@@ -1474,11 +1564,24 @@ html,body{
 
     if(payload.kind === "event" && payload.event){
       const ev = payload.event;
-      if(ev.type === "assistant/message" && ev.data){
-        const raw = ev.data.content || (ev.data.message && ev.data.message.content);
+      const evData = ev.data || ev;
+      if(ev.type === "turn/start"){
+        setBusy(true);
+      } else if(ev.type === "tool/call"){
+        const rawName = String(evData.name || (evData.toolCall && evData.toolCall.name) || "");
+        const callId = evData.id || evData.toolCallId || rawName;
+        if(rawName && !S.seenTools.has(callId)){
+          S.seenTools.add(callId);
+          const tname = rawName.replace(/^mcp__georisk__/, "");
+          const target = S.streamingBubble || appendMsg("assistant", "");
+          target.insertAdjacentHTML("beforeend", `<span class="tool-pill">⚙ ${escHtml(tname)}</span>`);
+          chatLog.scrollTop = chatLog.scrollHeight;
+        }
+      } else if(ev.type === "assistant/message"){
+        const raw = evData.content || (evData.message && evData.message.content);
         const txt = extractTextFromBlocks(raw);
         const toolCalls = Array.isArray(raw)
-          ? raw.filter(b => b && (b.type === "tool_use" || b.type === "tool_call")).map(b => String(b.name || "").replace(/^mcp__georisk__/, ""))
+          ? raw.filter(b => b && (b.type === "tool_use" || b.type === "tool-call" || b.type === "tool_call")).map(b => String(b.name || "").replace(/^mcp__georisk__/, ""))
           : [];
         const toolsHtml = toolCalls.map(n => `<span class="tool-pill">⚙ ${escHtml(n)}</span>`).join("");
         if(txt || toolsHtml){
@@ -1489,14 +1592,20 @@ html,body{
           }
           chatLog.scrollTop = chatLog.scrollHeight;
         }
-        if(!toolCalls.length){
-          setBusy(false); S.streamingBubble = null; S.streamingText = "";
-        }
+        S.streamingBubble = null;
+        S.streamingText = "";
       } else if(ev.type === "tool/result" || ev.type === "tool/end"){
         pollEvents();
+      } else if(ev.type === "turn/end"){
+        setBusy(false);
+        S.streamingBubble = null;
+        S.streamingText = "";
+        pollEvents();
+      } else if(ev.type === "llm/retry" || ev.type === "llm/retry-started"){
+        document.getElementById("aiStateLabel").textContent = "模型重试中…";
       } else if(ev.type === "agent/error" || ev.type === "turn/error"){
         setBusy(false);
-        const msg = (ev.data && (ev.data.message || ev.data.error)) || "执行失败，请检查模型 API Key 配置";
+        const msg = (evData && (evData.message || evData.error)) || "执行失败，请检查模型 API Key 配置";
         appendMsg("assistant", `<span class="tool-pill err">⚠ ${escHtml(msg)}</span>`);
       }
     }
@@ -1556,8 +1665,37 @@ html,body{
     }catch{}
   }
 
-  /* ---------- Map Interactions ---------- */
+  /* ---------- Map Mouse & Touch Interactions (1-finger pan, 2-finger pinch, ROI, Lens) ---------- */
   let isPan = false, panStart = null, centerStart = null;
+  let pinchDist = null, pinchZoom = null;
+
+  async function finalizeRoiDraw(){
+    if(!S.drawing || !S.drawRect) return;
+    const { x0, y0, x1, y1 } = S.drawRect;
+    S.drawRect = null; S.drawing = false;
+    stage.classList.remove("drawing");
+    setActionActive("draw", false);
+    if(Math.abs(x1 - x0) > 12 && Math.abs(y1 - y0) > 12){
+      const [aLat, aLon] = scr2ll(x0, y0), [bLat, bLon] = scr2ll(x1, y1);
+      const minx = Math.min(aLon, bLon), maxx = Math.max(aLon, bLon);
+      const miny = Math.min(aLat, bLat), maxy = Math.max(aLat, bLat);
+      const roi = {
+        type: "Feature",
+        properties: { source: "map_roi" },
+        geometry: { type: "Polygon", coordinates: [[[minx,miny],[maxx,miny],[maxx,maxy],[minx,maxy],[minx,miny]]] },
+      };
+      S.savedRoi = roi;
+      document.getElementById("roiChip").classList.add("show");
+      renderEarth();
+      await fetch(`${API}/projects/${S.projectId}/roi`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ geojson: roi }),
+      });
+      await runQuickStats(roi);
+    } else {
+      renderVectors(window.innerWidth, window.innerHeight);
+    }
+  }
 
   stage.addEventListener("mousedown", (e) => {
     if(e.target.closest(".hit")) return;
@@ -1595,30 +1733,52 @@ html,body{
 
   window.addEventListener("mouseup", async () => {
     if(isPan){ isPan = false; stage.classList.remove("dragging"); }
-    if(S.drawing && S.drawRect){
-      const { x0, y0, x1, y1 } = S.drawRect;
-      S.drawRect = null; S.drawing = false;
-      stage.classList.remove("drawing");
-      document.getElementById("btnDraw").classList.remove("active");
-      if(Math.abs(x1 - x0) > 12 && Math.abs(y1 - y0) > 12){
-        const [aLat, aLon] = scr2ll(x0, y0), [bLat, bLon] = scr2ll(x1, y1);
-        const minx = Math.min(aLon, bLon), maxx = Math.max(aLon, bLon);
-        const miny = Math.min(aLat, bLat), maxy = Math.max(aLat, bLat);
-        const roi = {
-          type: "Feature",
-          properties: { source: "map_roi" },
-          geometry: { type: "Polygon", coordinates: [[[minx,miny],[maxx,miny],[maxx,maxy],[minx,maxy],[minx,miny]]] },
-        };
-        S.savedRoi = roi;
-        document.getElementById("roiChip").classList.add("show");
+    await finalizeRoiDraw();
+  });
+
+  stage.addEventListener("touchstart", (e) => {
+    if(e.target.closest(".hit")) return;
+    if(e.touches.length === 2){
+      isPan = false;
+      const [t0, t1] = e.touches;
+      pinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+      pinchZoom = S.zoom;
+      return;
+    }
+    if(e.touches.length === 1){
+      const t = e.touches[0];
+      if(S.lensOn){ S.lensPos = [t.clientX, t.clientY]; renderLens(); return; }
+      if(S.drawing){ S.drawRect = { x0: t.clientX, y0: t.clientY, x1: t.clientX, y1: t.clientY }; return; }
+      isPan = true; panStart = [t.clientX, t.clientY]; centerStart = [...S.center];
+    }
+  }, { passive: true });
+
+  stage.addEventListener("touchmove", (e) => {
+    if(e.touches.length === 2 && pinchDist){
+      e.preventDefault();
+      const [t0, t1] = e.touches;
+      const d = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+      S.zoom = Math.max(8.5, Math.min(16.2, pinchZoom + Math.log2(d / pinchDist)));
+      renderEarth();
+      return;
+    }
+    if(e.touches.length === 1){
+      const t = e.touches[0];
+      if(S.lensOn){ e.preventDefault(); S.lensPos = [t.clientX, t.clientY]; renderLens(); return; }
+      if(S.drawing && S.drawRect){ e.preventDefault(); S.drawRect.x1 = t.clientX; S.drawRect.y1 = t.clientY; renderVectors(window.innerWidth, window.innerHeight); return; }
+      if(isPan && panStart){
+        e.preventDefault();
+        const [cpx, cpy] = ll2px(centerStart[0], centerStart[1], S.zoom);
+        const [nLat, nLng] = px2ll(cpx - (t.clientX - panStart[0]), cpy - (t.clientY - panStart[1]), S.zoom);
+        S.center = [nLat, nLng];
         renderEarth();
-        await fetch(`${API}/projects/${S.projectId}/roi`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ geojson: roi }),
-        });
-        await runQuickStats(roi);
       }
     }
+  }, { passive: false });
+
+  stage.addEventListener("touchend", async () => {
+    isPan = false; pinchDist = null;
+    await finalizeRoiDraw();
   });
 
   stage.addEventListener("wheel", (e) => {
@@ -1636,16 +1796,18 @@ html,body{
     }
   });
 
-  /* ---------- HUD Button Wiring ---------- */
-  document.getElementById("btnLayers").addEventListener("click", (e) => {
-    e.stopPropagation();
-    const open = document.getElementById("layerPop").classList.toggle("open");
-    document.getElementById("btnLayers").classList.toggle("active", open);
+  /* ---------- HUD Button Wiring (shared by Desktop & Mobile Rail) ---------- */
+  document.querySelectorAll('[data-action="layers"]').forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = document.getElementById("layerPop").classList.toggle("open");
+      setActionActive("layers", open);
+    });
   });
   document.addEventListener("click", (e) => {
-    if(!e.target.closest("#layerPop") && !e.target.closest("#btnLayers")){
+    if(!e.target.closest("#layerPop") && !e.target.closest('[data-action="layers"]')){
       document.getElementById("layerPop").classList.remove("open");
-      document.getElementById("btnLayers").classList.remove("active");
+      setActionActive("layers", false);
     }
   });
 
@@ -1663,36 +1825,44 @@ html,body{
     renderEarth();
   });
 
-  document.getElementById("btnDraw").addEventListener("click", () => {
-    S.drawing = !S.drawing;
-    stage.classList.toggle("drawing", S.drawing);
-    document.getElementById("btnDraw").classList.toggle("active", S.drawing);
-    if(S.drawing) showToast("在地图上按住左键拖拽框选分析区域");
+  document.querySelectorAll('[data-action="draw"]').forEach(btn => {
+    btn.addEventListener("click", () => {
+      S.drawing = !S.drawing;
+      stage.classList.toggle("drawing", S.drawing);
+      setActionActive("draw", S.drawing);
+      if(S.drawing) showToast("在地图上拖拽框选分析区域");
+    });
   });
 
-  document.getElementById("btnLens").addEventListener("click", () => {
-    S.lensOn = !S.lensOn;
-    stage.classList.toggle("lens-mode", S.lensOn);
-    document.getElementById("btnLens").classList.toggle("active", S.lensOn);
-    renderLens();
-    if(S.lensOn) showToast("移动光标透视斜坡 InSAR 干涉形变场");
+  document.querySelectorAll('[data-action="lens"]').forEach(btn => {
+    btn.addEventListener("click", () => {
+      S.lensOn = !S.lensOn;
+      stage.classList.toggle("lens-mode", S.lensOn);
+      setActionActive("lens", S.lensOn);
+      renderLens();
+      if(S.lensOn) showToast("滑动或移动光标透视斜坡 InSAR 干涉形变场");
+    });
   });
 
-  document.getElementById("btnDossier").addEventListener("click", () => {
-    const el = document.getElementById("dossierFloat");
-    if(el.classList.contains("open")) closeSidePanels();
-    else openDossier();
+  document.querySelectorAll('[data-action="dossier"]').forEach(btn => {
+    btn.addEventListener("click", () => {
+      const el = document.getElementById("dossierFloat");
+      if(el.classList.contains("open")) closeSidePanels();
+      else openDossier();
+    });
   });
 
-  document.getElementById("btnStats").addEventListener("click", () => {
-    const el = document.getElementById("statsFloat");
-    if(el.classList.contains("open")){ closeSidePanels(); return; }
-    document.getElementById("dossierFloat").classList.remove("open");
-    document.getElementById("btnDossier").classList.remove("active");
-    el.classList.add("open");
-    document.getElementById("btnStats").classList.add("active");
-    syncDockShift();
-    if(!S.lastStats) runQuickStats(S.savedRoi);
+  document.querySelectorAll('[data-action="stats"]').forEach(btn => {
+    btn.addEventListener("click", () => {
+      const el = document.getElementById("statsFloat");
+      if(el.classList.contains("open")){ closeSidePanels(); return; }
+      document.getElementById("dossierFloat").classList.remove("open");
+      setActionActive("dossier", false);
+      el.classList.add("open");
+      setActionActive("stats", true);
+      syncDockShift();
+      if(!S.lastStats) runQuickStats(S.savedRoi);
+    });
   });
 
   document.getElementById("zIn").addEventListener("click", () => flyTo(S.center[0], S.center[1], Math.min(16, S.zoom + 0.8)));

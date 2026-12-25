@@ -219,6 +219,11 @@ button[type=submit]{
 button[type=submit]:hover{filter:brightness(1.08);transform:translateY(-1px)}
 .meta{border-top:1px solid rgba(255,255,255,.08)!important;padding-top:13px!important;margin-top:20px!important;color:#64748B!important;font-size:11.5px!important}
 .meta a{color:#94A3B8!important}
+@media(max-width:640px){
+  body{padding:16px!important;min-height:100dvh!important}
+  .card{padding:1.65rem 1.4rem 1.45rem!important;border-radius:18px!important}
+  input[type=text],input[type=password]{font-size:16px!important}
+}
 </style>`;
 
   const geoHead = `<div class="head">
