@@ -17,16 +17,17 @@
 </script>
 <style>
 :root{
-  --bg:#F8FAFC;
-  --bg-rail:#F3F5F8;
+  --bg:#ECEFF4;
+  --bg-rail:#FFFFFF;
   --bg-elev:#FFFFFF;
-  --bg-soft:#F1F5F9;
+  --bg-soft:#F3F5F8;
   --bg-hover:rgba(15,23,42,.05);
-  --bg-active:rgba(15,23,42,.08);
-  --bg-glass:rgba(255,255,255,.88);
-  --bg-glass-strong:rgba(255,255,255,.95);
-  --border:rgba(15,23,42,.11);
-  --border-soft:rgba(15,23,42,.068);
+  --bg-active:rgba(15,23,42,.075);
+  --bg-glass:rgba(255,255,255,.90);
+  --bg-glass-strong:rgba(255,255,255,.96);
+  --border:rgba(15,23,42,.10);
+  --border-soft:rgba(15,23,42,.065);
+  --card-border:rgba(15,23,42,.075);
   --border-hi:rgba(13,148,136,.44);
   --ink:#0F172A;
   --ink-2:#334155;
@@ -42,24 +43,28 @@
   --rose:#E11D48;
   --rose-bg:rgba(225,29,72,.10);
   --code-bg:rgba(15,23,42,.06);
-  --pre-bg:#F1F5F9;
+  --pre-bg:#F3F5F8;
   --shadow-xs:0 1px 2px rgba(15,23,42,.05);
+  --shadow-card:0 1px 2px rgba(15,23,42,.045),0 6px 20px rgba(15,23,42,.035);
   --shadow-sm:0 6px 20px rgba(15,23,42,.07);
   --shadow-md:0 18px 46px rgba(15,23,42,.13);
+  --rail-w:258px;
+  --panel-w:48%;
   --sans:"PingFang SC",-apple-system,BlinkMacSystemFont,"SF Pro Display","Hiragino Sans GB","Microsoft YaHei",sans-serif;
   --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace;
 }
 html[data-theme="dark"]{
-  --bg:#0B101B;
-  --bg-rail:#0E1422;
-  --bg-elev:#121A2B;
-  --bg-soft:#172136;
+  --bg:#080C14;
+  --bg-rail:#111827;
+  --bg-elev:#111827;
+  --bg-soft:#192234;
   --bg-hover:rgba(255,255,255,.06);
   --bg-active:rgba(255,255,255,.10);
-  --bg-glass:rgba(13,19,32,.86);
-  --bg-glass-strong:rgba(12,18,30,.94);
+  --bg-glass:rgba(17,24,39,.88);
+  --bg-glass-strong:rgba(17,24,39,.95);
   --border:rgba(255,255,255,.11);
   --border-soft:rgba(255,255,255,.068);
+  --card-border:rgba(255,255,255,.085);
   --border-hi:rgba(45,212,191,.46);
   --ink:#F8FAFC;
   --ink-2:#CBD5E1;
@@ -75,8 +80,9 @@ html[data-theme="dark"]{
   --rose:#FB7185;
   --rose-bg:rgba(251,113,133,.14);
   --code-bg:rgba(0,0,0,.36);
-  --pre-bg:#070B14;
+  --pre-bg:#0A0F1A;
   --shadow-xs:0 1px 2px rgba(0,0,0,.30);
+  --shadow-card:0 1px 2px rgba(0,0,0,.35),0 8px 24px rgba(0,0,0,.32);
   --shadow-sm:0 8px 24px rgba(0,0,0,.38);
   --shadow-md:0 20px 54px rgba(0,0,0,.55);
 }
@@ -102,19 +108,40 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 }
 
 .hidden{display:none!important}
-.app{display:flex;height:100dvh;width:100vw;overflow:hidden;position:relative}
+.app{
+  display:flex;height:100dvh;width:100vw;overflow:hidden;position:relative;
+  padding:10px;background:var(--bg);
+}
+.app.resizing,.app.resizing *{cursor:col-resize!important;user-select:none!important;-webkit-user-select:none!important}
+.app.resizing .rail,.app.resizing .chat-pane,.app.resizing .panel-pane{transition:none!important}
 
-/* ===== LEFT SIDEBAR ===== */
+/* ===== FLOATING PANE RESIZERS ===== */
+.pane-resizer{
+  width:10px;flex-shrink:0;cursor:col-resize;position:relative;z-index:22;
+  display:flex;align-items:center;justify-content:center;touch-action:none;
+}
+.pane-resizer::after{
+  content:"";width:3px;height:34px;border-radius:99px;background:transparent;
+  transition:background .15s,height .15s,width .15s;
+}
+.pane-resizer:hover::after{background:rgba(100,116,139,.34);height:48px}
+.pane-resizer.dragging::after{background:var(--accent);height:64px;width:3.5px}
+
+/* ===== LEFT FLOATING CARD ===== */
 .rail{
-  width:254px;flex-shrink:0;
-  background:var(--bg-rail);border-right:1px solid var(--border);
+  width:var(--rail-w,258px);flex-shrink:0;
+  background:var(--bg-rail);border:1px solid var(--card-border);border-radius:14px;
+  box-shadow:var(--shadow-card);
   display:flex;flex-direction:column;height:100%;z-index:35;
-  transition:width .2s cubic-bezier(.22,1,.36,1),transform .2s ease;
+  transition:width .18s cubic-bezier(.22,1,.36,1),transform .2s ease;
   overflow:hidden;
 }
-.rail.collapsed{width:56px}
+.rail.collapsed{width:58px!important}
+.rail.collapsed + #railResizer{pointer-events:none;cursor:default}
+.rail.collapsed + #railResizer::after{display:none}
 .rail-top{
-  height:52px;padding:0 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;
+  height:50px;padding:0 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;
+  border-bottom:1px solid var(--border-soft);
 }
 .brand{display:flex;align-items:center;gap:9px;min-width:0;cursor:pointer}
 .orb{
@@ -135,10 +162,10 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .icon-btn.active{background:var(--accent-bg);color:var(--accent-ink);border-color:var(--border-hi)}
 .icon-btn svg{width:16px;height:16px}
 
-.rail-proj{padding:2px 10px 8px;flex-shrink:0}
+.rail-proj{padding:10px 10px 8px;flex-shrink:0}
 .proj-sel{
   display:flex;align-items:center;gap:7px;height:34px;padding:0 9px;border-radius:9px;
-  background:var(--bg-elev);border:1px solid var(--border);box-shadow:var(--shadow-xs);
+  background:var(--bg-soft);border:1px solid var(--border-soft);
 }
 .proj-sel svg{width:14px;height:14px;color:var(--accent);flex-shrink:0}
 .proj-sel select{
@@ -177,7 +204,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   color:var(--ink-2);font-size:12.5px;transition:background .13s,color .13s;
 }
 .thread-row:hover{background:var(--bg-hover);color:var(--ink)}
-.thread-row.active{background:var(--bg-elev);color:var(--ink);font-weight:600;box-shadow:var(--shadow-xs)}
+.thread-row.active{background:var(--accent-bg);color:var(--accent-ink);font-weight:600}
 .thread-title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .thread-del{
   appearance:none;border:0;background:transparent;color:var(--ink-4);
@@ -214,7 +241,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 
 /* User Popover */
 .user-pop{
-  position:fixed;left:12px;bottom:58px;width:264px;z-index:60;
+  position:fixed;left:18px;bottom:68px;width:264px;z-index:60;
   background:var(--bg-elev);border:1px solid var(--border);border-radius:14px;padding:7px;
   box-shadow:var(--shadow-md);display:none;
 }
@@ -238,14 +265,18 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .dot-ok{width:7px;height:7px;border-radius:50%;background:#10B981;display:inline-block}
 .dot-warn{width:7px;height:7px;border-radius:50%;background:var(--amber);display:inline-block}
 
-/* ===== MAIN AREA ===== */
-.main{flex:1;min-width:0;display:flex;flex-direction:column;height:100%;position:relative;overflow:hidden}
+/* ===== MAIN AREA (CENTER + RIGHT FLOATING CARDS) ===== */
+.main{flex:1;min-width:0;display:flex;flex-direction:column;height:100%;position:relative;overflow:visible}
 .view{flex:1;min-height:0;display:none;flex-direction:column;overflow:hidden}
 .view.active{display:flex}
+.view.card-view{
+  background:var(--bg-elev);border:1px solid var(--card-border);border-radius:14px;
+  box-shadow:var(--shadow-card);overflow:hidden;
+}
 
 .topbar{
-  height:52px;padding:0 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;
-  flex-shrink:0;border-bottom:1px solid var(--border-soft);background:var(--bg);
+  height:50px;padding:0 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  flex-shrink:0;border-bottom:1px solid var(--border-soft);background:var(--bg-elev);
 }
 .topbar.clean{border-bottom-color:transparent}
 .tb-l{display:flex;align-items:center;gap:10px;min-width:0}
@@ -263,16 +294,18 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .ghost-btn.danger{color:var(--rose);border-color:rgba(225,29,72,.32);background:var(--rose-bg)}
 .ghost-btn svg{width:14px;height:14px}
 
-/* ===== CHAT + RIGHT CONTEXTUAL PANEL ===== */
-.split-body{flex:1;min-height:0;display:flex;overflow:hidden;position:relative}
+/* ===== CHAT + RIGHT CONTEXTUAL FLOATING CARDS ===== */
+#view-chat{overflow:visible}
+.split-body{flex:1;min-height:0;display:flex;overflow:visible;position:relative}
 .chat-pane{
-  flex:1;min-width:0;height:100%;display:flex;flex-direction:column;background:var(--bg);
-}
-.split-body.has-panel .chat-pane{
-  flex:0 0 43%;min-width:360px;max-width:540px;
-  border-right:1px solid var(--border);background:var(--bg-elev);
+  flex:1 1 0;min-width:320px;height:100%;display:flex;flex-direction:column;
+  background:var(--bg-elev);border:1px solid var(--card-border);border-radius:14px;
+  box-shadow:var(--shadow-card);overflow:hidden;
 }
 .split-body.panel-full .chat-pane{display:none}
+#splitResizer{display:none}
+.split-body.has-panel #splitResizer{display:flex}
+.split-body.panel-full #splitResizer{display:none!important}
 
 .chat-scroll{flex:1;overflow-y:auto;padding:20px 22px 16px;display:flex;flex-direction:column}
 .chat-inner{width:100%;max-width:740px;margin:0 auto;display:flex;flex-direction:column;gap:16px;flex:1}
@@ -284,11 +317,11 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .home-empty .sub{font-size:13.2px;color:var(--ink-3);text-align:center;margin-bottom:24px}
 .starter-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .starter{
-  appearance:none;border:1px solid var(--border);background:var(--bg-elev);
+  appearance:none;border:1px solid var(--border-soft);background:var(--bg-soft);
   border-radius:13px;padding:14px 15px;cursor:pointer;text-align:left;
-  display:flex;flex-direction:column;gap:5px;transition:all .15s;box-shadow:var(--shadow-xs);
+  display:flex;flex-direction:column;gap:5px;transition:all .15s;
 }
-.starter:hover{border-color:var(--border-hi);transform:translateY(-1px);box-shadow:var(--shadow-sm)}
+.starter:hover{background:var(--bg-elev);border-color:var(--border-hi);transform:translateY(-1px);box-shadow:var(--shadow-sm)}
 .starter-hd{display:flex;align-items:center;gap:8px}
 .s-ic{
   width:26px;height:26px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;
@@ -350,15 +383,15 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .dc-l span{display:block;font-size:11.2px;color:var(--ink-3)}
 
 /* Composer */
-.composer-area{padding:8px 20px 16px;flex-shrink:0}
+.composer-area{padding:8px 18px 14px;flex-shrink:0}
 .composer{
-  max-width:740px;margin:0 auto;background:var(--bg-elev);
-  border:1px solid var(--border);border-radius:16px;padding:8px 10px 8px 14px;
-  box-shadow:var(--shadow-sm);display:flex;flex-direction:column;gap:6px;
-  transition:border-color .15s,box-shadow .15s;
+  max-width:740px;margin:0 auto;background:var(--bg-soft);
+  border:1px solid var(--border);border-radius:15px;padding:7px 9px 7px 14px;
+  display:flex;flex-direction:column;gap:6px;
+  transition:border-color .15s,box-shadow .15s,background .15s;
 }
 .split-body.has-panel .composer{max-width:100%}
-.composer:focus-within{border-color:var(--accent);box-shadow:var(--shadow-sm),0 0 0 3px rgba(13,148,136,.12)}
+.composer:focus-within{background:var(--bg-elev);border-color:var(--accent);box-shadow:var(--shadow-xs),0 0 0 3px rgba(13,148,136,.12)}
 .ctx-bar{display:none;align-items:center;gap:6px;flex-wrap:wrap}
 .ctx-bar.show{display:flex}
 .ctx-pill{
@@ -383,14 +416,16 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .send-btn.stop{background:linear-gradient(135deg,#E11D48,#F43F5E);opacity:1}
 .send-btn svg{width:15px;height:15px}
 
-/* ===== RIGHT CONTEXTUAL PANEL ===== */
+/* ===== RIGHT CONTEXTUAL FLOATING CARD ===== */
 .panel-pane{
-  display:none;flex:1;min-width:0;height:100%;flex-direction:column;
-  background:var(--bg);position:relative;overflow:hidden;
+  display:none;flex:0 0 var(--panel-w,48%);min-width:320px;height:100%;flex-direction:column;
+  background:var(--bg-elev);border:1px solid var(--card-border);border-radius:14px;
+  box-shadow:var(--shadow-card);position:relative;overflow:hidden;
 }
-.split-body.has-panel .panel-pane,.split-body.panel-full .panel-pane{display:flex}
+.split-body.has-panel .panel-pane{display:flex}
+.split-body.panel-full .panel-pane{display:flex;flex:1 1 auto!important;width:100%!important;min-width:0!important}
 .panel-head{
-  height:48px;padding:0 14px;border-bottom:1px solid var(--border);
+  height:50px;padding:0 14px;border-bottom:1px solid var(--border-soft);
   background:var(--bg-elev);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0;
 }
 .panel-tabs{display:flex;align-items:center;gap:4px;min-width:0;overflow-x:auto}
@@ -403,11 +438,10 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .p-tab.active{background:var(--accent-bg);color:var(--accent-ink)}
 .panel-body{flex:1;min-height:0;position:relative;overflow:hidden;display:flex;flex-direction:column}
 
-/* Document / Report / Charts inside Panel */
-.doc-wrap{flex:1;overflow-y:auto;padding:22px 26px}
+/* Document / Report / Charts inside Right Floating Card */
+.doc-wrap{flex:1;overflow-y:auto;padding:20px 26px}
 .sheet{
-  max-width:740px;margin:0 auto;background:var(--bg-elev);
-  border:1px solid var(--border);border-radius:14px;padding:24px 28px;box-shadow:var(--shadow-xs);
+  max-width:780px;margin:0 auto;background:transparent;border:0;border-radius:0;padding:2px 0;
 }
 .sheet-hd{
   display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;
@@ -425,11 +459,11 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .sheet th{background:var(--bg-soft);font-weight:650}
 
 .kpi-row{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;max-width:860px;margin:0 auto 14px}
-.kpi{background:var(--bg-elev);border:1px solid var(--border);border-radius:12px;padding:12px 14px}
+.kpi{background:var(--bg-soft);border:1px solid var(--border-soft);border-radius:12px;padding:12px 14px}
 .kpi span{display:block;font-size:11px;color:var(--ink-3)}
 .kpi strong{font:750 17px/1.35 var(--mono)}
 .fig-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:860px;margin:0 auto}
-.fig-card{background:var(--bg-elev);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.fig-card{background:var(--bg-soft);border:1px solid var(--border-soft);border-radius:12px;overflow:hidden}
 .fig-card .fig-cap{padding:9px 12px;font-size:12px;font-weight:650;border-bottom:1px solid var(--border-soft)}
 .fig-card img{width:100%;height:auto;display:block;background:#fff}
 
@@ -631,12 +665,15 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .toast.show{opacity:1;transform:translate(-50%,0)}
 
 @media(max-width:960px){
-  .rail{position:fixed;left:0;top:0;bottom:0;width:270px!important;transform:translateX(-105%);box-shadow:var(--shadow-md)}
+  .app{padding:0}
+  .pane-resizer{display:none!important}
+  .rail{position:fixed;left:0;top:0;bottom:0;width:270px!important;border-radius:0 16px 16px 0;transform:translateX(-105%);box-shadow:var(--shadow-md)}
   .rail.mob-open{transform:translateX(0)}
+  .chat-pane,.panel-pane,.view.card-view{border-radius:0;border:0;box-shadow:none;min-width:0}
   .mob-btn{display:inline-flex!important}
   /* On mobile, right panel takes full sheet cleanly with Back-to-Chat button instead of cramped vertical split */
   .split-body.has-panel .chat-pane{display:none}
-  .split-body.has-panel .panel-pane{width:100%}
+  .split-body.has-panel .panel-pane{flex:1 1 auto!important;width:100%!important;min-width:0}
   .starter-grid,.kpi-row,.fig-grid{grid-template-columns:1fr}
   .page-body,.doc-wrap{padding:14px}
   .search-in{width:100%}
@@ -738,23 +775,24 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     </form>
   </div>
 
+  <div class="pane-resizer" id="railResizer" role="separator" aria-orientation="vertical" title="拖动调整侧栏宽度（双击恢复默认）"></div>
+
   <!-- ===== MAIN WORKSPACE ===== -->
   <main class="main">
 
     <!-- VIEW 1: CHAT + CONTEXTUAL PANEL -->
     <section class="view active" id="view-chat">
-      <header class="topbar clean" id="chatTopbar">
-        <div class="tb-l">
-          <button type="button" class="icon-btn mob-btn" onclick="toggleMobRail()" aria-label="打开菜单">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
-          </button>
-          <span class="tb-title" id="chatTitle"></span>
-        </div>
-        <div class="tb-r" id="chatTopActions"></div>
-      </header>
-
       <div class="split-body" id="splitBody">
         <div class="chat-pane">
+          <header class="topbar clean" id="chatTopbar">
+            <div class="tb-l">
+              <button type="button" class="icon-btn mob-btn" onclick="toggleMobRail()" aria-label="打开菜单">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+              </button>
+              <span class="tb-title" id="chatTitle"></span>
+            </div>
+            <div class="tb-r" id="chatTopActions"></div>
+          </header>
           <div class="chat-scroll" id="chatScroll">
             <div class="chat-inner" id="chatInner"></div>
           </div>
@@ -776,6 +814,8 @@ input:-webkit-autofill,textarea:-webkit-autofill{
             </div>
           </div>
         </div>
+
+        <div class="pane-resizer" id="splitResizer" role="separator" aria-orientation="vertical" title="拖动调整左右面板宽度（双击恢复默认）"></div>
 
         <div class="panel-pane" id="panelPane">
           <div class="panel-head">
@@ -801,12 +841,12 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     </section>
 
     <!-- VIEW 2: STANDALONE FULLSCREEN MAP -->
-    <section class="view" id="view-map">
+    <section class="view card-view" id="view-map">
       <div class="map-slot" id="standaloneMapSlot"></div>
     </section>
 
     <!-- VIEW 3: KNOWLEDGE BASE -->
-    <section class="view" id="view-kb">
+    <section class="view card-view" id="view-kb">
       <header class="topbar">
         <div class="tb-l">
           <button type="button" class="icon-btn mob-btn" onclick="toggleMobRail()" aria-label="打开菜单">
@@ -842,7 +882,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     </section>
 
     <!-- VIEW 4: DELIVERABLES -->
-    <section class="view" id="view-deliverables">
+    <section class="view card-view" id="view-deliverables">
       <header class="topbar">
         <div class="tb-l">
           <button type="button" class="icon-btn mob-btn" onclick="toggleMobRail()" aria-label="打开菜单">
@@ -2780,11 +2820,16 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   }
 
   const cmdInput = document.getElementById("cmdInput");
+  const chatPaneEl = document.querySelector(".chat-pane");
   function syncInputPlaceholder(){
-    cmdInput.placeholder = window.innerWidth <= 480 ? "输入地灾分析问题…" : "输入地灾分析问题，或粘贴坐标、规范条文…";
+    const w = chatPaneEl?.clientWidth || window.innerWidth;
+    cmdInput.placeholder = w <= 430 ? "输入地灾分析问题…" : "输入地灾分析问题，或粘贴坐标、规范条文…";
   }
   syncInputPlaceholder();
   window.addEventListener("resize", syncInputPlaceholder);
+  if(chatPaneEl && window.ResizeObserver){
+    new ResizeObserver(syncInputPlaceholder).observe(chatPaneEl);
+  }
   function autoResizeInput(){
     cmdInput.style.height = "auto";
     const h = Math.min(110, Math.max(34, cmdInput.scrollHeight));
@@ -3115,17 +3160,125 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     }
   });
 
+  /* ---------- Draggable Floating-Pane Resizers ---------- */
+  function initPaneResizers(){
+    const appEl = document.querySelector(".app");
+    const railEl = document.getElementById("rail");
+    const railResizer = document.getElementById("railResizer");
+    const splitEl = document.getElementById("splitBody");
+    const splitResizer = document.getElementById("splitResizer");
+    const panelEl = document.getElementById("panelPane");
+
+    const DEFAULT_RAIL = 258;
+    const MIN_RAIL = 204, MAX_RAIL = 400;
+    const MIN_CHAT = 320, MIN_PANEL = 320;
+
+    function clampRail(px){
+      const maxAllow = Math.min(MAX_RAIL, Math.max(MIN_RAIL, Math.floor(window.innerWidth * 0.34)));
+      return Math.round(Math.max(MIN_RAIL, Math.min(maxAllow, px)));
+    }
+    function applyRailWidth(px, persist = false){
+      const w = clampRail(px);
+      document.documentElement.style.setProperty("--rail-w", `${w}px`);
+      if(persist){ try{ localStorage.setItem("georisk_rail_w", String(w)); }catch{} }
+    }
+    function clampPanel(px){
+      const total = splitEl.getBoundingClientRect().width || (window.innerWidth - 280);
+      const maxAllow = Math.max(MIN_PANEL, total - MIN_CHAT - 10);
+      return Math.round(Math.max(MIN_PANEL, Math.min(maxAllow, px)));
+    }
+    function applyPanelWidth(px, persist = false){
+      if(px == null){
+        document.documentElement.style.setProperty("--panel-w", "48%");
+        if(persist){ try{ localStorage.removeItem("georisk_panel_w"); }catch{} }
+        return;
+      }
+      const w = clampPanel(px);
+      document.documentElement.style.setProperty("--panel-w", `${w}px`);
+      if(persist){ try{ localStorage.setItem("georisk_panel_w", String(w)); }catch{} }
+    }
+
+    try{
+      const savedRail = Number(localStorage.getItem("georisk_rail_w"));
+      if(savedRail >= MIN_RAIL) applyRailWidth(savedRail, false);
+      const savedPanel = Number(localStorage.getItem("georisk_panel_w"));
+      if(savedPanel >= MIN_PANEL) applyPanelWidth(savedPanel, false);
+    }catch{}
+
+    railResizer.addEventListener("pointerdown", (e) => {
+      if(railEl.classList.contains("collapsed") || window.innerWidth <= 960) return;
+      e.preventDefault();
+      railResizer.setPointerCapture(e.pointerId);
+      railResizer.classList.add("dragging");
+      appEl.classList.add("resizing");
+      const startX = e.clientX;
+      const startW = railEl.getBoundingClientRect().width;
+      const onMove = (ev) => {
+        applyRailWidth(startW + (ev.clientX - startX), false);
+      };
+      const onUp = (ev) => {
+        railResizer.releasePointerCapture(ev.pointerId);
+        railResizer.classList.remove("dragging");
+        appEl.classList.remove("resizing");
+        applyRailWidth(railEl.getBoundingClientRect().width, true);
+        railResizer.removeEventListener("pointermove", onMove);
+        railResizer.removeEventListener("pointerup", onUp);
+        railResizer.removeEventListener("pointercancel", onUp);
+      };
+      railResizer.addEventListener("pointermove", onMove);
+      railResizer.addEventListener("pointerup", onUp);
+      railResizer.addEventListener("pointercancel", onUp);
+    });
+    railResizer.addEventListener("dblclick", () => applyRailWidth(DEFAULT_RAIL, true));
+
+    splitResizer.addEventListener("pointerdown", (e) => {
+      if(!splitEl.classList.contains("has-panel") || window.innerWidth <= 960) return;
+      e.preventDefault();
+      splitResizer.setPointerCapture(e.pointerId);
+      splitResizer.classList.add("dragging");
+      appEl.classList.add("resizing");
+      const startX = e.clientX;
+      const startPanelW = panelEl.getBoundingClientRect().width;
+      const onMove = (ev) => {
+        applyPanelWidth(startPanelW - (ev.clientX - startX), false);
+      };
+      const onUp = (ev) => {
+        splitResizer.releasePointerCapture(ev.pointerId);
+        splitResizer.classList.remove("dragging");
+        appEl.classList.remove("resizing");
+        applyPanelWidth(panelEl.getBoundingClientRect().width, true);
+        splitResizer.removeEventListener("pointermove", onMove);
+        splitResizer.removeEventListener("pointerup", onUp);
+        splitResizer.removeEventListener("pointercancel", onUp);
+      };
+      splitResizer.addEventListener("pointermove", onMove);
+      splitResizer.addEventListener("pointerup", onUp);
+      splitResizer.addEventListener("pointercancel", onUp);
+    });
+    splitResizer.addEventListener("dblclick", () => applyPanelWidth(null, true));
+
+    window.addEventListener("resize", () => {
+      if(window.innerWidth <= 960) return;
+      const savedRail = Number(localStorage.getItem("georisk_rail_w"));
+      if(savedRail >= MIN_RAIL) applyRailWidth(savedRail, false);
+      const savedPanel = Number(localStorage.getItem("georisk_panel_w"));
+      if(savedPanel >= MIN_PANEL && splitEl.classList.contains("has-panel")) applyPanelWidth(savedPanel, false);
+    });
+  }
+
   /* ---------- Init ---------- */
+  initPaneResizers();
   applyTheme(S.theme, { persist: false, syncBasemap: false });
   setBasemap(S.basemap, false);
   syncSendButton();
+  renderEmptyHome();
   initEventCursor();
   refreshUserAndModelStatus();
   refreshSessions();
   refreshKbDocs();
   refreshDeliverables();
   refreshSpatial().then(() => {
-    renderEmptyHome();
+    if(!S.hasMessages && !S.sessionId) renderEmptyHome();
     // Preload InSAR raster & grid quietly for 0ms lens activation
     const insarL = S.rasterLayers.find(r => r.id === "insar_los_vel");
     if(insarL && !insarL.img) loadRasterLayer(insarL);
