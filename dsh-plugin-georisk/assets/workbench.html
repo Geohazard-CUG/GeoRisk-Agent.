@@ -755,11 +755,39 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .art-table{table-layout:fixed;width:100%}
 .art-table th,.art-table td{overflow:hidden;text-overflow:ellipsis}
 .art-col-kind{width:88px}
-.art-col-sess{width:132px}
-.art-col-user{width:82px}
-.art-col-time{width:92px}
-.art-col-ops{width:176px;text-align:right;white-space:nowrap;overflow:visible!important}
-.split-body.has-panel .art-col-ops{display:none}
+.art-col-sess{width:140px}
+.art-col-user{width:86px}
+.art-col-time{width:96px}
+.art-col-ops{width:46px;text-align:right;white-space:nowrap;overflow:visible!important}
+.kb-col-ops{width:46px;text-align:right;white-space:nowrap}
+.row-more-btn{
+  appearance:none;border:1px solid transparent;background:transparent;color:var(--ink-3);
+  width:28px;height:28px;border-radius:7px;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;
+  opacity:.42;transition:all .13s;
+}
+.list-table tr:hover .row-more-btn,.list-table tr.row-active .row-more-btn,.row-more-btn.open{
+  opacity:1;
+}
+.row-more-btn:hover,.row-more-btn.open{
+  background:var(--bg-hover);border-color:var(--border-soft);color:var(--ink);
+}
+.row-menu{
+  position:fixed;z-index:92;min-width:156px;padding:5px;border-radius:11px;
+  background:var(--bg-elev);border:1px solid var(--border);box-shadow:var(--shadow-md);
+  display:none;flex-direction:column;gap:2px;
+}
+.row-menu.open{display:flex}
+.row-menu-item{
+  appearance:none;border:0;background:transparent;color:var(--ink-2);
+  height:31px;padding:0 10px;border-radius:7px;cursor:pointer;
+  display:flex;align-items:center;gap:8px;font:500 12.3px var(--sans);
+  text-align:left;text-decoration:none;width:100%;transition:background .12s,color .12s;
+}
+.row-menu-item:hover{background:var(--bg-hover);color:var(--ink)}
+.row-menu-item.danger{color:var(--rose)}
+.row-menu-item.danger:hover{background:var(--rose-bg);color:var(--rose)}
+.row-menu-sep{height:1px;background:var(--border-soft);margin:3px 6px}
 .art-pager{
   display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
   padding:10px 14px;border-top:1px solid var(--border-soft);font-size:12px;color:var(--ink-3);
@@ -1004,6 +1032,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   </aside>
   <div class="rail-tip" id="railTip" role="tooltip" aria-hidden="true"></div>
   <div class="cost-pop" id="sessionCostPop" role="dialog" aria-label="本会话费用明细"></div>
+  <div class="row-menu" id="rowActionMenu" role="menu"></div>
 
   <!-- User Popover Menu -->
   <div class="user-pop" id="userPop" role="menu">
@@ -1103,7 +1132,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           <div class="list-card">
             <table class="list-table">
               <thead>
-                <tr><th>文档名称</th><th>分类</th><th class="col-sub">页数 / 大小</th><th style="text-align:right">操作</th></tr>
+                <tr><th>文档名称</th><th>分类</th><th class="col-sub">页数 / 大小</th><th class="kb-col-ops" aria-label="操作"></th></tr>
               </thead>
               <tbody id="kbTableBody"></tbody>
             </table>
@@ -1160,7 +1189,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
                   <th class="col-sub art-col-sess">来源对话</th>
                   <th class="col-sub art-col-user">创建人</th>
                   <th class="col-sub art-col-time">更新时间</th>
-                  <th class="art-col-ops">操作</th>
+                  <th class="art-col-ops" aria-label="操作"></th>
                 </tr>
               </thead>
               <tbody id="delivTableBody"></tbody>
@@ -3564,6 +3593,54 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   window.switchNav = switchNav;
   document.querySelectorAll("[data-nav]").forEach(b => b.addEventListener("click", () => switchNav(b.dataset.nav)));
 
+  /* ---------- Quiet Row Overflow Menu (⋯) ---------- */
+  const rowActionMenu = document.getElementById("rowActionMenu");
+  let _rowMenuBtn = null;
+  function closeRowActionMenu(){
+    rowActionMenu.classList.remove("open");
+    if(_rowMenuBtn){ _rowMenuBtn.classList.remove("open"); _rowMenuBtn = null; }
+  }
+  function openRowActionMenu(btnEl, items){
+    if(_rowMenuBtn === btnEl && rowActionMenu.classList.contains("open")){
+      closeRowActionMenu();
+      return;
+    }
+    closeRowActionMenu();
+    _rowMenuBtn = btnEl;
+    btnEl.classList.add("open");
+    rowActionMenu.innerHTML = items.map((it, idx) => {
+      if(it.sep) return `<div class="row-menu-sep"></div>`;
+      if(it.href){
+        return `<a class="row-menu-item ${it.danger ? "danger" : ""}" href="${escHtml(it.href)}" download data-rm-idx="${idx}">${escHtml(it.label)}</a>`;
+      }
+      return `<button type="button" class="row-menu-item ${it.danger ? "danger" : ""}" data-rm-idx="${idx}">${escHtml(it.label)}</button>`;
+    }).join("");
+    rowActionMenu.querySelectorAll("[data-rm-idx]").forEach(el => {
+      el.addEventListener("click", (e) => {
+        const item = items[Number(el.dataset.rmIdx)];
+        closeRowActionMenu();
+        if(item && typeof item.onClick === "function"){
+          e.preventDefault();
+          item.onClick();
+        }
+      });
+    });
+    rowActionMenu.classList.add("open");
+    const rect = btnEl.getBoundingClientRect();
+    const mw = rowActionMenu.offsetWidth || 160;
+    const mh = rowActionMenu.offsetHeight || 120;
+    const left = Math.max(10, Math.min(window.innerWidth - mw - 10, rect.right - mw));
+    const top = (rect.bottom + mh + 12 > window.innerHeight) ? Math.max(10, rect.top - mh - 6) : (rect.bottom + 6);
+    rowActionMenu.style.left = `${Math.round(left)}px`;
+    rowActionMenu.style.top = `${Math.round(top)}px`;
+  }
+  document.addEventListener("click", (e) => {
+    if(rowActionMenu.classList.contains("open") && !rowActionMenu.contains(e.target) && !e.target.closest(".row-more-btn")){
+      closeRowActionMenu();
+    }
+  });
+  const MORE_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>`;
+
   /* ---------- Knowledge Base & Deliverables Views ---------- */
   async function refreshKbDocs(){
     try{
@@ -3593,43 +3670,50 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         <td><b>${escHtml(d.filename)}</b>${warnTag}</td>
         <td><span class="chip-tag ${c.cls}">${c.name}</span></td>
         <td class="col-sub" style="color:var(--ink-3)">${d.page_count || 1} 页${sz ? ` · ${sz}` : ""}</td>
-        <td style="text-align:right;white-space:nowrap">
-          <button type="button" class="ghost-btn" style="height:27px;padding:0 9px;font-size:11.5px;margin-right:4px" data-read-doc="${escHtml(d.doc_id)}">阅读</button>
-          <button type="button" class="ghost-btn primary" style="height:27px;padding:0 9px;font-size:11.5px;margin-right:4px" data-ask-doc="${escHtml(d.filename)}" data-ask-id="${escHtml(d.doc_id)}">提问</button>
-          <button type="button" class="ghost-btn danger" style="height:27px;padding:0 8px;font-size:11.5px" data-del-doc="${escHtml(d.doc_id)}" data-del-name="${escHtml(d.filename)}">删除</button>
+        <td class="kb-col-ops">
+          <button type="button" class="row-more-btn" aria-label="更多操作" title="更多操作" data-kb-more="${escHtml(d.doc_id)}">${MORE_SVG}</button>
         </td>
       </tr>`;
     }).join("");
     tb.querySelectorAll("[data-row-doc]").forEach(tr => tr.addEventListener("click", (e) => {
-      if(e.target.closest("button")) return;
+      if(e.target.closest("button,a")) return;
       openRightPanel("doc", { docId: tr.dataset.rowDoc });
     }));
-    tb.querySelectorAll("[data-read-doc]").forEach(b => b.addEventListener("click", (e) => {
+    tb.querySelectorAll("[data-kb-more]").forEach(btn => btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      openRightPanel("doc", { docId: b.dataset.readDoc });
-    }));
-    tb.querySelectorAll("[data-ask-doc]").forEach(b => b.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openNewChat();
-      openRightPanel("doc", { docId: b.dataset.askId });
-      document.getElementById("cmdInput").value = `请精读《${b.dataset.askDoc}》，总结其中的核心要求与关键参数，并标注原文页码。`;
-      autoResizeInput(); syncSendButton();
-      document.getElementById("cmdInput").focus();
-    }));
-    tb.querySelectorAll("[data-del-doc]").forEach(b => b.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      const id = b.dataset.delDoc, name = b.dataset.delName;
-      if(!confirm(`确认从知识库永久删除《${name}》吗？`)) return;
-      const r = await fetch(`${API}/kb/documents/${encodeURIComponent(id)}`, { method: "DELETE" });
-      if(r.ok){
-        S.kbDocCache.delete(id);
-        if(S.activeDocId === id){ S.activeDocId = null; closeRightPanel(); }
-        await refreshKbDocs();
-        showToast(`已删除《${name}》`);
-      } else {
-        const err = await r.json().catch(() => ({}));
-        showToast(err.detail || "删除失败");
-      }
+      const doc = S.kbDocs.find(x => x.doc_id === btn.dataset.kbMore);
+      if(!doc) return;
+      openRowActionMenu(btn, [
+        {
+          label: "基于此文档提问",
+          onClick: () => {
+            openNewChat();
+            openRightPanel("doc", { docId: doc.doc_id });
+            document.getElementById("cmdInput").value = `请精读《${doc.filename}》，总结其中的核心要求与关键参数，并标注原文页码。`;
+            autoResizeInput(); syncSendButton();
+            document.getElementById("cmdInput").focus();
+          },
+        },
+        { label: "下载原件", href: `${API}/kb/file/${encodeURIComponent(doc.doc_id)}` },
+        { sep: true },
+        {
+          label: "删除文档",
+          danger: true,
+          onClick: async () => {
+            if(!confirm(`确认从知识库永久删除《${doc.filename}》吗？`)) return;
+            const r = await fetch(`${API}/kb/documents/${encodeURIComponent(doc.doc_id)}`, { method: "DELETE" });
+            if(r.ok){
+              S.kbDocCache.delete(doc.doc_id);
+              if(S.activeDocId === doc.doc_id){ S.activeDocId = null; closeRightPanel(); }
+              await refreshKbDocs();
+              showToast(`已删除《${doc.filename}》`);
+            } else {
+              const err = await r.json().catch(() => ({}));
+              showToast(err.detail || "删除失败");
+            }
+          },
+        },
+      ]);
     }));
   }
   document.querySelectorAll("#kbTabs .tp").forEach(b => b.addEventListener("click", () => {
@@ -3800,9 +3884,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         <td class="col-sub art-col-user" style="color:var(--ink-2);white-space:nowrap">${escHtml(item.created_by || "Agent")}</td>
         <td class="col-sub art-col-time" style="color:var(--ink-3);white-space:nowrap">${fmtTime(item.updated_at)}</td>
         <td class="art-col-ops">
-          <button type="button" class="ghost-btn" style="height:27px;padding:0 8px;font-size:11.5px;margin-right:4px" data-art-open="${escHtml(item.artifact_id)}" data-art-ver="${item.current_version}">预览</button>
-          ${item.download_url ? `<a class="ghost-btn" style="height:27px;padding:0 8px;font-size:11.5px;margin-right:4px" href="${escHtml(item.download_url)}" download>下载</a>` : ""}
-          <button type="button" class="ghost-btn danger" style="height:27px;padding:0 8px;font-size:11.5px" data-art-del="${escHtml(item.artifact_id)}" data-art-title="${escHtml(item.title)}">删除</button>
+          <button type="button" class="row-more-btn" aria-label="更多操作" title="更多操作" data-art-more="${escHtml(item.artifact_id)}">${MORE_SVG}</button>
         </td>
       </tr>`;
     }).join("");
@@ -3811,24 +3893,36 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       if(e.target.closest("button,a")) return;
       openRightPanel("artifact", { artifactId: tr.dataset.artRow, version: Number(tr.dataset.artVer) });
     }));
-    tb.querySelectorAll("[data-art-open]").forEach(b => b.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openRightPanel("artifact", { artifactId: b.dataset.artOpen, version: Number(b.dataset.artVer) });
-    }));
     tb.querySelectorAll("[data-jump-sess]").forEach(b => b.addEventListener("click", (e) => {
       e.stopPropagation();
       loadSession(b.dataset.jumpSess);
     }));
-    tb.querySelectorAll("[data-art-del]").forEach(b => b.addEventListener("click", async (e) => {
+    tb.querySelectorAll("[data-art-more]").forEach(btn => btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const aid = b.dataset.artDel, ttl = b.dataset.artTitle;
-      if(!confirm(`确认删除成果「${ttl}」及其全部历史版本吗？`)) return;
-      const dr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}`, { method: "DELETE" });
-      if(dr.ok){
-        if(S.activeArtifactId === aid) window.closeRightPanel();
-        showToast("已删除成果");
-        await refreshDeliverables();
+      const item = (S.artifacts || []).find(x => x.artifact_id === btn.dataset.artMore);
+      if(!item) return;
+      const menuItems = [];
+      if(item.session_id){
+        menuItems.push({ label: "查看来源对话", onClick: () => loadSession(item.session_id) });
       }
+      if(item.download_url){
+        menuItems.push({ label: `下载 ${item.version_label}`, href: item.download_url });
+      }
+      if(menuItems.length) menuItems.push({ sep: true });
+      menuItems.push({
+        label: "删除成果",
+        danger: true,
+        onClick: async () => {
+          if(!confirm(`确认删除成果「${item.title}」及其全部历史版本吗？`)) return;
+          const dr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(item.artifact_id)}`, { method: "DELETE" });
+          if(dr.ok){
+            if(S.activeArtifactId === item.artifact_id) window.closeRightPanel();
+            showToast("已删除成果");
+            await refreshDeliverables();
+          }
+        },
+      });
+      openRowActionMenu(btn, menuItems);
     }));
 
     const total = meta.total || rows.length;
@@ -5386,7 +5480,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 
   window.addEventListener("keydown", (e) => {
     if(e.key === "Escape"){
-      layerPop.classList.remove("open"); userPop.classList.remove("open"); closeSessionCostPop();
+      layerPop.classList.remove("open"); userPop.classList.remove("open"); closeSessionCostPop(); closeRowActionMenu();
       settingsModal.classList.remove("open"); uploadModal.classList.remove("open");
       projectModal.classList.remove("open"); adminUsersModal.classList.remove("open");
       changePwdModal.classList.remove("open"); resetUserPwdModal.classList.remove("open");
