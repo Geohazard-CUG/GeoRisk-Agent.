@@ -161,94 +161,88 @@ function decorateGeoRiskLoginHtml(html) {
 
   const geoStyle = `<style id="georisk-login-theme">
 :root{
-  --bg:#08100f;--bg2:#0e1a18;--surface:rgba(19,31,30,.92);--field:#0b1413;
-  --ink:#ebf3f1;--muted:#8fa9a3;--line:#273b38;--ctl:#8fa9a3;--ctl-hover:#d6ebe6;
-  --focus:#28b39f;--ring:rgba(40,179,159,.28);
-  --danger:#ff8f9c;--danger-bg:rgba(234,84,103,.14);--danger-ring:rgba(234,84,103,.32);
-  --btn:#28b39f;--btn-hover:#32c6b0;--btn-active:#1f9987;--btn-ink:#061412;
-  --shadow:0 20px 60px rgba(0,0,0,.55),0 0 0 1px rgba(40,179,159,.12);
+  --bg:#060A11;--bg2:#0B1220;--surface:rgba(10,15,24,.84);--field:rgba(15,23,42,.72);
+  --ink:#F8FAFC;--muted:#94A3B8;--line:rgba(255,255,255,.11);--ctl:#94A3B8;--ctl-hover:#F8FAFC;
+  --focus:#2DD4BF;--ring:rgba(45,212,191,.24);
+  --danger:#FDA4AF;--danger-bg:rgba(244,63,94,.14);--danger-ring:rgba(244,63,94,.32);
+  --btn:#0D9488;--btn-hover:#14B8A6;--btn-active:#0F766E;--btn-ink:#FFFFFF;
+  --shadow:0 28px 80px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.08) inset;
 }
 body{
   background:
-    radial-gradient(900px 520px at 18% 12%,rgba(20,99,90,.28),transparent 60%),
-    radial-gradient(760px 480px at 86% 85%,rgba(244,162,54,.11),transparent 60%),
-    repeating-radial-gradient(circle at 22% 78%,transparent 0 28px,rgba(40,179,159,.045) 28px 29px),
-    linear-gradient(160deg,#08100f 0%,#0d1917 55%,#091312 100%)!important;
-  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif!important;
+    radial-gradient(920px 540px at 14% 12%,rgba(45,212,191,.16),transparent 62%),
+    radial-gradient(760px 500px at 86% 86%,rgba(56,189,248,.13),transparent 60%),
+    repeating-radial-gradient(ellipse 140% 90% at 24% 82%,transparent 0 32px,rgba(45,212,191,.035) 32px 33px),
+    linear-gradient(155deg,#060A11 0%,#0A111D 52%,#060B12 100%)!important;
+  font-family:"PingFang SC",-apple-system,BlinkMacSystemFont,"SF Pro Display","Hiragino Sans GB",sans-serif!important;
   color:var(--ink)!important;
+  -webkit-font-smoothing:antialiased;
 }
 .card{
-  max-width:25.5rem!important;
-  padding:2rem 2rem 1.75rem!important;
-  border-radius:16px!important;
-  backdrop-filter:blur(14px);
-  border:1px solid #2b423e!important;
+  max-width:24.5rem!important;
+  padding:2.2rem 2.1rem 1.85rem!important;
+  border-radius:22px!important;
+  background:var(--surface)!important;
+  backdrop-filter:blur(24px) saturate(165%);
+  -webkit-backdrop-filter:blur(24px) saturate(165%);
+  border:1px solid rgba(255,255,255,.12)!important;
   box-shadow:var(--shadow)!important;
 }
-.head{border-bottom:1px solid #243835!important;padding-bottom:1.1rem!important}
-.gr-brand{display:flex;align-items:center;gap:12px}
-.gr-logo{
-  width:40px;height:40px;border-radius:11px;flex-shrink:0;
-  background:linear-gradient(135deg,#14635a,#1f8a7c);
+.head{border-bottom:1px solid rgba(255,255,255,.08)!important;padding-bottom:1.25rem!important;margin-bottom:1.2rem!important}
+.gr-brand{display:flex;align-items:center;gap:13px}
+.gr-orb{
+  width:40px;height:40px;border-radius:50%;flex-shrink:0;
+  background:radial-gradient(circle at 30% 30%,#5EEAD4,#0D9488 58%,#0369A1);
+  box-shadow:0 0 24px rgba(45,212,191,.48),0 0 0 1px rgba(255,255,255,.22) inset;
   display:flex;align-items:center;justify-content:center;
-  box-shadow:0 6px 18px rgba(20,99,90,.45);
+  font-weight:900;font-size:17px;color:#042F2E;letter-spacing:-.04em;
 }
-.gr-name{margin:0;font-size:20px;font-weight:750;letter-spacing:-.015em;color:#f1faf8;line-height:1.2}
-.gr-sub{margin:3px 0 0;font-size:12.5px;color:#8fa9a3}
-.gr-pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
-.gr-pills span{
-  font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;
-  background:rgba(40,179,159,.12);color:#8be4d6;border:1px solid rgba(40,179,159,.24);
-}
-.hint{color:#8fa9a3!important;font-size:12.5px!important}
-label{color:#c9ded9!important;font-size:12.5px!important;font-weight:600!important}
+.gr-name{margin:0;font-size:20px;font-weight:750;letter-spacing:-.02em;color:#F8FAFC;line-height:1.18}
+.gr-sub{margin:3px 0 0;font-size:12.5px;color:#94A3B8;letter-spacing:.01em}
+.hint{color:#94A3B8!important;font-size:12.5px!important;margin-bottom:1.1rem!important}
+label{color:#CBD5E1!important;font-size:12px!important;font-weight:600!important;letter-spacing:.02em}
 input[type=text],input[type=password]{
-  background:#0a1312!important;border:1px solid #2c433f!important;color:#eef6f4!important;
-  border-radius:9px!important;height:42px!important;
+  background:rgba(15,23,42,.72)!important;border:1px solid rgba(255,255,255,.13)!important;color:#F8FAFC!important;
+  border-radius:12px!important;height:44px!important;font-size:14px!important;
+  transition:border-color .18s,box-shadow .18s;
 }
 input[type=text]:focus,input[type=password]:focus{
-  border-color:#28b39f!important;box-shadow:0 0 0 3px rgba(40,179,159,.2)!important;
+  border-color:#2DD4BF!important;box-shadow:0 0 0 3px rgba(45,212,191,.20)!important;
 }
 button[type=submit]{
-  height:42px!important;border-radius:9px!important;font-weight:700!important;font-size:14px!important;
-  background:linear-gradient(135deg,#28b39f,#1d9685)!important;color:#051412!important;
-  border:0!important;margin-top:1.25rem!important;letter-spacing:.02em;
+  height:44px!important;border-radius:12px!important;font-weight:700!important;font-size:14px!important;
+  background:linear-gradient(135deg,#14B8A6,#0284C7)!important;color:#FFFFFF!important;
+  border:0!important;margin-top:1.35rem!important;letter-spacing:.02em;
+  box-shadow:0 10px 28px rgba(20,184,166,.28)!important;
+  transition:transform .14s,filter .14s;
 }
-button[type=submit]:hover{filter:brightness(1.07)}
-.meta{border-top:1px solid #223532!important;padding-top:12px!important;margin-top:18px!important;color:#6f8a84!important}
-.meta a{color:#7fa39c!important}
+button[type=submit]:hover{filter:brightness(1.08);transform:translateY(-1px)}
+.meta{border-top:1px solid rgba(255,255,255,.08)!important;padding-top:13px!important;margin-top:20px!important;color:#64748B!important;font-size:11.5px!important}
+.meta a{color:#94A3B8!important}
 </style>`;
 
   const geoHead = `<div class="head">
   <div class="gr-brand">
-    <div class="gr-logo" aria-hidden="true">
-      <svg width="24" height="24" viewBox="0 0 28 28" fill="none">
-        <path d="M4 21L10.8 10L15.4 16.5L18.6 12.5L24 21H4Z" fill="#e6f5f2"/>
-        <circle cx="20" cy="8" r="2.6" fill="#f4a236"/>
-      </svg>
-    </div>
+    <div class="gr-orb" aria-hidden="true">G</div>
     <div>
       <h1 class="gr-name">GeoRisk-Agent</h1>
-      <p class="gr-sub">地质灾害风险评估空间智能体</p>
+      <p class="gr-sub">空间地质灾害风险评估智能体</p>
     </div>
-  </div>
-  <div class="gr-pills">
-    <span>知识问答</span><span>空间统计</span><span>风险评价</span><span>InSAR 滑坡识别</span>
   </div>
 </div>`;
 
   let out = html
-    .replace(/<title>[^<]*<\/title>/i, "<title>登录 · GeoRisk-Agent 地质灾害风险评估空间智能体</title>")
+    .replace(/<title>[^<]*<\/title>/i, "<title>登录 · GeoRisk-Agent 空间地质灾害智能体</title>")
     .replace("</head>", `${geoStyle}\n</head>`)
     .replace(/<div class="head">[\s\S]*?<\/div>/, geoHead)
-    .replace(/<a href="https:\/\/github\.com\/TecFancy\/dsh-auth-gate"[^>]*>[^<]*<\/a>/, "<span>GeoRisk-Agent v0.1 · 安全工作台</span>")
-    .replace(/Use the credentials issued by this instance&#39;s owner\.|使用本实例所有者签发的凭据。/g, "请使用团队分配的 GeoRisk-Agent 账号密码登录。")
+    .replace(/<a href="https:\/\/github\.com\/TecFancy\/dsh-auth-gate"[^>]*>[^<]*<\/a>/, "<span>GeoRisk-Agent · Spatial Intelligence</span>")
+    .replace(/Use the credentials issued by this instance&#39;s owner\.|使用本实例所有者签发的凭据。/g, "请使用团队账号登录空间工作台。")
     .replace(/<label for="username">Username<\/label>/g, '<label for="username">账号</label>')
-    .replace(/placeholder="Enter your username"/g, 'placeholder="输入用户名（如 yusong / chao）"')
+    .replace(/placeholder="Enter your username"/g, 'placeholder="输入账号"')
     .replace(/<label for="password">Password<\/label>/g, '<label for="password">密码</label>')
-    .replace(/placeholder="Enter your password"/g, 'placeholder="输入登录密码"')
-    .replace(/<button type="submit">(?:Continue|继续)<\/button>/g, '<button type="submit">登录进入空间工作台</button>')
-    .replace(/Signing in\.\.\./g, "正在验证登录…");
+    .replace(/placeholder="Enter your password"/g, 'placeholder="输入密码"')
+    .replace(/<button type="submit">(?:Continue|继续)<\/button>/g, '<button type="submit">进入空间工作台</button>')
+    .replace(/Signing in\.\.\./g, "正在验证…");
 
   return out;
 }

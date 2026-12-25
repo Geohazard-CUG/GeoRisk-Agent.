@@ -22,12 +22,13 @@ from landslide_ai_agent.report_document import generate_docx_report
 from landslide_ai_agent.workflow import run_analysis_workflow
 
 # Five-level susceptibility color ramp (RGBA): very_low -> very_high
+# Balanced translucency so real satellite topography remains crisp beneath overlays.
 SUSCEPTIBILITY_RGBA = {
-    1: (46, 139, 87, 175),    # 极低易发 - 深绿
-    2: (146, 208, 80, 180),   # 低易发 - 浅绿
-    3: (255, 217, 102, 190),  # 中易发 - 黄色
-    4: (244, 140, 48, 205),   # 高易发 - 橙色
-    5: (204, 41, 54, 220),    # 极高易发 - 深红
+    1: (16, 185, 129, 64),    # 极低易发 - 透翡翠绿
+    2: (52, 211, 153, 96),    # 低易发 - 柔青绿
+    3: (250, 204, 21, 148),   # 中易发 - 琥珀黄
+    4: (249, 115, 22, 188),   # 高易发 - 亮橙红
+    5: (244, 63, 94, 222),    # 极高易发 - 绯红
 }
 
 
@@ -37,7 +38,7 @@ def render_raster_to_overlay_png(
     *,
     mode: str = "susceptibility",
 ) -> dict[str, Any]:
-    """Render a GeoTIFF into a transparent RGBA PNG + WGS84 bounds for Web map overlay."""
+    """Render a GeoTIFF into a smooth transparent RGBA PNG + WGS84 bounds for Web map overlay."""
     out_png.parent.mkdir(parents=True, exist_ok=True)
     with rasterio.open(raster_path) as src:
         band = src.read(1).astype(np.float64)
@@ -55,51 +56,56 @@ def render_raster_to_overlay_png(
                 mask = valid & (cls_arr == code)
                 rgba[mask] = color
             legend = [
-                {"code": 1, "label": "极低易发", "color": "#2e8b57"},
-                {"code": 2, "label": "低易发", "color": "#92d050"},
-                {"code": 3, "label": "中易发", "color": "#ffd966"},
-                {"code": 4, "label": "高易发", "color": "#f48c30"},
-                {"code": 5, "label": "极高易发", "color": "#cc2936"},
+                {"code": 1, "label": "极低易发", "color": "#10b981"},
+                {"code": 2, "label": "低易发", "color": "#34d399"},
+                {"code": 3, "label": "中易发", "color": "#facc15"},
+                {"code": 4, "label": "高易发", "color": "#f97316"},
+                {"code": 5, "label": "极高易发", "color": "#f43f5e"},
             ]
         elif mode == "insar":
-            # Diverging palette: red = subsidence (negative LOS), green = stable, blue = uplift
+            # Diverging palette: vivid crimson-orange subsidence, near-clear stable, sky uplift
             v = np.clip(band / 45.0, -1.0, 1.0)
-            neg = valid & (v < -0.15)
-            pos = valid & (v > 0.15)
+            neg = valid & (v < -0.18)
+            pos = valid & (v > 0.18)
             stable = valid & (~neg) & (~pos)
-            rgba[stable] = (46, 160, 110, 70)
-            intensity_neg = np.clip((-v[neg] - 0.15) / 0.85, 0.0, 1.0)
-            rgba[neg, 0] = (210 + 45 * intensity_neg).astype(np.uint8)
-            rgba[neg, 1] = (150 - 125 * intensity_neg).astype(np.uint8)
-            rgba[neg, 2] = (40 - 25 * intensity_neg).astype(np.uint8)
-            rgba[neg, 3] = (155 + 85 * intensity_neg).astype(np.uint8)
-            intensity_pos = np.clip((v[pos] - 0.15) / 0.85, 0.0, 1.0)
-            rgba[pos, 0] = 40
-            rgba[pos, 1] = (130 + 60 * intensity_pos).astype(np.uint8)
-            rgba[pos, 2] = 220
-            rgba[pos, 3] = (140 + 70 * intensity_pos).astype(np.uint8)
+            rgba[stable] = (45, 212, 191, 18)
+            intensity_neg = np.clip((-v[neg] - 0.18) / 0.82, 0.0, 1.0)
+            rgba[neg, 0] = (245 + 10 * intensity_neg).astype(np.uint8)
+            rgba[neg, 1] = (158 - 118 * intensity_neg).astype(np.uint8)
+            rgba[neg, 2] = (42 + 48 * intensity_neg).astype(np.uint8)
+            rgba[neg, 3] = (135 + 105 * intensity_neg).astype(np.uint8)
+            intensity_pos = np.clip((v[pos] - 0.18) / 0.82, 0.0, 1.0)
+            rgba[pos, 0] = 56
+            rgba[pos, 1] = (175 + 40 * intensity_pos).astype(np.uint8)
+            rgba[pos, 2] = 248
+            rgba[pos, 3] = (110 + 95 * intensity_pos).astype(np.uint8)
             legend = [
-                {"label": "强烈沉降 (< -30 mm/yr)", "color": "#e6241f"},
-                {"label": "中度形变 (-15 ~ -30 mm/yr)", "color": "#f08a24"},
-                {"label": "基本稳定 (-10 ~ +10 mm/yr)", "color": "#2ea06e"},
-                {"label": "抬升 (> +15 mm/yr)", "color": "#2892dc"},
+                {"label": "强沉降 (<-30 mm/yr)", "color": "#f43f5e"},
+                {"label": "中形变 (-15~-30)", "color": "#f97316"},
+                {"label": "基本稳定", "color": "#2dd4bf"},
+                {"label": "抬升 (>+15 mm/yr)", "color": "#38bdf8"},
             ]
         else:
             # Continuous terrain / slope ramp
             vmin = float(np.nanpercentile(band[valid], 2)) if np.any(valid) else 0.0
             vmax = float(np.nanpercentile(band[valid], 98)) if np.any(valid) else 1.0
             norm = np.clip((band - vmin) / max(vmax - vmin, 1e-6), 0.0, 1.0)
-            rgba[valid, 0] = (34 + 196 * norm[valid]).astype(np.uint8)
-            rgba[valid, 1] = (112 + 80 * (1.0 - np.abs(norm[valid] - 0.5) * 2.0)).astype(np.uint8)
-            rgba[valid, 2] = (92 - 60 * norm[valid]).astype(np.uint8)
-            rgba[valid, 3] = 175
+            rgba[valid, 0] = (20 + 228 * norm[valid]).astype(np.uint8)
+            rgba[valid, 1] = (184 - 90 * np.abs(norm[valid] - 0.45) * 2.0).clip(40, 220).astype(np.uint8)
+            rgba[valid, 2] = (166 - 130 * norm[valid]).clip(20, 210).astype(np.uint8)
+            rgba[valid, 3] = (95 + 95 * norm[valid]).astype(np.uint8)
             legend = [
-                {"label": f"低值 ({vmin:.1f})", "color": "#22705c"},
-                {"label": f"中值 ({(vmin + vmax)/2:.1f})", "color": "#84c05c"},
-                {"label": f"高值 ({vmax:.1f})", "color": "#e67020"},
+                {"label": f"低值 ({vmin:.1f})", "color": "#14b8a6"},
+                {"label": f"中值 ({(vmin + vmax)/2:.1f})", "color": "#facc15"},
+                {"label": f"高值 ({vmax:.1f})", "color": "#f97316"},
             ]
 
-        Image.fromarray(rgba, mode="RGBA").save(out_png)
+        img = Image.fromarray(rgba, mode="RGBA")
+        # Smooth bicubic upsample for coarse visualization rasters (keeps source GeoTIFF exact)
+        if max(w, h) < 480:
+            scale = min(4, max(2, 560 // max(w, h)))
+            img = img.resize((w * scale, h * scale), resample=Image.Resampling.BICUBIC)
+        img.save(out_png)
         b = src.bounds
         wgs = (
             transform_bounds(src.crs, "EPSG:4326", b.left, b.bottom, b.right, b.top)
