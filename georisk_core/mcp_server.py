@@ -403,6 +403,77 @@ def artifact_read(
     return _dump(out)
 
 
+@mcp.tool()
+def media_analyze_attachment(
+    file_path: str,
+    question: str = "请结合地质灾害与工程地质专业视角，描述并分析图像中的地形地貌、裂缝/滑塌变形迹象、威胁对象与防治建议。",
+) -> str:
+    """使用视觉多模态模型（VLM）分析用户在对话中上传的照片或视频关键帧。若未配置 VLM API Key，会明确返回状态提示。"""
+    import base64
+    import os
+    import urllib.request
+    from pathlib import Path
+
+    fp = Path(file_path).expanduser().resolve()
+    if not fp.is_file():
+        return _dump({"ok": False, "error": f"附件文件不存在：{file_path}"})
+    # Restrict reads to GeoRisk data root for safety
+    data_root = _settings.data_root.resolve()
+    if not str(fp).startswith(str(data_root)):
+        return _dump({"ok": False, "error": "仅允许分析当前工作区上传的媒体附件"})
+
+    vlm_key = os.environ.get("VLM_API_KEY") or _settings.vlm_api_key
+    vlm_base = (os.environ.get("VLM_BASE_URL") or _settings.vlm_base_url or "https://dashscope.aliyuncs.com/compatible-mode/v1").rstrip("/")
+    vlm_model = os.environ.get("VLM_MODEL") or _settings.vlm_model or "qwen-vl-max"
+
+    dim_info: dict[str, Any] = {"filename": fp.name, "size_bytes": fp.stat().st_size}
+    try:
+        from PIL import Image
+        with Image.open(fp) as im:
+            dim_info["width"], dim_info["height"] = im.size
+            dim_info["format"] = im.format
+    except Exception:
+        pass
+
+    if not vlm_key:
+        return _dump({
+            "ok": False,
+            "mode": "no_vlm_configured",
+            "media": dim_info,
+            "message": "当前系统未配置外部视觉多模态模型（VLM API Key），无法直接看图/看视频帧。请管理员在左下角「模型与视觉配置」中填写 VLM API Key 与接口地址后重试。",
+        })
+
+    ext = fp.suffix.lower()
+    mime = "image/png" if ext == ".png" else "image/webp" if ext == ".webp" else "image/jpeg"
+    b64 = base64.b64encode(fp.read_bytes()).decode("ascii")
+    payload = {
+        "model": vlm_model,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": question},
+                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+                ],
+            }
+        ],
+        "max_tokens": 1200,
+    }
+    req = urllib.request.Request(
+        f"{vlm_base}/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {vlm_key}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        ans = ((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        return _dump({"ok": True, "mode": "vlm", "model": vlm_model, "media": dim_info, "analysis": ans})
+    except Exception as exc:
+        return _dump({"ok": False, "mode": "vlm_error", "media": dim_info, "error": str(exc)})
+
+
 def main() -> None:
     mcp.run(transport="stdio")
 

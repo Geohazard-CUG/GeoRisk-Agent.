@@ -724,14 +724,18 @@ export async function apply(ctx, config = {}) {
       if (t === "user/message") {
         if (ed.synthetic || ed.internal || ed.source === "system") continue;
         if (ed.source && typeof ed.source === "object" && ed.source.kind && ed.source.kind !== "user") continue;
+        const cleanText = (s) =>
+          s
+            .replace(/^\[\[GEORISK_PROJECT:[^\]]+\]\]\s*/g, "")
+            .replace(/\n?\[\[GEORISK_ATT_CTX_START\]\][\s\S]*?\[\[GEORISK_ATT_CTX_END\]\]\s*/g, "");
         const cleanContent = Array.isArray(ed.content)
           ? ed.content.map((b) =>
               b && b.type === "text" && typeof b.text === "string"
-                ? { ...b, text: b.text.replace(/^\[\[GEORISK_PROJECT:[^\]]+\]\]\s*/g, "") }
+                ? { ...b, text: cleanText(b.text) }
                 : b
             )
           : typeof ed.content === "string"
-          ? ed.content.replace(/^\[\[GEORISK_PROJECT:[^\]]+\]\]\s*/g, "")
+          ? cleanText(ed.content)
           : ed.content;
         out.push({ type: t, data: { content: cleanContent, source: ed.source } });
       } else if (t === "tool/call") {
@@ -1590,8 +1594,9 @@ export async function apply(ctx, config = {}) {
               }
               const body = await readBodyJson(req);
               const rawText = String(body.text || "").trim();
-              if (!rawText) {
-                sendJson(res, 400, { error: "empty_prompt", message: "请输入分析问题或指令" });
+              const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 8) : [];
+              if (!rawText && !attachments.length) {
+                sendJson(res, 400, { error: "empty_prompt", message: "请输入分析问题或上传附件" });
                 return;
               }
               // Hard budget enforcement gate when enabled by admin
@@ -1649,9 +1654,41 @@ export async function apply(ctx, config = {}) {
               } catch {
                 // ignore best-effort context sync
               }
-              const text = projectId
-                ? `[[GEORISK_PROJECT:${projectId}|${projectName}]]\n${rawText}`
-                : rawText;
+              const userPromptText = rawText || "请分析我上传的附件。";
+              let attMarker = "";
+              let attAgentCtx = "";
+              if (attachments.length) {
+                const displayAtts = attachments.map((a) => ({
+                  filename: a.filename,
+                  kind: a.kind,
+                  mime_type: a.mime_type,
+                  size_bytes: a.size_bytes,
+                  url: a.url,
+                  poster_url: a.poster_url || "",
+                }));
+                attMarker = `[[GEORISK_ATTS:${JSON.stringify(displayAtts)}]]\n`;
+                const ctxLines = ["[[GEORISK_ATT_CTX_START]]", "用户本次随消息上传了以下附件："];
+                for (const a of attachments) {
+                  const kbSz = Math.max(1, Math.round((Number(a.size_bytes) || 0) / 1024));
+                  ctxLines.push(`- 文件名：${a.filename}（类型：${a.kind}，${kbSz} KB，本地路径：${a.local_path || "未知"}）`);
+                  if (a.kind === "image" && a.local_path) {
+                    ctxLines.push(`  说明：这是用户上传的照片，如需看图请调用 mcp__georisk__media_analyze_attachment(file_path="${a.local_path}")。`);
+                  } else if (a.kind === "video") {
+                    const kfs = Array.isArray(a.keyframes) ? a.keyframes : [];
+                    if (kfs.length) {
+                      ctxLines.push(`  已提取视频关键帧（可用 media_analyze_attachment 逐帧看图）：${kfs.map((k) => k.local_path).join(", ")}`);
+                    } else {
+                      ctxLines.push(`  说明：这是视频文件（未能提取关键帧）。`);
+                    }
+                  } else if (a.extracted_text) {
+                    ctxLines.push(`  文档内容摘录：\n${String(a.extracted_text).slice(0, 8000)}`);
+                  }
+                }
+                ctxLines.push("[[GEORISK_ATT_CTX_END]]");
+                attAgentCtx = `\n\n${ctxLines.join("\n")}`;
+              }
+              const prefix = projectId ? `[[GEORISK_PROJECT:${projectId}|${projectName}]]\n` : "";
+              const text = `${prefix}${attMarker}${userPromptText}${attAgentCtx}`;
               const reqId = `gr_${crypto.randomUUID()}`;
               const receipt = await ctx.sessionController.prompt(
                 {

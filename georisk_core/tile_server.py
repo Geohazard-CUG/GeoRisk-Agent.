@@ -878,6 +878,164 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         )
 
+    @app.post("/api/projects/{project_id}/chat-attachments")
+    async def upload_chat_attachment(
+        project_id: str,
+        request: Request,
+        filename: str = Query(..., min_length=1),
+        mime_type: str = Query(default=""),
+    ) -> dict[str, Any]:
+        import csv as _csv
+        import io as _io
+        import mimetypes
+        import re as _re
+        import subprocess
+        import uuid as _uuid
+
+        raw = await request.body()
+        if not raw:
+            raise HTTPException(status_code=400, detail="上传文件为空")
+        if len(raw) > 50 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="单个附件不能超过 50 MB")
+
+        pdir = store.project_dir(project_id)
+        up_dir = pdir / "outputs" / "chat_uploads"
+        up_dir.mkdir(parents=True, exist_ok=True)
+
+        orig_name = Path(filename).name.strip()
+        clean_name = _re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", orig_name).strip(" .") or "attachment.bin"
+        ext = Path(clean_name).suffix.lower()
+        att_id = f"att_{_uuid.uuid4().hex[:10]}"
+        stored_name = f"{att_id}_{clean_name}"
+        dest = up_dir / stored_name
+        dest.write_bytes(raw)
+
+        mt = (mime_type or "").strip() or (mimetypes.guess_type(clean_name)[0] or "application/octet-stream")
+        kind = "file"
+        if ext in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"} or mt.startswith("image/"):
+            kind = "image"
+        elif ext in {".mp4", ".mov", ".webm", ".mkv", ".m4v"} or mt.startswith("video/"):
+            kind = "video"
+
+        url = f"/georisk/api/projects/{project_id}/chat-attachments/{stored_name}"
+        meta: dict[str, Any] = {
+            "attachment_id": att_id,
+            "filename": orig_name,
+            "stored_name": stored_name,
+            "kind": kind,
+            "mime_type": mt,
+            "size_bytes": len(raw),
+            "url": url,
+            "local_path": str(dest),
+            "extracted_text": "",
+            "keyframes": [],
+        }
+
+        if kind == "image":
+            try:
+                from PIL import Image
+                with Image.open(dest) as im:
+                    meta["width"], meta["height"] = im.size
+            except Exception:
+                pass
+        elif kind == "video":
+            ffmpeg_bin = shutil.which("ffmpeg")
+            if ffmpeg_bin:
+                kf_pattern = up_dir / f"{att_id}_frame_%02d.jpg"
+                try:
+                    subprocess.run(
+                        [
+                            ffmpeg_bin, "-y", "-i", str(dest),
+                            "-vf", "fps=1/5,scale='min(960,iw)':-2",
+                            "-frames:v", "3", "-q:v", "4", str(kf_pattern),
+                        ],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=12,
+                        check=False,
+                    )
+                    frames = sorted(up_dir.glob(f"{att_id}_frame_*.jpg"))
+                    if not frames:
+                        single_kf = up_dir / f"{att_id}_frame_01.jpg"
+                        subprocess.run(
+                            [ffmpeg_bin, "-y", "-i", str(dest), "-frames:v", "1", "-q:v", "4", str(single_kf)],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=10,
+                            check=False,
+                        )
+                        frames = [single_kf] if single_kf.is_file() else []
+                    meta["keyframes"] = [
+                        {
+                            "filename": f.name,
+                            "local_path": str(f),
+                            "url": f"/georisk/api/projects/{project_id}/chat-attachments/{f.name}",
+                        }
+                        for f in frames
+                    ]
+                    if frames:
+                        meta["poster_url"] = meta["keyframes"][0]["url"]
+                except Exception:
+                    pass
+        else:
+            # Extract concise text/summary for document files so LLM can inspect immediately
+            try:
+                if ext in {".md", ".markdown", ".txt", ".json", ".geojson"}:
+                    meta["extracted_text"] = dest.read_text(encoding="utf-8", errors="replace")[:12000]
+                elif ext == ".csv":
+                    txt = dest.read_text(encoding="utf-8", errors="replace")
+                    rows = [", ".join(r) for _, r in zip(range(80), _csv.reader(_io.StringIO(txt)))]
+                    meta["extracted_text"] = "\n".join(rows)[:12000]
+                elif ext == ".docx":
+                    blocks = parse_docx_blocks(dest)
+                    lines = []
+                    for b in blocks[:80]:
+                        if b.get("type") == "table":
+                            lines.extend(" | ".join(r) for r in (b.get("rows") or [])[:25])
+                        elif b.get("text"):
+                            lines.append(b["text"])
+                    meta["extracted_text"] = "\n".join(lines)[:12000]
+                elif ext == ".pdf":
+                    from pypdf import PdfReader
+                    reader = PdfReader(str(dest))
+                    pages_txt = []
+                    for idx, pg in enumerate(reader.pages[:15]):
+                        t = (pg.extract_text() or "").strip()
+                        if t:
+                            pages_txt.append(f"[第 {idx + 1} 页]\n{t}")
+                    meta["page_count"] = len(reader.pages)
+                    meta["extracted_text"] = "\n\n".join(pages_txt)[:12000]
+                elif ext in {".xlsx", ".xls"}:
+                    import openpyxl
+                    wb = openpyxl.load_workbook(dest, read_only=True, data_only=True)
+                    parts = []
+                    for sname in wb.sheetnames[:4]:
+                        ws = wb[sname]
+                        parts.append(f"[工作表: {sname}]")
+                        for idx, row in enumerate(ws.iter_rows(values_only=True)):
+                            parts.append(" | ".join("" if v is None else str(v) for v in row))
+                            if idx >= 40:
+                                break
+                    wb.close()
+                    meta["extracted_text"] = "\n".join(parts)[:12000]
+            except Exception:
+                pass
+
+        return {"ok": True, "attachment": meta}
+
+    @app.get("/api/projects/{project_id}/chat-attachments/{filename}")
+    def get_chat_attachment(project_id: str, filename: str) -> FileResponse:
+        import mimetypes
+        if "/" in filename or "\\" in filename or ".." in filename:
+            raise HTTPException(status_code=400, detail="非法文件名")
+        pdir = store.project_dir(project_id)
+        fp = (pdir / "outputs" / "chat_uploads" / filename).resolve()
+        root = (pdir / "outputs" / "chat_uploads").resolve()
+        if not str(fp).startswith(str(root)) or not fp.is_file():
+            raise HTTPException(status_code=404, detail="附件不存在")
+        mt = mimetypes.guess_type(fp.name)[0] or "application/octet-stream"
+        return FileResponse(fp, media_type=mt, headers={"Cache-Control": "private, max-age=86400"})
+
     return app
 
 
