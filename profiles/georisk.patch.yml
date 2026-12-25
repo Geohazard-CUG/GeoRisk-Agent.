@@ -1,7 +1,18 @@
 # GeoRisk-Agent v0.1.0 overlay patch for DeepSeek Harness (dsh 0.2.1-rc.5)
 # Loaded via: dsh --profile georisk --patch ./profiles/georisk.patch.yml
 
-# 1. Customize Agent persona to GeoRisk-Agent
+# 1. Configure dsh-auth-gate (multi-user password login, HTTPS behind Cloudflare Tunnel)
+- id: dsh-auth-gate
+  config:
+    mode: password
+    totp: optional
+    sessionTtl: 604800
+    cookieSecure: !!js process.env.GEORISK_COOKIE_SECURE !== 'false'
+    publicHost: !!js process.env.GEORISK_PUBLIC_URL || 'https://georisk.collect-stone.com'
+    clientIpHeader: cf-connecting-ip
+    telemetry: false
+
+# 2. Customize top-level persona fallback to GeoRisk-Agent
 - id: system-prompt
   config:
     personaPrefix: >-
@@ -10,18 +21,99 @@
       M3 区域滑坡易发性评价与 Word 报告生成、M4 InSAR+光学滑坡识别与人工复核），
       全部通过 mcp__georisk__* 工具实算完成。严禁编造规范条款或估算空间统计/模型精度数值。
 
-# 2. Disable official DeepSeek brand slots so dsh-plugin-georisk white-labels the UI
+# 3. Disable official DeepSeek brand slots so dsh-plugin-georisk white-labels the UI
 - id: ui-brand-official
   disabled: true
 
-# 3. Mount custom GeoRisk-Agent domain skills into dsh-skill-filesystem
+# 4. Security lockdown for shared / public deployment on Mac mini:
+#    Disable host shell terminal, arbitrary file write presets, and runtime plugin mutators.
+- id: terminal-controller
+  disabled: true
+- id: ui-sidebar-terminal
+  disabled: true
+- id: cordis-host-runner
+  disabled: true
+- id: plugin-manager
+  disabled: true
+- id: tool-plugin-manager
+  disabled: true
+- id: preset-standard
+  disabled: true
+- id: preset-ptc
+  disabled: true
+- id: preset-minimal
+  disabled: true
+- id: preset-cordis
+  disabled: true
+
+# 5. Set default agent preset to our locked-down GeoRisk preset
+- id: agent-preset-registry
+  config:
+    default: georisk
+
+# 6. Mount custom GeoRisk-Agent domain skills into host skill-filesystem
 - id: skill-filesystem
   config:
+    includeDefaultRoots: false
     customSkillDirs:
       - /Users/z333d/projects/GeoRisk-Agent/dsh-plugin-georisk/skills
 
-# 4. Insert new GeoRisk MCP server and dual-face Cordis plugin rows
+# 7. Insert locked-down GeoRisk preset + GeoRisk MCP Server + Dual-face GIS plugin
 - insert:
+    - id: preset-georisk
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: georisk
+        name: GeoRisk-Agent
+        description: 地质灾害风险评估安全沙箱模式（禁用宿主机 Shell 与任意文件写入，仅开放地灾四大模块 MCP 工具与文档预览）
+        order: 0
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                你是 GeoRisk-Agent（地质灾害风险评估智能体），基于 {{model}} 模型运行。
+                你只执行地质灾害知识问答、多 GIS 联合空间统计、区域风险评价与 Word 报告生成、
+                以及 InSAR+光学滑坡识别与复核任务；所有定量指标均须调用 mcp__georisk__* 工具实算，
+                回答规范问题须通过 kb_list/kb_ls/kb_search/kb_read 核对原文并附出处。
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+            config:
+              includeDefaultRoots: false
+              customSkillDirs:
+                - /Users/z333d/projects/GeoRisk-Agent/dsh-plugin-georisk/skills
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+
     - id: mcp-georisk
       name: '@deepseek-ai/dsh-mcp-client'
       config:
