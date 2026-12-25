@@ -399,7 +399,9 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   font-size:11.5px;color:var(--ink-3);margin-bottom:10px;cursor:default;
 }
 .step-trace.err{background:var(--rose-bg);border-color:rgba(225,29,72,.3);color:var(--rose)}
-.bubble h1,.bubble h2,.bubble h3{font-size:14.2px;font-weight:700;margin:10px 0 5px;color:var(--ink)}
+.bubble h1{font-size:16.8px;font-weight:750;line-height:1.4;margin:14px 0 7px;color:var(--ink)}
+.bubble h2{font-size:15.2px;font-weight:700;line-height:1.45;margin:12px 0 6px;color:var(--ink)}
+.bubble h3{font-size:14px;font-weight:700;line-height:1.45;margin:10px 0 5px;color:var(--ink)}
 .bubble h1:first-child,.bubble h2:first-child,.bubble h3:first-child{margin-top:0}
 .bubble p{margin-bottom:7px;color:var(--ink-2)}
 .bubble p:last-child{margin-bottom:0}
@@ -882,6 +884,46 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .docx-flow td,.docx-flow th{border:1px solid #E2E8F0;padding:6px 9px}
 .docx-flow img{max-width:100%!important;height:auto!important}
 .xlsx-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.doc-crumb{
+  display:flex;align-items:center;gap:7px;flex-wrap:wrap;
+  font-size:12px;color:var(--ink-3);margin-bottom:14px;padding-bottom:10px;
+  border-bottom:1px solid var(--border-soft);
+}
+.doc-crumb b{color:var(--ink-2);font-weight:600;word-break:break-all}
+.doc-prose{font-size:14.5px;line-height:1.82;color:var(--ink-2);word-break:break-word}
+.doc-prose h1{
+  font-size:21px;font-weight:780;line-height:1.38;letter-spacing:-.02em;color:var(--ink);
+  margin:0 0 16px;padding-bottom:10px;border-bottom:1px solid var(--border-soft);
+}
+.doc-prose h2{
+  font-size:17px;font-weight:730;line-height:1.42;letter-spacing:-.015em;color:var(--ink);
+  margin:22px 0 10px;
+}
+.doc-prose h3{font-size:15px;font-weight:700;line-height:1.45;color:var(--ink);margin:16px 0 8px}
+.doc-prose h4{font-size:14px;font-weight:700;color:var(--ink);margin:14px 0 6px}
+.doc-prose p{margin:0 0 12px;color:var(--ink-2)}
+.doc-prose ul,.doc-prose ol{padding-left:22px;margin:0 0 14px}
+.doc-prose li{margin:6px 0;color:var(--ink-2)}
+.doc-prose li > p{margin-bottom:6px}
+.doc-prose b,.doc-prose strong{color:var(--ink);font-weight:680}
+.doc-prose blockquote{
+  margin:14px 0;padding:10px 15px;border-left:3.5px solid var(--accent);
+  background:var(--bg-soft);border-radius:0 10px 10px 0;color:var(--ink-2);
+}
+.doc-prose blockquote p:last-child{margin-bottom:0}
+.doc-prose code{font:12.4px var(--mono);background:var(--code-bg);padding:2px 6px;border-radius:5px;color:var(--accent-ink)}
+.doc-prose pre{
+  background:var(--pre-bg);border:1px solid var(--border-soft);padding:14px 16px;
+  border-radius:10px;overflow-x:auto;margin:14px 0;font:12.4px/1.6 var(--mono);
+}
+.doc-prose pre code{background:transparent;padding:0;color:inherit}
+.doc-prose table{
+  width:100%;border-collapse:collapse;margin:16px 0;font-size:13px;
+  display:block;max-width:100%;overflow-x:auto;
+}
+.doc-prose th,.doc-prose td{border:1px solid var(--border);padding:8px 12px;text-align:left;vertical-align:top}
+.doc-prose th{background:var(--bg-soft);font-weight:680;color:var(--ink)}
+.doc-prose hr{border:0;border-top:1px solid var(--border-soft);margin:20px 0}
 .md-prose ul,.md-prose ol{padding-left:20px;margin:6px 0}
 .md-prose li{margin:3px 0}
 .md-prose blockquote{
@@ -3205,28 +3247,27 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       const metaText = `${cat.name} · ${sizeStr}${d.page_count > 1 ? ` · ${d.page_count} 页` : ""}`;
       const dlUrl = d.download_url || `${API}/kb/file/${encodeURIComponent(docId)}`;
 
+      const showAskBtn = S.nav !== "chat";
+      const actionBtnsHtml = `${showAskBtn ? `<button type="button" class="ghost-btn primary" style="height:28px;padding:0 10px;font-size:12px" id="btnAskFromReader" title="基于此文档发起对话提问">提问</button>` : ""}
+         <a class="ghost-btn" style="height:28px;padding:0 10px;font-size:12px" href="${escHtml(dlUrl)}" download>下载</a>`;
+
       const merged = setSinglePanelHeader(
         `<div class="panel-doc-title" title="${escHtml(fname)}（${escHtml(metaText)}）">
           <b>${escHtml(fname)}</b>
           <span class="ver-badge">${escHtml(fmtTag)}</span>
         </div>`,
-        `<button type="button" class="ghost-btn primary" style="height:28px;padding:0 10px;font-size:12px" id="btnAskFromReader" title="基于此文档发起对话提问">提问</button>
-         <a class="ghost-btn" style="height:28px;padding:0 10px;font-size:12px" href="${escHtml(dlUrl)}" download>下载</a>`
+        actionBtnsHtml
       );
+      if(!merged){
+        const headActs = document.getElementById("panelHeadActions");
+        if(headActs) headActs.innerHTML = actionBtnsHtml;
+      }
 
       const inlineHeader = merged ? "" : `
-        <div class="sheet-hd">
-          <div style="min-width:0">
-            <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
-              <h2 style="margin:0">${escHtml(fname)}</h2>
-              <span class="ver-badge">${escHtml(fmtTag)}</span>
-            </div>
-            <div class="sheet-meta">${escHtml(metaText)}</div>
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0">
-            <button type="button" class="ghost-btn primary" style="height:28px;padding:0 10px;font-size:12px" id="btnAskFromReader">基于此文档提问</button>
-            <a class="ghost-btn" style="height:28px;padding:0 10px;font-size:12px" href="${escHtml(dlUrl)}" download>下载</a>
-          </div>
+        <div class="doc-crumb">
+          <b>${escHtml(fname)}</b>
+          <span class="ver-badge">${escHtml(fmtTag)}</span>
+          <span>${escHtml(metaText)}</span>
         </div>`;
 
       wrap.classList.toggle("bleed", d.preview_type === "pdf" && merged);
@@ -3239,7 +3280,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       } else if(d.preview_type === "docx"){
         wrap.innerHTML = `${inlineHeader ? `<div class="sheet">${inlineHeader}</div>` : ""}<div class="docx-flow" id="kbDocxHost"></div>`;
       } else if(d.preview_type === "markdown"){
-        wrap.innerHTML = `<div class="sheet">${inlineHeader}<div class="bubble md-prose" id="kbMdHost" style="max-width:100%">${renderMd(d.content || "")}</div></div>`;
+        wrap.innerHTML = `<div class="sheet">${inlineHeader}<div class="doc-prose" id="kbMdHost">${renderMd(d.content || "")}</div></div>`;
       } else if(d.preview_type === "table"){
         const rows = d.rows || [];
         const tbl = rows.length
@@ -3326,7 +3367,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 
       let bodyHtml = "";
       if(d.preview_type === "markdown"){
-        bodyHtml = `<div class="bubble md-prose" id="artMdHost" style="max-width:100%">${renderMd(d.content || "")}</div>`;
+        bodyHtml = `<div class="doc-prose" id="artMdHost">${renderMd(d.content || "")}</div>`;
       } else if(d.preview_type === "docx"){
         const m = d.evaluation?.models?.[0];
         const kpiHtml = m ? `
