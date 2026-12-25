@@ -56,11 +56,33 @@ class ActiveProjectPayload(BaseModel):
     project_id: str
 
 
-class AdoptDeliverablePayload(BaseModel):
-    source_key: str
-    title: str | None = None
-    note: str = ""
+class DeclareArtifactPayload(BaseModel):
+    title: str
+    kind: str | None = None
+    filename: str | None = None
+    content_text: str | None = None
+    content_base64: str | None = None
+    source_key: str | None = None
+    description: str = ""
+    note: str = "初稿生成"
     session_id: str | None = None
+    session_title: str | None = None
+
+
+class ReviseArtifactPayload(BaseModel):
+    title: str | None = None
+    filename: str | None = None
+    content_text: str | None = None
+    content_base64: str | None = None
+    source_key: str | None = None
+    description: str | None = None
+    note: str = "内容修订"
+    session_id: str | None = None
+
+
+class RenameArtifactPayload(BaseModel):
+    title: str | None = None
+    description: str | None = None
 
 
 def _actor_name(request: Request, fallback: str = "团队成员") -> str:
@@ -565,26 +587,111 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         _report_preview_cache[project_id] = (sig, payload)
         return payload
 
+    @app.get("/api/projects/{project_id}/artifacts")
     @app.get("/api/projects/{project_id}/deliverables")
-    def project_deliverables(project_id: str) -> dict[str, Any]:
+    def list_project_artifacts(
+        project_id: str,
+        q: str = Query(default=""),
+        kind: str = Query(default="all"),
+        created_by: str = Query(default="all"),
+        session_id: str = Query(default=""),
+        sort: str = Query(default="updated_desc"),
+        page: int = Query(default=1, ge=1),
+        page_size: int = Query(default=20, ge=1, le=100),
+    ) -> dict[str, Any]:
         try:
-            return deliverables.list_deliverables(project_id)
+            return deliverables.list_artifacts(
+                project_id,
+                q=q,
+                kind=kind,
+                created_by=created_by,
+                session_id=session_id,
+                sort=sort,
+                page=page,
+                page_size=page_size,
+            )
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.post("/api/projects/{project_id}/deliverables/adopt")
-    def adopt_deliverable(
+    @app.post("/api/projects/{project_id}/artifacts")
+    def declare_project_artifact(
         project_id: str,
-        body: AdoptDeliverablePayload,
+        body: DeclareArtifactPayload,
         request: Request,
     ) -> dict[str, Any]:
+        import base64
         try:
-            return deliverables.adopt_draft(
+            actor = _actor_name(request)
+            if body.source_key:
+                return deliverables.declare_from_output_snapshot(
+                    project_id,
+                    source_key=body.source_key,
+                    title=body.title,
+                    description=body.description,
+                    note=body.note,
+                    created_by=actor,
+                    session_id=body.session_id,
+                    session_title=body.session_title,
+                )
+            raw_bytes: bytes | None = None
+            if body.content_base64 is not None:
+                raw_bytes = base64.b64decode(body.content_base64, validate=False)
+                if len(raw_bytes) > 25 * 1024 * 1024:
+                    raise ValueError("单个成果文件不能超过 25 MB")
+            return deliverables.declare_artifact(
                 project_id,
-                source_key=body.source_key,
                 title=body.title,
+                kind=body.kind,
+                filename=body.filename,
+                content_text=body.content_text,
+                content_bytes=raw_bytes,
+                description=body.description,
                 note=body.note,
-                adopted_by=_actor_name(request),
+                created_by=actor,
+                session_id=body.session_id,
+                session_title=body.session_title,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/projects/{project_id}/artifacts/{artifact_id}/revise")
+    def revise_project_artifact(
+        project_id: str,
+        artifact_id: str,
+        body: ReviseArtifactPayload,
+        request: Request,
+    ) -> dict[str, Any]:
+        import base64
+        try:
+            actor = _actor_name(request)
+            if body.source_key:
+                return deliverables.declare_from_output_snapshot(
+                    project_id,
+                    source_key=body.source_key,
+                    title=body.title,
+                    description=body.description or "",
+                    note=body.note,
+                    created_by=actor,
+                    session_id=body.session_id,
+                    revise_artifact_id=artifact_id,
+                )
+            raw_bytes: bytes | None = None
+            if body.content_base64 is not None:
+                raw_bytes = base64.b64decode(body.content_base64, validate=False)
+                if len(raw_bytes) > 25 * 1024 * 1024:
+                    raise ValueError("单个成果文件不能超过 25 MB")
+            return deliverables.revise_artifact(
+                project_id,
+                artifact_id,
+                filename=body.filename,
+                content_text=body.content_text,
+                content_bytes=raw_bytes,
+                title=body.title,
+                description=body.description,
+                note=body.note,
+                created_by=actor,
                 session_id=body.session_id,
             )
         except FileNotFoundError as exc:
@@ -592,33 +699,73 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.get("/api/projects/{project_id}/deliverables/adopted/{deliverable_id}/v{version}/preview")
-    def preview_adopted_deliverable(project_id: str, deliverable_id: str, version: int) -> dict[str, Any]:
+    @app.get("/api/projects/{project_id}/artifacts/{artifact_id}")
+    def get_project_artifact(project_id: str, artifact_id: str) -> dict[str, Any]:
         try:
-            return deliverables.preview_adopted_report(project_id, deliverable_id, version)
+            return {"artifact": deliverables.get_artifact(project_id, artifact_id)}
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.get("/api/projects/{project_id}/deliverables/adopted/{deliverable_id}/v{version}/download")
-    def download_adopted_deliverable(project_id: str, deliverable_id: str, version: int) -> FileResponse:
+    @app.patch("/api/projects/{project_id}/artifacts/{artifact_id}")
+    def rename_project_artifact(
+        project_id: str,
+        artifact_id: str,
+        body: RenameArtifactPayload,
+    ) -> dict[str, Any]:
         try:
-            fp, dl_name = deliverables.get_adopted_primary_file(project_id, deliverable_id, version)
-            return FileResponse(fp, filename=dl_name)
+            return deliverables.rename_artifact(
+                project_id,
+                artifact_id,
+                title=body.title,
+                description=body.description,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/projects/{project_id}/artifacts/{artifact_id}/v{version}/preview")
+    def preview_project_artifact(project_id: str, artifact_id: str, version: int) -> dict[str, Any]:
+        try:
+            return deliverables.preview_artifact(project_id, artifact_id, version)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.get("/api/projects/{project_id}/deliverables/adopted/{deliverable_id}/v{version}/figures/{filename}")
-    def get_adopted_figure(project_id: str, deliverable_id: str, version: int, filename: str) -> FileResponse:
+    @app.get("/api/projects/{project_id}/artifacts/{artifact_id}/v{version}/download")
+    def download_project_artifact(project_id: str, artifact_id: str, version: int) -> FileResponse:
         try:
-            fp = deliverables.get_adopted_figure(project_id, deliverable_id, version, filename)
+            fp, dl_name, mt = deliverables.get_version_file(project_id, artifact_id, version)
+            return FileResponse(fp, filename=dl_name, media_type=mt)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/projects/{project_id}/artifacts/{artifact_id}/v{version}/raw")
+    def raw_project_artifact(project_id: str, artifact_id: str, version: int) -> FileResponse:
+        try:
+            fp, _, mt = deliverables.get_version_file(project_id, artifact_id, version)
+            return FileResponse(fp, media_type=mt, headers={"Cache-Control": "private, max-age=3600"})
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/api/projects/{project_id}/artifacts/{artifact_id}/v{version}/figures/{filename}")
+    def get_artifact_figure(project_id: str, artifact_id: str, version: int, filename: str) -> FileResponse:
+        try:
+            fp = deliverables.get_version_figure(project_id, artifact_id, version, filename)
             return FileResponse(fp, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
         except (FileNotFoundError, ValueError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.delete("/api/projects/{project_id}/deliverables/adopted/{deliverable_id}/v{version}")
-    def delete_adopted_deliverable(project_id: str, deliverable_id: str, version: int) -> dict[str, Any]:
+    @app.delete("/api/projects/{project_id}/artifacts/{artifact_id}")
+    def delete_project_artifact_all(project_id: str, artifact_id: str) -> dict[str, Any]:
         try:
-            return deliverables.delete_adopted_version(project_id, deliverable_id, version)
+            return deliverables.delete_artifact(project_id, artifact_id, version=None)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.delete("/api/projects/{project_id}/artifacts/{artifact_id}/v{version}")
+    def delete_project_artifact_version(project_id: str, artifact_id: str, version: int) -> dict[str, Any]:
+        try:
+            return deliverables.delete_artifact(project_id, artifact_id, version=version)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 

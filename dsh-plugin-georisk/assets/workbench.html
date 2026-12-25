@@ -698,20 +698,76 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .sec-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:4px 0 8px}
 .sec-head h4{font-size:13px;font-weight:700;color:var(--ink);display:flex;align-items:center;gap:7px}
 .sec-head small{font-size:11.5px;color:var(--ink-3);font-weight:500}
-.adopted-card{
-  background:var(--bg-elev);border:1px solid var(--border);border-radius:14px;padding:14px 16px;
-  box-shadow:var(--shadow-xs);display:flex;flex-direction:column;gap:10px;
-}
-.adopted-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.ver-list{display:flex;flex-direction:column;gap:6px}
-.ver-row{
+.art-toolbar{
   display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
-  padding:8px 11px;border-radius:10px;background:var(--bg-soft);border:1px solid var(--border-soft);font-size:12px;
+  margin-bottom:12px;
 }
-.ver-row.active{border-color:var(--border-hi);background:var(--accent-bg)}
-.ver-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.art-toolbar-l{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:240px}
+.art-toolbar-r{display:flex;align-items:center;gap:7px;flex-wrap:wrap;flex-shrink:0}
+.art-search{
+  flex:1;min-width:180px;max-width:300px;height:32px;padding:0 11px;border-radius:9px;
+  border:1px solid var(--border);background:var(--bg-elev);color:var(--ink);
+  font:450 12.5px var(--sans);outline:none;transition:border-color .14s;
+}
+.art-search:focus{border-color:var(--accent)}
+.art-sel{
+  height:32px;padding:0 9px;border-radius:9px;border:1px solid var(--border);
+  background:var(--bg-elev);color:var(--ink-2);font:550 12px var(--sans);cursor:pointer;outline:none;
+}
+.art-row-main{display:flex;align-items:center;gap:8px;min-width:0}
+.art-ic{
+  width:28px;height:28px;border-radius:7px;flex-shrink:0;
+  display:inline-flex;align-items:center;justify-content:center;
+  font:750 11px/1 var(--mono);border:1px solid var(--border-soft);
+  background:var(--bg-soft);color:var(--ink-2);
+}
+.art-ic.k-report{background:var(--sky-bg);color:var(--sky);border-color:rgba(2,132,199,.22)}
+.art-ic.k-document{background:var(--accent-bg);color:var(--accent-ink);border-color:var(--border-hi)}
+.art-ic.k-inventory{background:var(--rose-bg);color:var(--rose);border-color:rgba(225,29,72,.22)}
+.art-ic.k-stats{background:var(--amber-bg);color:var(--amber);border-color:rgba(217,119,6,.24)}
+.art-title-wrap{min-width:0;flex:1;overflow:hidden}
+.art-title-line{display:flex;align-items:center;gap:6px;min-width:0}
+.art-title-line b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-size:13px}
+.art-sub{font-size:11.3px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.art-sess-btn{
+  appearance:none;border:0;background:transparent;color:var(--ink-2);padding:2px 6px;border-radius:6px;
+  font:500 12px var(--sans);cursor:pointer;max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  text-align:left;display:inline-block;transition:background .12s,color .12s;
+}
+.art-sess-btn:hover{background:var(--accent-bg);color:var(--accent-ink)}
+.art-table{table-layout:fixed;width:100%}
+.art-table th,.art-table td{overflow:hidden;text-overflow:ellipsis}
+.art-col-kind{width:88px}
+.art-col-sess{width:132px}
+.art-col-user{width:82px}
+.art-col-time{width:92px}
+.art-col-ops{width:176px;text-align:right;white-space:nowrap;overflow:visible!important}
+.split-body.has-panel .art-col-ops{display:none}
+.art-pager{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:10px 14px;border-top:1px solid var(--border-soft);font-size:12px;color:var(--ink-3);
+}
+.art-ver-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+  padding:9px 12px;margin-bottom:14px;border-radius:10px;
+  background:var(--bg-soft);border:1px solid var(--border-soft);font-size:12px;
+}
+.art-ver-left{display:flex;align-items:center;gap:8px;flex:1 1 200px;min-width:0}
+.art-ver-left select{min-width:0;flex:1;width:100%;max-width:100%;height:28px;overflow:hidden;text-overflow:ellipsis}
+.art-ver-right{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.msg-foot-actions{
+  display:flex;align-items:center;gap:6px;margin-top:8px;padding-top:6px;
+  border-top:1px dashed var(--border-soft);opacity:.76;transition:opacity .14s;
+}
+.msg.assistant:hover .msg-foot-actions{opacity:1}
+.msg-mini-btn{
+  appearance:none;border:1px solid transparent;background:transparent;color:var(--ink-3);
+  height:24px;padding:0 8px;border-radius:6px;font:550 11.4px var(--sans);cursor:pointer;
+  display:inline-flex;align-items:center;gap:4px;transition:all .13s;
+}
+.msg-mini-btn:hover{background:var(--bg-hover);border-color:var(--border-soft);color:var(--ink)}
 .ver-badge{
-  font:700 11px/1.2 var(--mono);padding:2px 7px;border-radius:6px;
+  font:700 10.5px/1.2 var(--mono);padding:2px 6px;border-radius:5px;flex-shrink:0;
   background:var(--accent-bg);color:var(--accent-ink);border:1px solid var(--border-hi);
 }
 .empty-banner{
@@ -999,7 +1055,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       </div>
     </section>
 
-    <!-- VIEW 4: DELIVERABLES -->
+    <!-- VIEW 4: DELIVERABLES (Syfo-style Conversation Artifacts) -->
     <section class="view" id="view-deliverables">
       <header class="topbar">
         <div class="tb-l">
@@ -1009,38 +1065,56 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           <span class="tb-title" id="delivTitle">成果</span>
         </div>
         <div class="tb-r">
-          <button type="button" class="ghost-btn" onclick="openProjectModal('data')">数据管理</button>
-          <button type="button" class="ghost-btn" onclick="switchNav('map')">打开地图</button>
+          <button type="button" class="ghost-btn" onclick="openNewChat()">去对话生成</button>
+          <button type="button" class="ghost-btn primary" id="btnUploadArtifact">上传成果</button>
         </div>
       </header>
       <div class="page-body">
         <div class="page-inner">
-          <div class="toolbar">
-            <div class="tab-pills" id="delivTabs">
-              <button type="button" class="tp active" data-dl="all">全部</button>
-              <button type="button" class="tp" data-dl="report">评估报告</button>
-              <button type="button" class="tp" data-dl="inventory">隐患台账与统计</button>
-              <button type="button" class="tp" data-dl="layer">专题图层</button>
+          <div class="art-toolbar">
+            <div class="art-toolbar-l">
+              <input id="artSearchInput" class="art-search" type="search" placeholder="搜索成果标题、说明、创建人或来源对话…" autocomplete="off">
+              <div class="tab-pills" id="delivTabs">
+                <button type="button" class="tp active" data-dl="all">全部</button>
+                <button type="button" class="tp" data-dl="document">分析文档</button>
+                <button type="button" class="tp" data-dl="report">评估报告</button>
+                <button type="button" class="tp" data-dl="inventory">隐患台账</button>
+                <button type="button" class="tp" data-dl="stats">空间统计</button>
+              </div>
+            </div>
+            <div class="art-toolbar-r">
+              <select id="artAuthorFilter" class="art-sel" aria-label="按创建人筛选">
+                <option value="all">全部成员</option>
+              </select>
+              <select id="artSortSelect" class="art-sel" aria-label="排序方式">
+                <option value="updated_desc">最近更新</option>
+                <option value="created_desc">创建时间</option>
+                <option value="title_asc">名称排序</option>
+              </select>
             </div>
           </div>
 
-          <div class="sec-head">
-            <h4>已采纳正式成果 <span class="chip-tag ct-teal" id="adoptedCountChip">0</span></h4>
-            <small>不可变归档版本（v1 / v2…），不会被后续试算覆盖</small>
-          </div>
-          <div id="adoptedContainer" style="display:flex;flex-direction:column;gap:10px"></div>
-
-          <div class="sec-head" style="margin-top:8px">
-            <h4>待采纳产出（最新运行草稿） <span class="chip-tag ct-amber" id="draftCountChip">0</span></h4>
-            <small>仅由地灾分析工具落盘产生，确认无误后可采纳为正式版本</small>
-          </div>
           <div class="list-card">
-            <table class="list-table">
+            <table class="list-table art-table">
               <thead>
-                <tr><th>产出名称</th><th>类型</th><th class="col-sub">摘要与状态</th><th class="col-sub">更新时间</th><th style="text-align:right">操作</th></tr>
+                <tr>
+                  <th>成果名称</th>
+                  <th class="art-col-kind">类型</th>
+                  <th class="col-sub art-col-sess">来源对话</th>
+                  <th class="col-sub art-col-user">创建人</th>
+                  <th class="col-sub art-col-time">更新时间</th>
+                  <th class="art-col-ops">操作</th>
+                </tr>
               </thead>
               <tbody id="delivTableBody"></tbody>
             </table>
+            <div class="art-pager hidden" id="artPager">
+              <span id="artPagerInfo">共 0 份成果</span>
+              <div style="display:flex;gap:6px">
+                <button type="button" class="ghost-btn" style="height:27px;padding:0 10px;font-size:11.8px" id="btnArtPrev">上一页</button>
+                <button type="button" class="ghost-btn" style="height:27px;padding:0 10px;font-size:11.8px" id="btnArtNext">下一页</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1325,23 +1399,47 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   </div>
 </div>
 
-<!-- Adopt Deliverable Modal -->
-<div class="modal-bg" id="adoptModal">
+<!-- Save / Upload Artifact Modal (Declare v1 or Revise vN+1) -->
+<div class="modal-bg" id="artifactModal">
   <div class="modal" role="dialog" aria-modal="true">
-    <h3>采纳为正式成果</h3>
-    <p>系统将为当前最新产出生成不可变归档版本（v1 / v2…），后续重新试算不会覆盖已归档版本。</p>
+    <h3 id="artModalTitle">保存为对话成果</h3>
+    <p id="artModalDesc">将当前分析文档归档至研究区成果库，支持后续同对象迭代版本（v1 / v2…）。</p>
     <div class="fld">
-      <div class="fld-hd"><label for="adoptTitle">成果名称</label></div>
-      <input id="adoptTitle" type="text" style="font-family:var(--sans)" autocomplete="off">
+      <div class="fld-hd"><label>归档方式</label></div>
+      <div class="theme-seg" style="max-width:300px">
+        <button type="button" class="active" data-art-mode="declare">新建成果 (v1)</button>
+        <button type="button" data-art-mode="revise">更新已有成果版本</button>
+      </div>
+    </div>
+    <div class="fld hidden" id="artTargetWrap">
+      <div class="fld-hd"><label for="artTargetSelect">选择要修订的已有成果</label></div>
+      <select id="artTargetSelect" class="art-sel" style="width:100%;height:36px"></select>
+    </div>
+    <div class="fld" id="artFileWrap">
+      <div class="fld-hd"><label for="artFileInput">选择本地文件（支持 .md / .docx / .pdf / .csv / .geojson / .png，≤25MB）</label></div>
+      <input id="artFileInput" type="file" accept=".md,.markdown,.txt,.docx,.pdf,.csv,.geojson,.json,.png,.jpg,.jpeg,.webp" style="padding:7px">
     </div>
     <div class="fld">
-      <div class="fld-hd"><label for="adoptNote">版本备注（选填）</label></div>
-      <input id="adoptNote" type="text" style="font-family:var(--sans)" placeholder="例如：五折空间验证通过，纳入中期汇报定稿" autocomplete="off">
+      <div class="fld-hd"><label for="artTitleInput">成果标题</label></div>
+      <input id="artTitleInput" type="text" style="font-family:var(--sans)" placeholder="例如：茅坪镇滑坡隐患排查与防治建议简报" autocomplete="off">
     </div>
-    <div id="adoptMsg" style="font-size:12px;color:var(--rose);min-height:18px;margin-bottom:8px"></div>
+    <div class="fld" id="artKindWrap">
+      <div class="fld-hd"><label for="artKindSelect">成果类型</label></div>
+      <select id="artKindSelect" class="art-sel" style="width:100%;height:36px">
+        <option value="document">分析文档（简报 / 方案 / 研判说明）</option>
+        <option value="report">评估报告（Word / PDF 正式报告）</option>
+        <option value="inventory">隐患台账（复核清单 / GeoJSON）</option>
+        <option value="stats">空间统计（多图层汇总 / 表格）</option>
+      </select>
+    </div>
+    <div class="fld">
+      <div class="fld-hd"><label for="artNoteInput">版本说明（选填）</label></div>
+      <input id="artNoteInput" type="text" style="font-family:var(--sans)" placeholder="例如：初稿生成 / 补充强降雨工况治理建议" autocomplete="off">
+    </div>
+    <div id="artModalMsg" style="font-size:12px;color:var(--rose);min-height:18px;margin-bottom:8px"></div>
     <div style="display:flex;justify-content:flex-end;gap:8px">
-      <button type="button" class="ghost-btn" id="btnCloseAdopt">取消</button>
-      <button type="button" class="ghost-btn primary" id="btnConfirmAdopt">确认采纳并归档</button>
+      <button type="button" class="ghost-btn" id="btnCloseArtifactModal">取消</button>
+      <button type="button" class="ghost-btn primary" id="btnConfirmArtifactModal">确认保存</button>
     </div>
   </div>
 </div>
@@ -1530,6 +1628,10 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     insar_detect_anomalies: "提取 InSAR 形变靶区",
     landslide_vlm_screen: "切片判别初筛",
     landslide_submit_review: "回写复核结论",
+    artifact_declare: "声明对话成果",
+    artifact_revise: "修订成果版本",
+    artifact_list: "查询已有成果",
+    artifact_read: "读取成果原文",
     skill: "加载地灾专业规范流程",
   };
 
@@ -2643,15 +2745,19 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   }
 
   window.closeRightPanel = function(){
-    S.panelTab = null; S.panelFull = false; S.activeDelivAction = null;
+    S.panelTab = null; S.panelFull = false; S.activeArtifactId = null; S.activeArtifactVersion = null;
     syncSplitLayout();
     if(S.nav === "chat") persistSessionMeta({ lastPanel: null });
     if(S.nav === "kb") renderKbTable();
     if(S.nav === "deliverables") renderDelivTable();
   };
 
-  async function openRightPanel(tabId, { docId = null } = {}){
+  async function openRightPanel(tabId, { docId = null, artifactId = null, version = null } = {}){
     if(docId) S.activeDocId = docId;
+    if(artifactId){
+      S.activeArtifactId = artifactId;
+      S.activeArtifactVersion = version ? Number(version) : null;
+    }
     S.panelTab = tabId;
     if(S.nav === "map") switchNav("chat", { keepPanel: true });
     // Build contextual tab set tailored to current page
@@ -2659,12 +2765,10 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     if(S.nav === "kb"){
       tabs.push({ id: "doc", label: "文档原文" });
     } else if(S.nav === "deliverables"){
-      if(tabId === "report" || tabId === "charts" || S.reportInfo?.exists){
-        tabs.push({ id: "report", label: "评估报告" });
-        tabs.push({ id: "charts", label: "验证精度" });
-      }
-      tabs.push({ id: "map", label: "空间地图" });
+      tabs.push({ id: "artifact", label: "成果预览" });
+      if(tabId === "map") tabs.push({ id: "map", label: "空间地图" });
     } else {
+      if(tabId === "artifact" || S.activeArtifactId) tabs.push({ id: "artifact", label: "成果预览" });
       if(tabId === "doc" || S.activeDocId) tabs.push({ id: "doc", label: "原文" });
       if(tabId === "report" || tabId === "charts" || S.reportInfo?.exists){
         tabs.push({ id: "report", label: "评估报告" });
@@ -2686,7 +2790,11 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 
     syncSplitLayout();
     if(S.nav === "chat"){
-      persistSessionMeta({ lastPanel: tabId, ...(S.activeDocId ? { lastDocId: S.activeDocId } : {}) });
+      persistSessionMeta({
+        lastPanel: tabId,
+        ...(S.activeDocId ? { lastDocId: S.activeDocId } : {}),
+        ...(S.activeArtifactId ? { lastArtifactId: S.activeArtifactId } : {}),
+      });
     }
     if(S.nav === "kb") renderKbTable();
     if(S.nav === "deliverables") renderDelivTable();
@@ -2696,6 +2804,8 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       setTimeout(() => fitBounds(S.bounds, false), 60);
     } else if(tabId === "doc"){
       await renderDocReader();
+    } else if(tabId === "artifact"){
+      await renderArtifactPreview();
     } else if(tabId === "report"){
       await renderReportPreview();
     } else if(tabId === "charts"){
@@ -2765,14 +2875,184 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   }
 
   async function loadReportPreview(){
-    if(S.adoptedPreviewTarget){
-      const { deliverableId, version } = S.adoptedPreviewTarget;
-      const r = await fetch(`${API}/projects/${S.projectId}/deliverables/adopted/${encodeURIComponent(deliverableId)}/v${version}/preview`);
-      if(r.ok) return await r.json();
-    }
     const r = await fetch(`${API}/projects/${S.projectId}/report-preview`);
     if(r.ok) S.reportPreview = await r.json();
     return S.reportPreview;
+  }
+
+  async function renderArtifactPreview(){
+    const wrap = document.getElementById("panelDocWrap");
+    const aid = S.activeArtifactId;
+    if(!aid){
+      wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">点击左侧任意成果即可在此预览内容与历史版本。</p></div>`;
+      return;
+    }
+    wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">正在加载成果预览…</p></div>`;
+    try{
+      let ver = S.activeArtifactVersion;
+      if(!ver){
+        const metaRes = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}`);
+        if(!metaRes.ok) throw new Error("成果不存在或已删除");
+        const md = await metaRes.json();
+        ver = md.artifact?.current_version || 1;
+        S.activeArtifactVersion = ver;
+      }
+      const r = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}/v${ver}/preview`);
+      if(!r.ok) throw new Error(`加载失败 (HTTP ${r.status})`);
+      const d = await r.json();
+      const art = d.artifact || {};
+      const vObj = d.version || {};
+      const versions = art.versions || [];
+      const verOpts = versions.map(v => {
+        const latestTag = v.version === art.current_version ? "（最新）" : "";
+        return `<option value="${v.version}" ${v.version === vObj.version ? "selected" : ""}>${escHtml(v.version_label)}${latestTag} · ${fmtTime(v.created_at)}</option>`;
+      }).join("");
+      const sizeStr = vObj.size_bytes >= 1024 * 1024
+        ? `${(vObj.size_bytes / 1024 / 1024).toFixed(2)} MB`
+        : `${Math.max(1, Math.round((vObj.size_bytes || 0) / 1024))} KB`;
+
+      let bodyHtml = "";
+      if(d.preview_type === "markdown"){
+        bodyHtml = `<div class="bubble" style="max-width:100%">${renderMd(d.content || "")}</div>`;
+      } else if(d.preview_type === "docx"){
+        const blocksHtml = (d.blocks || []).map(b => {
+          if(b.type === "h1") return `<h3>${escHtml(b.text)}</h3>`;
+          if(b.type === "h2") return `<h3 style="font-size:13.4px">${escHtml(b.text)}</h3>`;
+          if(b.type === "table"){
+            const rows = b.rows || [];
+            return `<table>${rows.map((row, idx) => `<tr>${row.map(c => `<${idx === 0 ? "th" : "td"}>${escHtml(c)}</${idx === 0 ? "th" : "td"}>`).join("")}</tr>`).join("")}</table>`;
+          }
+          return `<p>${escHtml(b.text)}</p>`;
+        }).join("");
+        const m = d.evaluation?.models?.[0];
+        const kpiHtml = m ? `
+          <div class="kpi-row" style="margin:12px 0">
+            <div class="kpi"><span>空间 CV ROC-AUC</span><strong style="color:var(--accent-ink)">${Number(m.roc_auc_mean).toFixed(3)}</strong></div>
+            <div class="kpi"><span>PR-AUC</span><strong>${Number(m.average_precision_mean).toFixed(3)}</strong></div>
+            <div class="kpi"><span>Brier 分数</span><strong>${Number(m.calibrated_brier_mean).toFixed(3)}</strong></div>
+          </div>` : "";
+        const figs = d.figures || [];
+        const figsHtml = figs.length
+          ? `<div class="fig-grid" style="margin-top:14px">${figs.map(f => `<div class="fig-card"><div class="fig-cap">${escHtml(f.label)}</div><img src="${escHtml(f.url)}" alt="${escHtml(f.label)}"></div>`).join("")}</div>`
+          : "";
+        bodyHtml = kpiHtml + (blocksHtml || "<p>报告已归档，请下载 Word 原件查看完整排版。</p>") + figsHtml;
+      } else if(d.preview_type === "geojson"){
+        const rows = d.rows || [];
+        const cols = rows.length ? Object.keys(rows[0]).slice(0, 8) : [];
+        const tbl = rows.length
+          ? `<div style="overflow-x:auto"><table><tr>${cols.map(c => `<th>${escHtml(c)}</th>`).join("")}</tr>${rows.slice(0, 60).map(r => `<tr>${cols.map(c => `<td>${escHtml(String(r[c] ?? "—"))}</td>`).join("")}</tr>`).join("")}</table></div>`
+          : `<p style="color:var(--ink-3)">无属性要素记录</p>`;
+        bodyHtml = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px">
+          <span style="font-size:12.4px;color:var(--ink-2)">共 <b>${d.feature_count || 0}</b> 个空间要素</span>
+          <button type="button" class="ghost-btn" onclick="openRightPanel('map')">在地图中查看</button>
+        </div>${tbl}`;
+      } else if(d.preview_type === "table"){
+        const rows = d.rows || [];
+        bodyHtml = rows.length
+          ? `<div style="overflow-x:auto"><table>${rows.map((r, idx) => `<tr>${r.map(c => `<${idx === 0 ? "th" : "td"}>${escHtml(c)}</${idx === 0 ? "th" : "td"}>`).join("")}</tr>`).join("")}</table></div>`
+          : `<p style="color:var(--ink-3)">空表格</p>`;
+      } else if(d.preview_type === "json" || d.preview_type === "text"){
+        bodyHtml = `<pre class="sheet-pre">${escHtml(d.content || "")}</pre>`;
+      } else if(d.preview_type === "image"){
+        bodyHtml = `<div style="text-align:center"><img src="${escHtml(d.raw_url)}" alt="${escHtml(art.title)}" style="max-width:100%;border-radius:10px;border:1px solid var(--border-soft)"></div>`;
+      } else if(d.preview_type === "pdf"){
+        bodyHtml = `<iframe src="${escHtml(d.raw_url)}" style="width:100%;height:70vh;border:1px solid var(--border-soft);border-radius:10px;background:#fff"></iframe>`;
+      } else {
+        bodyHtml = `<p style="color:var(--ink-3)">该格式暂不支持在线预览，请点击右上角下载原文件查看。</p>`;
+      }
+
+      const sessLink = art.session_id
+        ? `<button type="button" class="ghost-btn" style="height:26px;padding:0 9px;font-size:11.5px" id="btnJumpArtSession">查看来源对话 →</button>`
+        : "";
+
+      wrap.innerHTML = `
+        <div class="sheet">
+          <div class="sheet-hd">
+            <div style="min-width:0">
+              <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+                <h2 style="margin:0">${escHtml(art.title || d.filename)}</h2>
+                <span class="ver-badge">${escHtml(vObj.version_label || "v1")}</span>
+                <span class="chip-tag ${art.kind === "report" ? "ct-sky" : art.kind === "inventory" ? "ct-rose" : art.kind === "stats" ? "ct-amber" : "ct-teal"}">${escHtml(art.kind_label || "分析文档")}</span>
+              </div>
+              <div class="sheet-meta" style="margin-top:4px">
+                创建人：${escHtml(vObj.created_by || art.created_by || "Agent")} · ${fmtTime(vObj.created_at || art.updated_at)} · ${sizeStr}${vObj.note ? ` · ${escHtml(vObj.note)}` : ""}
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0">
+              ${sessLink}
+              <button type="button" class="ghost-btn" style="height:28px;padding:0 10px;font-size:12px" id="btnRenameArt">重命名</button>
+              <a class="ghost-btn primary" style="height:28px;padding:0 11px;font-size:12px" href="${escHtml(d.download_url)}" download>下载</a>
+            </div>
+          </div>
+          <div class="art-ver-bar">
+            <div class="art-ver-left">
+              <span style="color:var(--ink-3);white-space:nowrap;flex-shrink:0">版本 (${versions.length})</span>
+              <select id="artVerSelect" class="art-sel">${verOpts}</select>
+            </div>
+            <div class="art-ver-right">
+              ${versions.length > 1 ? `<button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" id="btnDelArtVer">删除 ${escHtml(vObj.version_label)}</button>` : ""}
+              <button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" id="btnDelArtAll">删除成果</button>
+            </div>
+          </div>
+          ${bodyHtml}
+        </div>
+      `;
+
+      document.getElementById("artVerSelect")?.addEventListener("change", (e) => {
+        S.activeArtifactVersion = Number(e.target.value);
+        renderArtifactPreview();
+      });
+      document.getElementById("btnJumpArtSession")?.addEventListener("click", () => {
+        if(art.session_id) loadSession(art.session_id);
+      });
+      document.getElementById("btnRenameArt")?.addEventListener("click", () => {
+        const h2 = wrap.querySelector(".sheet-hd h2");
+        if(!h2 || h2.querySelector("input")) return;
+        const orig = art.title || "";
+        h2.innerHTML = `<input type="text" id="inlineRenameArtInput" value="${escHtml(orig)}" style="font:700 15px var(--sans);color:var(--ink);background:var(--bg-soft);border:1px solid var(--accent);border-radius:7px;padding:3px 8px;width:240px;max-width:100%;outline:none">`;
+        const inp = document.getElementById("inlineRenameArtInput");
+        inp.focus(); inp.select();
+        let done = false;
+        const finish = async (save) => {
+          if(done) return; done = true;
+          const nextTitle = inp.value.trim();
+          if(save && nextTitle && nextTitle !== orig){
+            const rr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}`, {
+              method: "PATCH", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ title: nextTitle }),
+            });
+            if(rr.ok){ showToast("已更新成果标题"); await refreshDeliverables(); }
+          }
+          renderArtifactPreview();
+        };
+        inp.addEventListener("keydown", (ev) => {
+          if(ev.key === "Enter"){ ev.preventDefault(); finish(true); }
+          else if(ev.key === "Escape"){ ev.preventDefault(); finish(false); }
+        });
+        inp.addEventListener("blur", () => finish(true));
+      });
+      document.getElementById("btnDelArtVer")?.addEventListener("click", async () => {
+        if(!confirm(`确认删除版本 ${vObj.version_label} 吗？`)) return;
+        const dr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}/v${vObj.version}`, { method: "DELETE" });
+        if(dr.ok){
+          S.activeArtifactVersion = null;
+          showToast(`已删除 ${vObj.version_label}`);
+          await refreshDeliverables();
+          renderArtifactPreview();
+        }
+      });
+      document.getElementById("btnDelArtAll")?.addEventListener("click", async () => {
+        if(!confirm(`确认永久删除成果「${art.title}」及其全部 ${versions.length} 个版本吗？`)) return;
+        const dr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}`, { method: "DELETE" });
+        if(dr.ok){
+          showToast("已删除成果");
+          window.closeRightPanel();
+          await refreshDeliverables();
+        }
+      });
+    }catch(err){
+      wrap.innerHTML = `<div class="sheet"><p style="color:var(--rose)">${escHtml(err.message)}</p></div>`;
+    }
   }
 
   async function renderReportPreview(){
@@ -2792,21 +3072,15 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       }
       return `<p>${escHtml(b.text)}</p>`;
     }).join("");
-    const metaLine = rp.is_adopted
-      ? `<span class="ver-badge">已采纳正式版 ${escHtml(rp.version_label || "")}</span> · 采纳人：${escHtml(rp.adopted_by || "—")} · ${fmtTime(rp.adopted_at)}${rp.note ? ` · 备注：${escHtml(rp.note)}` : ""}`
-      : `<span class="chip-tag ct-amber" style="margin-right:4px">最新运行草稿</span> 更新时间：${fmtTime(rp.updated_at)}`;
     wrap.innerHTML = `
       <div class="sheet">
         <div class="sheet-hd">
           <div>
             <h2>${escHtml(rp.filename || "地质灾害评价报告.docx")}</h2>
-            <div class="sheet-meta">${metaLine}</div>
+            <div class="sheet-meta">更新时间：${fmtTime(rp.updated_at)}</div>
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
-            ${rp.is_adopted
-              ? `<button type="button" class="ghost-btn" onclick="S.adoptedPreviewTarget=null;renderReportPreview()">查看最新草稿</button>`
-              : `<button type="button" class="ghost-btn" onclick="openAdoptModal('report_docx','地质灾害评价报告.docx')">采纳为正式成果</button>`
-            }
+            <button type="button" class="ghost-btn" onclick="openSaveArtifactModal({ sourceKey:'report_docx', defaultTitle:'${escHtml(S.projectName)}地质灾害评价报告', kind:'report' })">存入成果库</button>
             <a class="ghost-btn primary" href="${escHtml(rp.download_url)}" download>下载 Word</a>
           </div>
         </div>
@@ -2995,163 +3269,318 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     }
   });
 
-  S.deliverableDrafts = [];
-  S.deliverableAdopted = [];
-  S.adoptedPreviewTarget = null;
-  S.pendingAdoptKey = null;
+  S.artifacts = [];
+  S.artifactsMeta = { total: 0, total_all: 0, page: 1, page_size: 20, total_pages: 1, counts_by_kind: {}, authors: [] };
+  S.artQuery = "";
+  S.artAuthor = "all";
+  S.artSort = "updated_desc";
+  S.artPage = 1;
+  S.activeArtifactId = null;
+  S.activeArtifactVersion = null;
+  S.artModalCtx = { mode: "declare", upload: false, markdownText: null, sourceKey: null };
+
+  const ART_KIND_ICONS = { report: "W", document: "M", inventory: "G", stats: "S" };
+  const ART_KIND_CLASS = { report: "ct-sky", document: "ct-teal", inventory: "ct-rose", stats: "ct-amber" };
+
+  function buildArtifactCardHtml(art){
+    if(!art || !art.artifact_id) return "";
+    const ic = ART_KIND_ICONS[art.kind] || "D";
+    const aid = escHtml(art.artifact_id);
+    const ver = Number(art.version || art.current_version || 1);
+    const verLbl = escHtml(art.version_label || `v${ver}`);
+    const sub = [art.kind_label || "分析文档", art.note || art.description || art.filename].filter(Boolean).join(" · ");
+    return `
+      <div class="deliv-card" data-art-card="${aid}">
+        <div class="dc-l">
+          <div class="dc-ic">${ic}</div>
+          <div style="min-width:0">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <b>${escHtml(art.title || art.filename || aid)}</b>
+              <span class="ver-badge">${verLbl}</span>
+            </div>
+            <span>${escHtml(sub)}</span>
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0">
+          <button type="button" class="ghost-btn primary" style="height:28px;padding:0 11px;font-size:12px" onclick="openRightPanel('artifact',{artifactId:'${aid}',version:${ver}})">预览</button>
+          ${art.download_url ? `<a class="ghost-btn" style="height:28px;padding:0 10px;font-size:12px" href="${escHtml(art.download_url)}" download>下载</a>` : ""}
+        </div>
+      </div>`;
+  }
 
   async function refreshDeliverables(){
     try{
-      const r = await fetch(`${API}/projects/${S.projectId}/deliverables`);
+      const qs = new URLSearchParams({
+        q: S.artQuery || "",
+        kind: S.dlCat || "all",
+        created_by: S.artAuthor || "all",
+        sort: S.artSort || "updated_desc",
+        page: String(S.artPage || 1),
+        page_size: "20",
+      });
+      const r = await fetch(`${API}/projects/${S.projectId}/artifacts?${qs.toString()}`);
       if(!r.ok) return;
       const d = await r.json();
-      S.deliverableDrafts = d.drafts || d.deliverables || [];
-      S.deliverableAdopted = d.adopted || [];
-      S.deliverables = S.deliverableDrafts;
-      const badgeCnt = S.deliverableAdopted.length || S.deliverableDrafts.length;
-      document.getElementById("delivCountBadge").textContent = String(badgeCnt);
+      S.artifacts = d.items || [];
+      S.artifactsMeta = d;
+      S.artPage = d.page || 1;
+      document.getElementById("delivCountBadge").textContent = String(d.total_all ?? d.total ?? 0);
       document.getElementById("delivTitle").textContent = `成果 · ${S.projectName}`;
+      // Update type pill counts
+      const counts = d.counts_by_kind || {};
+      const pillLabels = { all: "全部", document: "分析文档", report: "评估报告", inventory: "隐患台账", stats: "空间统计" };
+      document.querySelectorAll("#delivTabs .tp").forEach(btn => {
+        const k = btn.dataset.dl;
+        const c = counts[k] || 0;
+        btn.textContent = c > 0 ? `${pillLabels[k] || k} ${c}` : (pillLabels[k] || k);
+      });
+      // Update author filter select
+      const af = document.getElementById("artAuthorFilter");
+      if(af){
+        const cur = S.artAuthor;
+        const authors = d.authors || [];
+        let opts = `<option value="all">全部成员</option>`;
+        if(S.userName) opts += `<option value="${escHtml(S.userName)}">仅看我的 (${escHtml(S.userName)})</option>`;
+        for(const a of authors){
+          if(a && a !== S.userName) opts += `<option value="${escHtml(a)}">${escHtml(a)}</option>`;
+        }
+        af.innerHTML = opts;
+        af.value = cur;
+      }
       renderDelivTable();
     }catch{}
   }
 
-  window.openAdoptModal = function(sourceKey, defaultTitle){
-    S.pendingAdoptKey = sourceKey;
-    document.getElementById("adoptTitle").value = defaultTitle || "";
-    document.getElementById("adoptNote").value = "";
-    document.getElementById("adoptMsg").textContent = "";
-    document.getElementById("adoptModal").classList.add("open");
-    document.getElementById("adoptNote").focus();
-  };
-  document.getElementById("btnCloseAdopt").addEventListener("click", () => document.getElementById("adoptModal").classList.remove("open"));
-  document.getElementById("adoptModal").addEventListener("click", (e) => { if(e.target.id === "adoptModal") e.target.classList.remove("open"); });
-  document.getElementById("btnConfirmAdopt").addEventListener("click", async () => {
-    if(!S.pendingAdoptKey) return;
-    const title = document.getElementById("adoptTitle").value.trim();
-    const note = document.getElementById("adoptNote").value.trim();
-    const msgEl = document.getElementById("adoptMsg");
-    msgEl.textContent = "";
-    const r = await fetch(`${API}/projects/${S.projectId}/deliverables/adopt`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ source_key: S.pendingAdoptKey, title, note, session_id: S.sessionId }),
-    });
-    if(r.ok){
-      const res = await r.json();
-      document.getElementById("adoptModal").classList.remove("open");
-      await refreshDeliverables();
-      showToast(`已采纳为正式成果 ${res.version?.version_label || ""}`);
-    } else {
-      const err = await r.json().catch(() => ({}));
-      msgEl.textContent = err.detail || "采纳失败";
-    }
-  });
-
   function renderDelivTable(){
-    const adoptedRows = S.deliverableAdopted.filter(d => S.dlCat === "all" || d.kind === S.dlCat);
-    const draftRows = S.deliverableDrafts.filter(d => S.dlCat === "all" || d.kind === S.dlCat);
-    document.getElementById("adoptedCountChip").textContent = String(adoptedRows.length);
-    document.getElementById("draftCountChip").textContent = String(draftRows.length);
-
-    const adEl = document.getElementById("adoptedContainer");
-    if(!adoptedRows.length){
-      adEl.innerHTML = `<div class="list-card" style="padding:18px;text-align:center;color:var(--ink-3);font-size:12.4px">暂无已采纳正式成果。在下方草稿或对话产出卡片点击「采纳为正式成果」，即可固定为 v1 / v2 不可变版本。</div>`;
-    } else {
-      adEl.innerHTML = adoptedRows.map(item => {
-        const cls = item.kind === "report" ? "ct-sky" : item.kind === "layer" ? "ct-amber" : "ct-rose";
-        const versHtml = (item.versions || []).map(v => {
-          const isAct = S.adoptedPreviewTarget && S.adoptedPreviewTarget.deliverableId === item.deliverable_id && S.adoptedPreviewTarget.version === v.version;
-          return `<div class="ver-row ${isAct ? "active" : ""}">
-            <div class="ver-meta">
-              <span class="ver-badge">${escHtml(v.version_label)}</span>
-              <b>${escHtml(v.note || v.summary)}</b>
-              <span style="color:var(--ink-3)">采纳人：${escHtml(v.adopted_by || "—")} · ${fmtTime(v.adopted_at)}</span>
-            </div>
-            <div style="display:flex;gap:5px;flex-shrink:0">
-              ${item.kind === "report" ? `<button type="button" class="ghost-btn" style="height:26px;padding:0 9px;font-size:11.5px" data-ad-prev="${escHtml(item.deliverable_id)}" data-ad-ver="${v.version}">预览</button>` : ""}
-              ${v.download_url ? `<a class="ghost-btn" style="height:26px;padding:0 9px;font-size:11.5px" href="${escHtml(v.download_url)}" download>下载</a>` : ""}
-              <button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" data-ad-del="${escHtml(item.deliverable_id)}" data-ad-ver="${v.version}">删除</button>
-            </div>
-          </div>`;
-        }).join("");
-        return `<div class="adopted-card">
-          <div class="adopted-top">
-            <div style="display:flex;align-items:center;gap:8px">
-              <b style="font-size:13.6px">${escHtml(item.title)}</b>
-              <span class="chip-tag ${cls}">${escHtml(item.kind_label)}</span>
-              <span style="font-size:11.5px;color:var(--ink-3)">共 ${(item.versions || []).length} 个归档版本</span>
-            </div>
-          </div>
-          <div class="ver-list">${versHtml}</div>
-        </div>`;
-      }).join("");
-      adEl.querySelectorAll("[data-ad-prev]").forEach(b => b.addEventListener("click", () => {
-        S.adoptedPreviewTarget = { deliverableId: b.dataset.adPrev, version: Number(b.dataset.adVer) };
-        S.activeDelivAction = "adopted:" + b.dataset.adPrev;
-        openRightPanel("report");
-      }));
-      adEl.querySelectorAll("[data-ad-del]").forEach(b => b.addEventListener("click", async () => {
-        const did = b.dataset.adDel, ver = Number(b.dataset.adVer);
-        if(!confirm(`确认删除已归档版本 v${ver} 吗？`)) return;
-        const r = await fetch(`${API}/projects/${S.projectId}/deliverables/adopted/${encodeURIComponent(did)}/v${ver}`, { method: "DELETE" });
-        if(r.ok){
-          if(S.adoptedPreviewTarget && S.adoptedPreviewTarget.deliverableId === did && S.adoptedPreviewTarget.version === ver){
-            S.adoptedPreviewTarget = null; closeRightPanel();
-          }
-          await refreshDeliverables();
-          showToast(`已删除归档版本 v${ver}`);
-        }
-      }));
-    }
-
     const tb = document.getElementById("delivTableBody");
-    if(!draftRows.length){
-      tb.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--ink-3);padding:24px">当前研究区暂无待采纳的工具产出，可在对话或地图中运行空间统计、易发性评价或 InSAR 识别</td></tr>`;
+    const pager = document.getElementById("artPager");
+    const rows = S.artifacts || [];
+    const meta = S.artifactsMeta || {};
+    if(!rows.length){
+      pager.classList.add("hidden");
+      const isFiltered = Boolean(S.artQuery || (S.dlCat && S.dlCat !== "all") || (S.artAuthor && S.artAuthor !== "all"));
+      tb.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:38px 20px">
+        <div style="font-size:13.5px;font-weight:650;color:var(--ink);margin-bottom:6px">${isFiltered ? "没有匹配的成果" : "当前研究区暂无成果"}</div>
+        <div style="font-size:12.2px;color:var(--ink-3);max-width:440px;margin:0 auto 14px;line-height:1.6">
+          ${isFiltered ? "尝试清空搜索词或切换类型/成员筛选条件。" : "在对话中让智能体撰写分析简报、生成评价报告或导出复核台账时会自动归档于此；也可将任意 AI 分析回复一键存为成果，或上传本地文档。"}
+        </div>
+        <div style="display:inline-flex;gap:8px">
+          ${isFiltered
+            ? `<button type="button" class="ghost-btn" onclick="resetArtifactFilters()">重置筛选</button>`
+            : `<button type="button" class="ghost-btn primary" onclick="openNewChat()">去对话生成成果</button><button type="button" class="ghost-btn" onclick="openSaveArtifactModal({upload:true})">上传本地文档</button>`}
+        </div>
+      </td></tr>`;
       return;
     }
-    tb.innerHTML = draftRows.map(d => {
-      const cls = d.kind === "report" ? "ct-sky" : d.kind === "layer" ? "ct-amber" : "ct-rose";
-      const isAct = S.nav === "deliverables" && Boolean(S.panelTab) && !S.adoptedPreviewTarget && S.activeDelivAction === d.action;
-      const stateBadge = d.already_adopted
-        ? `<span class="chip-tag ct-teal" style="margin-left:5px">已采纳 v${d.latest_version}</span>`
-        : `<span class="chip-tag ct-amber" style="margin-left:5px">待采纳草稿</span>`;
-      return `<tr class="${isAct ? "row-active" : ""}" data-dl-row="${d.action}">
-        <td><b>${escHtml(d.name)}</b></td>
-        <td><span class="chip-tag ${cls}">${escHtml(d.kind_label)}</span></td>
-        <td class="col-sub" style="color:var(--ink-2)">${escHtml(d.summary)}${stateBadge}</td>
-        <td class="col-sub" style="color:var(--ink-3);white-space:nowrap">${fmtTime(d.updated_at)}</td>
-        <td style="text-align:right;white-space:nowrap">
-          <button type="button" class="ghost-btn" style="height:27px;padding:0 9px;font-size:11.5px;margin-right:4px" data-dl-open="${d.action}">预览</button>
-          <button type="button" class="ghost-btn primary" style="height:27px;padding:0 9px;font-size:11.5px;margin-right:4px" data-dl-adopt="${escHtml(d.source_key)}" data-dl-name="${escHtml(d.name)}">采纳</button>
-          ${d.download_url ? `<a class="ghost-btn" style="height:27px;padding:0 9px;font-size:11.5px" href="${escHtml(d.download_url)}" download>下载</a>` : ""}
+
+    tb.innerHTML = rows.map(item => {
+      const cls = ART_KIND_CLASS[item.kind] || "ct-teal";
+      const ic = ART_KIND_ICONS[item.kind] || "D";
+      const isAct = S.nav === "deliverables" && S.panelTab === "artifact" && S.activeArtifactId === item.artifact_id;
+      const sessCell = item.session_id
+        ? `<button type="button" class="art-sess-btn" data-jump-sess="${escHtml(item.session_id)}" title="${escHtml(item.session_title || item.session_id)}">${escHtml(item.session_title || "查看原对话")}</button>`
+        : `<span style="color:var(--ink-4);font-size:12px">直接归档</span>`;
+      return `<tr class="${isAct ? "row-active" : ""}" data-art-row="${escHtml(item.artifact_id)}" data-art-ver="${item.current_version}">
+        <td>
+          <div class="art-row-main">
+            <span class="art-ic k-${escHtml(item.kind)}">${ic}</span>
+            <div class="art-title-wrap">
+              <div class="art-title-line">
+                <b title="${escHtml(item.title)}">${escHtml(item.title)}</b>
+                <span class="ver-badge">${escHtml(item.version_label)}</span>
+              </div>
+              ${item.description || item.latest_note ? `<div class="art-sub" title="${escHtml(item.description || item.latest_note)}">${escHtml(item.description || item.latest_note)}</div>` : ""}
+            </div>
+          </div>
+        </td>
+        <td class="art-col-kind"><span class="chip-tag ${cls}">${escHtml(item.kind_label)}</span></td>
+        <td class="col-sub art-col-sess">${sessCell}</td>
+        <td class="col-sub art-col-user" style="color:var(--ink-2);white-space:nowrap">${escHtml(item.created_by || "Agent")}</td>
+        <td class="col-sub art-col-time" style="color:var(--ink-3);white-space:nowrap">${fmtTime(item.updated_at)}</td>
+        <td class="art-col-ops">
+          <button type="button" class="ghost-btn" style="height:27px;padding:0 8px;font-size:11.5px;margin-right:4px" data-art-open="${escHtml(item.artifact_id)}" data-art-ver="${item.current_version}">预览</button>
+          ${item.download_url ? `<a class="ghost-btn" style="height:27px;padding:0 8px;font-size:11.5px;margin-right:4px" href="${escHtml(item.download_url)}" download>下载</a>` : ""}
+          <button type="button" class="ghost-btn danger" style="height:27px;padding:0 8px;font-size:11.5px" data-art-del="${escHtml(item.artifact_id)}" data-art-title="${escHtml(item.title)}">删除</button>
         </td>
       </tr>`;
     }).join("");
-    function openDeliverablePreview(act){
-      S.adoptedPreviewTarget = null;
-      S.activeDelivAction = act;
-      if(act === "report"){ openRightPanel("report"); }
-      else if(act === "dossier"){ openRightPanel("map").then(() => setTimeout(() => openDossier(), 80)); }
-      else if(act === "stats"){ openRightPanel("map").then(() => setTimeout(() => runQuickStats(S.savedRoi), 80)); }
-      else { openRightPanel("map"); }
-    }
-    tb.querySelectorAll("[data-dl-row]").forEach(tr => tr.addEventListener("click", (e) => {
+
+    tb.querySelectorAll("[data-art-row]").forEach(tr => tr.addEventListener("click", (e) => {
       if(e.target.closest("button,a")) return;
-      openDeliverablePreview(tr.dataset.dlRow);
+      openRightPanel("artifact", { artifactId: tr.dataset.artRow, version: Number(tr.dataset.artVer) });
     }));
-    tb.querySelectorAll("[data-dl-open]").forEach(b => b.addEventListener("click", (e) => {
+    tb.querySelectorAll("[data-art-open]").forEach(b => b.addEventListener("click", (e) => {
       e.stopPropagation();
-      openDeliverablePreview(b.dataset.dlOpen);
+      openRightPanel("artifact", { artifactId: b.dataset.artOpen, version: Number(b.dataset.artVer) });
     }));
-    tb.querySelectorAll("[data-dl-adopt]").forEach(b => b.addEventListener("click", (e) => {
+    tb.querySelectorAll("[data-jump-sess]").forEach(b => b.addEventListener("click", (e) => {
       e.stopPropagation();
-      openAdoptModal(b.dataset.dlAdopt, b.dataset.dlName);
+      loadSession(b.dataset.jumpSess);
     }));
+    tb.querySelectorAll("[data-art-del]").forEach(b => b.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const aid = b.dataset.artDel, ttl = b.dataset.artTitle;
+      if(!confirm(`确认删除成果「${ttl}」及其全部历史版本吗？`)) return;
+      const dr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}`, { method: "DELETE" });
+      if(dr.ok){
+        if(S.activeArtifactId === aid) window.closeRightPanel();
+        showToast("已删除成果");
+        await refreshDeliverables();
+      }
+    }));
+
+    const total = meta.total || rows.length;
+    const totalPages = meta.total_pages || 1;
+    const page = meta.page || 1;
+    pager.classList.toggle("hidden", total <= 20 && totalPages <= 1);
+    document.getElementById("artPagerInfo").textContent = `共 ${total} 份成果 · 第 ${page} / ${totalPages} 页`;
+    document.getElementById("btnArtPrev").disabled = page <= 1;
+    document.getElementById("btnArtNext").disabled = page >= totalPages;
   }
+
+  window.resetArtifactFilters = function(){
+    S.artQuery = ""; S.dlCat = "all"; S.artAuthor = "all"; S.artPage = 1;
+    document.getElementById("artSearchInput").value = "";
+    document.getElementById("artAuthorFilter").value = "all";
+    document.querySelectorAll("#delivTabs .tp").forEach(x => x.classList.toggle("active", x.dataset.dl === "all"));
+    refreshDeliverables();
+  };
+
+  let artSearchTimer = null;
+  document.getElementById("artSearchInput").addEventListener("input", (e) => {
+    clearTimeout(artSearchTimer);
+    artSearchTimer = setTimeout(() => { S.artQuery = e.target.value.trim(); S.artPage = 1; refreshDeliverables(); }, 180);
+  });
   document.querySelectorAll("#delivTabs .tp").forEach(b => b.addEventListener("click", () => {
-    S.dlCat = b.dataset.dl;
+    S.dlCat = b.dataset.dl; S.artPage = 1;
     document.querySelectorAll("#delivTabs .tp").forEach(x => x.classList.toggle("active", x === b));
-    renderDelivTable();
+    refreshDeliverables();
   }));
+  document.getElementById("artAuthorFilter").addEventListener("change", (e) => {
+    S.artAuthor = e.target.value; S.artPage = 1; refreshDeliverables();
+  });
+  document.getElementById("artSortSelect").addEventListener("change", (e) => {
+    S.artSort = e.target.value; S.artPage = 1; refreshDeliverables();
+  });
+  document.getElementById("btnArtPrev").addEventListener("click", () => {
+    if(S.artPage > 1){ S.artPage--; refreshDeliverables(); }
+  });
+  document.getElementById("btnArtNext").addEventListener("click", () => {
+    if(S.artPage < (S.artifactsMeta.total_pages || 1)){ S.artPage++; refreshDeliverables(); }
+  });
+
+  // Save / Upload Artifact Modal Logic (Declare v1 or Revise vN+1)
+  function syncArtModalMode(mode){
+    S.artModalCtx.mode = mode;
+    document.querySelectorAll("[data-art-mode]").forEach(b => b.classList.toggle("active", b.dataset.artMode === mode));
+    document.getElementById("artTargetWrap").classList.toggle("hidden", mode !== "revise");
+    document.getElementById("artKindWrap").classList.toggle("hidden", mode === "revise");
+  }
+  document.querySelectorAll("[data-art-mode]").forEach(b => b.addEventListener("click", () => syncArtModalMode(b.dataset.artMode)));
+
+  window.openSaveArtifactModal = async function({ upload = false, markdownText = null, sourceKey = null, defaultTitle = "", kind = "document" } = {}){
+    S.artModalCtx = { mode: "declare", upload, markdownText, sourceKey };
+    document.getElementById("artModalTitle").textContent = upload ? "上传文档到成果库" : "保存为对话成果";
+    document.getElementById("artModalDesc").textContent = upload
+      ? "支持将本地定稿文档上传为新成果（v1），或作为已有成果的新版本（v2 / v3…）。"
+      : "将本次分析内容固化为独立成果文档，保留与当前对话的来源关联，支持后续迭代修订。";
+    document.getElementById("artFileWrap").classList.toggle("hidden", !upload);
+    document.getElementById("artFileInput").value = "";
+    document.getElementById("artTitleInput").value = defaultTitle || "";
+    document.getElementById("artKindSelect").value = kind || "document";
+    document.getElementById("artNoteInput").value = upload ? "上传归档" : "从对话沉淀生成";
+    document.getElementById("artModalMsg").textContent = "";
+    syncArtModalMode("declare");
+
+    // Populate existing artifacts dropdown for revise mode
+    const sel = document.getElementById("artTargetSelect");
+    try{
+      const r = await fetch(`${API}/projects/${S.projectId}/artifacts?page=1&page_size=50`);
+      const d = r.ok ? await r.json() : { items: [] };
+      const items = d.items || [];
+      sel.innerHTML = items.length
+        ? items.map(it => `<option value="${escHtml(it.artifact_id)}">${escHtml(it.title)} (${escHtml(it.version_label)})</option>`).join("")
+        : `<option value="">（当前研究区暂无已有成果）</option>`;
+    }catch{
+      sel.innerHTML = `<option value="">（加载失败）</option>`;
+    }
+    document.getElementById("artifactModal").classList.add("open");
+    if(!upload) document.getElementById("artTitleInput").focus();
+  };
+
+  document.getElementById("btnUploadArtifact").addEventListener("click", () => window.openSaveArtifactModal({ upload: true }));
+  document.getElementById("btnCloseArtifactModal").addEventListener("click", () => document.getElementById("artifactModal").classList.remove("open"));
+  document.getElementById("artifactModal").addEventListener("click", (e) => { if(e.target.id === "artifactModal") e.target.classList.remove("open"); });
+  document.getElementById("artFileInput").addEventListener("change", (e) => {
+    const f = e.target.files?.[0];
+    if(f && !document.getElementById("artTitleInput").value.trim()){
+      document.getElementById("artTitleInput").value = f.name.replace(/\.[^.]+$/, "");
+    }
+  });
+
+  document.getElementById("btnConfirmArtifactModal").addEventListener("click", async () => {
+    const ctx = S.artModalCtx;
+    const msgEl = document.getElementById("artModalMsg");
+    msgEl.textContent = "";
+    const mode = ctx.mode;
+    const title = document.getElementById("artTitleInput").value.trim();
+    const kind = document.getElementById("artKindSelect").value;
+    const note = document.getElementById("artNoteInput").value.trim();
+    const targetId = document.getElementById("artTargetSelect").value;
+
+    if(mode === "declare" && !title){ msgEl.textContent = "请填写成果标题"; return; }
+    if(mode === "revise" && !targetId){ msgEl.textContent = "请先选择要修订的已有成果"; return; }
+
+    const payload = {
+      title: title || undefined,
+      kind,
+      note: note || (mode === "revise" ? "内容修订" : "初稿生成"),
+      session_id: S.sessionId || undefined,
+      session_title: S.sessionId ? (S.sessionMeta[S.sessionId]?.title || document.getElementById("chatTitle")?.textContent || "") : undefined,
+    };
+
+    if(ctx.upload){
+      const f = document.getElementById("artFileInput").files?.[0];
+      if(!f){ msgEl.textContent = "请选择要上传的本地文件"; return; }
+      if(f.size > 25 * 1024 * 1024){ msgEl.textContent = "单个文件不能超过 25 MB"; return; }
+      const buf = await f.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let bin = "";
+      for(let i = 0; i < bytes.length; i += 8192){
+        bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      }
+      payload.filename = f.name;
+      payload.content_base64 = btoa(bin);
+    } else if(ctx.sourceKey){
+      payload.source_key = ctx.sourceKey;
+    } else if(ctx.markdownText != null){
+      payload.content_text = ctx.markdownText;
+      payload.filename = `${title || "分析简报"}.md`;
+    } else {
+      msgEl.textContent = "缺少可保存的文档内容"; return;
+    }
+
+    const url = mode === "revise"
+      ? `${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(targetId)}/revise`
+      : `${API}/projects/${S.projectId}/artifacts`;
+    const r = await fetch(url, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if(r.ok){
+      const res = await r.json();
+      document.getElementById("artifactModal").classList.remove("open");
+      await refreshDeliverables();
+      const art = res.artifact;
+      showToast(`已保存成果「${art?.title || ""}」${art?.version_label || ""}`);
+      if(art?.artifact_id){
+        openRightPanel("artifact", { artifactId: art.artifact_id, version: art.current_version });
+      }
+    } else {
+      const err = await r.json().catch(() => ({}));
+      msgEl.textContent = err.detail || "保存成果失败";
+    }
+  });
 
   S.sessionScope = "mine";
 
@@ -3368,6 +3797,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     inner.innerHTML = "";
     let firstUserText = "";
     let pendingTools = new Map();
+    let pendingArtifacts = [];
     for(const ev of events || []){
       const ed = ev.data || ev;
       if(ev.type === "user/message" || ev.type === "prompt/received" || (ev.type === "turn/start" && ed.content)){
@@ -3383,9 +3813,12 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         if(!firstUserText) firstUserText = txt;
         appendMsg("user", renderMd(txt));
         pendingTools = new Map();
+        pendingArtifacts = [];
       } else if(ev.type === "tool/call"){
         const tn = String(ed.name || ed.toolCall?.name || "").replace(/^mcp__georisk__/, "");
         if(tn) pendingTools.set(tn, (pendingTools.get(tn) || 0) + 1);
+      } else if(ev.type === "artifact/declared" && ed && ed.artifact_id){
+        pendingArtifacts.push(ed);
       } else if(ev.type === "assistant/message"){
         const raw = ed.content || ed.message?.content;
         if(Array.isArray(raw)){
@@ -3399,8 +3832,11 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         const txt = extractTextFromBlocks(raw);
         if(txt){
           const trace = buildTraceSummary(pendingTools);
-          appendMsg("assistant", (trace ? `<div class="step-trace">✓ ${escHtml(trace)}</div>` : "") + renderMd(txt));
+          const cardsHtml = pendingArtifacts.map(a => buildArtifactCardHtml(a)).join("");
+          const b = appendMsg("assistant", (trace ? `<div class="step-trace">✓ ${escHtml(trace)}</div>` : "") + renderMd(txt) + cardsHtml);
+          attachAssistantFootActions(b, txt);
           pendingTools = new Map();
+          pendingArtifacts = [];
         }
       }
     }
@@ -3448,7 +3884,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       }
     }
 
-    if(m.lastPanel) openRightPanel(m.lastPanel, { docId: m.lastDocId || null });
+    if(m.lastPanel) openRightPanel(m.lastPanel, { docId: m.lastDocId || null, artifactId: m.lastArtifactId || null });
     else if(S.panelTab){ S.panelTab = null; S.panelFull = false; syncSplitLayout(); }
   }
 
@@ -3593,6 +4029,59 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     renderTurnBubble();
   }
 
+  function attachAssistantFootActions(bubbleEl, rawMarkdown){
+    if(!bubbleEl || !rawMarkdown || rawMarkdown.trim().length < 20) return;
+    const bar = document.createElement("div");
+    bar.className = "msg-foot-actions";
+    bar.innerHTML = `
+      <button type="button" class="msg-mini-btn" data-act="save-art">存为成果</button>
+      <button type="button" class="msg-mini-btn" data-act="copy-md">复制内容</button>
+    `;
+    bar.querySelector("[data-act='save-art']").addEventListener("click", () => {
+      const heading = (rawMarkdown.match(/^#{1,3}\s+(.+)$/m)?.[1] || "").replace(/[*`#]/g, "").trim();
+      const sessTitle = document.getElementById("chatTitle")?.textContent?.trim() || "";
+      const fallback = (heading || sessTitle || "地灾分析简报").slice(0, 36);
+      window.openSaveArtifactModal({ upload: false, markdownText: rawMarkdown, defaultTitle: fallback, kind: "document" });
+    });
+    bar.querySelector("[data-act='copy-md']").addEventListener("click", async () => {
+      try{ await navigator.clipboard.writeText(rawMarkdown); showToast("已复制 Markdown 内容"); }catch{}
+    });
+    bubbleEl.appendChild(bar);
+  }
+
+  function extractArtifactFromClientEvent(ed){
+    if(!ed || typeof ed !== "object") return null;
+    const chunks = [];
+    if(typeof ed.output === "string") chunks.push(ed.output);
+    if(typeof ed.result === "string") chunks.push(ed.result);
+    if(typeof ed.content === "string") chunks.push(ed.content);
+    const arr = Array.isArray(ed.content) ? ed.content : Array.isArray(ed.result?.content) ? ed.result.content : Array.isArray(ed.output?.content) ? ed.output.content : [];
+    for(const b of arr) if(b && typeof b.text === "string") chunks.push(b.text);
+    for(const raw of chunks){
+      if(!raw || !raw.includes("artifact_id")) continue;
+      try{
+        const p = JSON.parse(raw);
+        const art = p?.artifact?.artifact_id ? p.artifact : (p?.artifact_id ? p : null);
+        if(art){
+          const ver = p?.version || (Array.isArray(art.versions) ? art.versions[0] : null) || {};
+          return {
+            artifact_id: art.artifact_id,
+            title: art.title || art.filename || art.artifact_id,
+            kind: art.kind || "document",
+            kind_label: art.kind_label || "分析文档",
+            filename: ver.filename || art.filename || "",
+            version: Number(ver.version || art.current_version || 1),
+            version_label: ver.version_label || art.version_label || `v${ver.version || art.current_version || 1}`,
+            note: ver.note || art.latest_note || "",
+            description: art.description || "",
+            download_url: ver.download_url || art.download_url || "",
+          };
+        }
+      }catch{}
+    }
+    return null;
+  }
+
   function appendPostTurnActions(){
     if(!S.streamingBubble) return;
     const links = [];
@@ -3605,18 +4094,27 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     if(links.length){
       S.streamingBubble.insertAdjacentHTML("beforeend", `<div class="quick-links">${links.join("")}</div>`);
     }
-    if(S.turnGeneratedReport && S.reportInfo?.exists){
+    if(S.turnArtifacts && S.turnArtifacts.length){
+      const seen = new Set();
+      for(const art of S.turnArtifacts){
+        const key = `${art.artifact_id}:v${art.version}`;
+        if(seen.has(key)) continue;
+        seen.add(key);
+        S.streamingBubble.insertAdjacentHTML("beforeend", buildArtifactCardHtml(art));
+      }
+    } else if(S.turnGeneratedReport && S.reportInfo?.exists){
       S.streamingBubble.insertAdjacentHTML("beforeend", `
         <div class="deliv-card">
-          <div class="dc-l"><div class="dc-ic">W</div><div><b>${escHtml(S.reportInfo.filename || "地质灾害评价报告.docx")}</b><span>最新运行草稿 · 确认无误后可采纳为正式版本</span></div></div>
+          <div class="dc-l"><div class="dc-ic">W</div><div><b>${escHtml(S.reportInfo.filename || "地质灾害评价报告.docx")}</b><span>评估报告已生成 · 可在线预览或归档为成果</span></div></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <button type="button" class="ghost-btn" onclick="S.adoptedPreviewTarget=null;openRightPanel('report')">在线预览</button>
-            <button type="button" class="ghost-btn primary" onclick="openAdoptModal('report_docx','${escHtml(S.reportInfo.filename || "地质灾害评价报告.docx")}')">采纳为正式成果</button>
+            <button type="button" class="ghost-btn" onclick="openRightPanel('report')">在线预览</button>
+            <button type="button" class="ghost-btn primary" onclick="openSaveArtifactModal({sourceKey:'report_docx',defaultTitle:'${escHtml(S.projectName)}地质灾害评价报告',kind:'report'})">存入成果</button>
             <a class="ghost-btn" href="${escHtml(S.reportInfo.download_url)}" download>下载</a>
           </div>
         </div>
       `);
     }
+    attachAssistantFootActions(S.streamingBubble, S.streamingText);
     const sc = document.getElementById("chatScroll");
     sc.scrollTop = sc.scrollHeight;
   }
@@ -3648,7 +4146,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       const ev = payload.event, ed = ev.data || ev;
       if(ev.type === "turn/start"){
         setBusy(true); S.streamingBubble = null; S.streamingText = "";
-        S.turnToolCounts = new Map(); S.seenToolIds = new Set();
+        S.turnToolCounts = new Map(); S.seenToolIds = new Set(); S.turnArtifacts = [];
         S.turnGeneratedReport = false; S.turnUsedMap = false; S.turnUsedKb = false;
         ensureTurnBubble();
       } else if(ev.type === "tool/call"){
@@ -3660,16 +4158,23 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         const txt = extractTextFromBlocks(raw);
         if(txt){ S.streamingText = txt; renderTurnBubble(); }
       } else if(ev.type === "tool/result" || ev.type === "tool/end"){
+        const art = extractArtifactFromClientEvent(ed);
+        if(art){
+          S.turnArtifacts = S.turnArtifacts || [];
+          S.turnArtifacts.push(art);
+        }
         pollEvents();
       } else if(ev.type === "turn/end"){
         setBusy(false);
         if(S.streamingBubble && S.streamingText) renderTurnBubble();
         pollEvents().then(() => {
           appendPostTurnActions();
-          // Auto-open contextual right panel only when spatial or report deliverables were produced
-          if(S.turnGeneratedReport && S.reportInfo?.exists) openRightPanel("report");
+          const lastArt = (S.turnArtifacts && S.turnArtifacts.length) ? S.turnArtifacts[S.turnArtifacts.length - 1] : null;
+          if(lastArt){
+            openRightPanel("artifact", { artifactId: lastArt.artifact_id, version: lastArt.version });
+          } else if(S.turnGeneratedReport && S.reportInfo?.exists) openRightPanel("report");
           else if(S.turnUsedMap && S.panelTab !== "map") openRightPanel("map");
-          S.streamingBubble = null; S.streamingText = "";
+          S.streamingBubble = null; S.streamingText = ""; S.turnArtifacts = [];
           if(S.sessionId){ S.sessionCache.delete(S.sessionId); S.sessionUsage.delete(S.sessionId); }
           refreshSessions(); refreshDeliverables(); refreshCostBadge();
         });
@@ -3944,7 +4449,8 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     scheduleRender({ overlay: true });
   });
   async function switchProject(pid){
-    S.projectId = pid; S.savedRoi = null; S.lastStats = null; S.insarGrid = null; S.reportPreview = null; S.adoptedPreviewTarget = null;
+    S.projectId = pid; S.savedRoi = null; S.lastStats = null; S.insarGrid = null; S.reportPreview = null;
+    S.activeArtifactId = null; S.activeArtifactVersion = null; S.artPage = 1;
     document.getElementById("ctxBar").classList.remove("show");
     S.rasterLayers.forEach(r => { r.img = null; r.meta = null; });
     S.vectorLayers.forEach(v => { v.data = null; });
@@ -4399,7 +4905,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       settingsModal.classList.remove("open"); uploadModal.classList.remove("open");
       projectModal.classList.remove("open"); adminUsersModal.classList.remove("open");
       changePwdModal.classList.remove("open"); resetUserPwdModal.classList.remove("open");
-      document.getElementById("adoptModal").classList.remove("open");
+      document.getElementById("artifactModal").classList.remove("open");
       if(S.drawing){ S.drawing = false; S.drawRect = null; mapRoot.classList.remove("drawing"); document.getElementById("btnDraw").classList.remove("active"); scheduleRender({ overlay: true }); }
       if(S.lensOn){ S.lensOn = false; mapRoot.classList.remove("lens-mode"); document.getElementById("btnLens").classList.remove("active"); scheduleRender({ overlay: true }); }
     }

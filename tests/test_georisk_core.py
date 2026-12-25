@@ -147,6 +147,10 @@ def test_spatial_http_api_and_mcp_tool_registry(demo_settings: GeoRiskSettings) 
         "landslide_submit_review",
         "map_sync_viewport",
         "map_get_roi",
+        "artifact_declare",
+        "artifact_revise",
+        "artifact_list",
+        "artifact_read",
     }
     assert expected.issubset(names), f"Missing MCP tools: {expected - names}"
 
@@ -210,7 +214,7 @@ def test_project_creation_layer_upload_and_kb_delete(demo_settings: GeoRiskSetti
     assert client.delete(f"/api/kb/documents/{doc_id}").status_code == 200
 
 
-def test_deliverables_draft_and_multiversion_adoption(demo_settings: GeoRiskSettings) -> None:
+def test_syfo_style_artifacts_declare_revise_search_pagination_and_preview(demo_settings: GeoRiskSettings) -> None:
     store = ProjectStore(demo_settings)
     risk = RiskAssessmentWrapper(store)
     risk.run_susceptibility("demo_zigui", model_name="random_forest", n_estimators=20)
@@ -219,34 +223,73 @@ def test_deliverables_draft_and_multiversion_adoption(demo_settings: GeoRiskSett
     app = create_app(demo_settings)
     client = TestClient(app)
 
-    d0 = client.get("/api/projects/demo_zigui/deliverables").json()
-    assert any(x["source_key"] == "report_docx" and not x["already_adopted"] for x in d0["drafts"])
-    assert len(d0["adopted"]) == 0
+    # 1. Clean empty state (base raster overlays must NOT leak into deliverables)
+    d0 = client.get("/api/projects/demo_zigui/artifacts").json()
+    assert d0["total"] == 0 and d0["items"] == []
 
-    # Adopt v1 & v2
-    a1 = client.post(
-        "/api/projects/demo_zigui/deliverables/adopt",
-        json={"source_key": "report_docx", "title": "秭归滑坡评价报告", "note": "初稿定版"},
+    # 2. Declare Markdown document artifact v1 anchored to a session
+    c1 = client.post(
+        "/api/projects/demo_zigui/artifacts",
+        json={
+            "title": "茅坪镇滑坡隐患排查简报",
+            "kind": "document",
+            "content_text": "# 茅坪镇排查简报\n\n高危区面积 1.24 km²。",
+            "note": "初稿生成",
+            "session_id": "session-maoping-01",
+            "session_title": "帮我分析茅坪镇滑坡风险",
+        },
         headers={"x-georisk-user": "yusong", "x-georisk-role": "admin"},
     )
-    assert a1.status_code == 200 and a1.json()["version"]["version"] == 1
-    assert a1.json()["version"]["adopted_by"] == "yusong"
+    assert c1.status_code == 200
+    art1 = c1.json()["artifact"]
+    aid1 = art1["artifact_id"]
+    assert art1["current_version"] == 1 and art1["created_by"] == "yusong"
+    assert art1["session_id"] == "session-maoping-01"
 
-    a2 = client.post(
-        "/api/projects/demo_zigui/deliverables/adopt",
-        json={"source_key": "report_docx", "title": "秭归滑坡评价报告", "note": "复核修订版"},
+    # 3. Same-object revise -> v2 (keeps v1 immutable)
+    r2 = client.post(
+        f"/api/projects/demo_zigui/artifacts/{aid1}/revise",
+        json={
+            "content_text": "# 茅坪镇排查简报（修订版）\n\n补充强降雨工况监测建议。",
+            "note": "补充强降雨工况建议",
+        },
         headers={"x-georisk-user": "chao", "x-georisk-role": "user"},
     )
-    assert a2.status_code == 200 and a2.json()["version"]["version"] == 2
+    assert r2.status_code == 200 and r2.json()["version"]["version"] == 2
 
-    # Preview & download v1 independently
-    p1 = client.get("/api/projects/demo_zigui/deliverables/adopted/report_docx/v1/preview")
-    assert p1.status_code == 200 and p1.json()["is_adopted"] is True and p1.json()["version"] == 1
-    dl1 = client.get("/api/projects/demo_zigui/deliverables/adopted/report_docx/v1/download")
-    assert dl1.status_code == 200 and len(dl1.content) > 1000
+    p_v1 = client.get(f"/api/projects/demo_zigui/artifacts/{aid1}/v1/preview").json()
+    p_v2 = client.get(f"/api/projects/demo_zigui/artifacts/{aid1}/v2/preview").json()
+    assert p_v1["preview_type"] == "markdown" and "1.24 km²" in p_v1["content"]
+    assert p_v2["preview_type"] == "markdown" and "强降雨工况" in p_v2["content"]
 
-    # Delete v1, keep v2
-    del1 = client.delete("/api/projects/demo_zigui/deliverables/adopted/report_docx/v1")
-    assert del1.status_code == 200
-    d1 = client.get("/api/projects/demo_zigui/deliverables").json()
-    assert len(d1["adopted"][0]["versions"]) == 1 and d1["adopted"][0]["versions"][0]["version"] == 2
+    # 4. Declare Word report snapshot as independent artifact
+    c2 = client.post(
+        "/api/projects/demo_zigui/artifacts",
+        json={"title": "秭归示范区易发性评价报告", "source_key": "report_docx", "note": "全区五折验证报告"},
+        headers={"x-georisk-user": "chao", "x-georisk-role": "user"},
+    )
+    assert c2.status_code == 200
+    aid2 = c2.json()["artifact"]["artifact_id"]
+    p_doc = client.get(f"/api/projects/demo_zigui/artifacts/{aid2}/v1/preview")
+    assert p_doc.status_code == 200 and p_doc.json()["preview_type"] == "docx" and len(p_doc.json()["blocks"]) > 0
+    dl_doc = client.get(f"/api/projects/demo_zigui/artifacts/{aid2}/v1/download")
+    assert dl_doc.status_code == 200 and len(dl_doc.content) > 1000
+
+    # 5. Search, filter by kind/author, and pagination
+    q_res = client.get("/api/projects/demo_zigui/artifacts?q=茅坪镇").json()
+    assert q_res["total"] == 1 and q_res["items"][0]["artifact_id"] == aid1
+    k_res = client.get("/api/projects/demo_zigui/artifacts?kind=report").json()
+    assert k_res["total"] == 1 and k_res["items"][0]["artifact_id"] == aid2
+    pg_res = client.get("/api/projects/demo_zigui/artifacts?page=1&page_size=1").json()
+    assert pg_res["total"] == 2 and pg_res["total_pages"] == 2 and len(pg_res["items"]) == 1
+
+    # 6. Rename + delete v1 (keep v2) + delete whole artifact
+    rn = client.patch(f"/api/projects/demo_zigui/artifacts/{aid1}", json={"title": "茅坪镇滑坡隐患专题简报"})
+    assert rn.status_code == 200 and rn.json()["artifact"]["title"] == "茅坪镇滑坡隐患专题简报"
+    del_v1 = client.delete(f"/api/projects/demo_zigui/artifacts/{aid1}/v1")
+    assert del_v1.status_code == 200
+    meta_after = client.get(f"/api/projects/demo_zigui/artifacts/{aid1}").json()["artifact"]
+    assert len(meta_after["versions"]) == 1 and meta_after["versions"][0]["version"] == 2
+    assert client.delete(f"/api/projects/demo_zigui/artifacts/{aid1}").status_code == 200
+    assert client.delete(f"/api/projects/demo_zigui/artifacts/{aid2}").status_code == 200
+    assert client.get("/api/projects/demo_zigui/artifacts").json()["total"] == 0

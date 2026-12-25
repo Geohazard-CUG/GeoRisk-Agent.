@@ -1,12 +1,32 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
+import mimetypes
+import re
 import shutil
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
 from .project_store import ProjectStore
+
+
+KIND_LABELS: dict[str, str] = {
+    "report": "评估报告",
+    "document": "分析文档",
+    "inventory": "隐患台账",
+    "stats": "空间统计",
+}
+
+FIGURE_LABELS: dict[str, str] = {
+    "04_roc_pr_curves.png": "ROC / PR 验证曲线",
+    "03_feature_importance.png": "致灾因子重要性排序",
+    "02_class_fractions.png": "五级易发性面积占比",
+    "01_validation_calibration.png": "概率校准与验证诊断",
+}
 
 
 def parse_docx_blocks(docx_path: Path) -> list[dict[str, Any]]:
@@ -37,49 +57,92 @@ def parse_docx_blocks(docx_path: Path) -> list[dict[str, Any]]:
                 tbl = Table(child, doc)
                 rows = [[cell.text.strip() for cell in row.cells] for row in tbl.rows]
                 if rows:
-                    blocks.append({"type": "table", "rows": rows[:40]})
-            if len(blocks) >= 140:
+                    blocks.append({"type": "table", "rows": rows[:60]})
+            if len(blocks) >= 160:
                 break
     except Exception as exc:
         blocks = [{"type": "p", "text": f"报告在线解析失败（可直接下载原文件查看）：{exc}"}]
     return blocks
 
 
-FIGURE_LABELS = {
-    "04_roc_pr_curves.png": "ROC / PR 验证曲线",
-    "03_feature_importance.png": "致灾因子重要性排序",
-    "02_class_fractions.png": "五级易发性面积占比",
-    "01_validation_calibration.png": "概率校准与验证诊断",
-}
+def _sanitize_filename(name: str, default_ext: str = ".md") -> str:
+    base = Path(name or "").name.strip()
+    base = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", base).strip(" .")
+    if not base:
+        base = f"deliverable{default_ext}"
+    if "." not in base:
+        base = f"{base}{default_ext}"
+    return base[:140]
+
+
+def _infer_kind(kind: str | None, filename: str) -> str:
+    k = (kind or "").strip().lower()
+    if k in KIND_LABELS:
+        return k
+    ext = Path(filename).suffix.lower()
+    if ext in {".docx", ".doc", ".pdf"}:
+        return "report"
+    if ext in {".geojson", ".gpkg", ".shp", ".kml"}:
+        return "inventory"
+    if ext in {".csv", ".xlsx", ".xls", ".json"}:
+        return "stats"
+    return "document"
+
+
+def _guess_mime(filename: str) -> str:
+    ext = Path(filename).suffix.lower()
+    custom = {
+        ".md": "text/markdown; charset=utf-8",
+        ".markdown": "text/markdown; charset=utf-8",
+        ".geojson": "application/geo+json; charset=utf-8",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".csv": "text/csv; charset=utf-8",
+        ".json": "application/json; charset=utf-8",
+        ".pdf": "application/pdf",
+    }
+    if ext in custom:
+        return custom[ext]
+    mt, _ = mimetypes.guess_type(filename)
+    return mt or "application/octet-stream"
+
+
+def read_active_context(projects_root: Path) -> dict[str, Any]:
+    """Read best-effort live chat session context written by the web gateway."""
+    ctx_file = projects_root / ".active_context.json"
+    if not ctx_file.is_file():
+        return {}
+    try:
+        data = json.loads(ctx_file.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
 
 
 class DeliverablesService:
-    """Separates live tool drafts from formally adopted, versioned project deliverables."""
+    """Syfo-style Artifact store: conversation-produced, same-object multi-version deliverables."""
 
     def __init__(self, store: ProjectStore) -> None:
         self.store = store
 
-    def _registry_path(self, project_id: str) -> Path:
-        out = self.store.project_dir(project_id) / "outputs"
-        out.mkdir(parents=True, exist_ok=True)
-        return out / "deliverables_registry.json"
-
-    def _adopted_root(self, project_id: str) -> Path:
-        root = self.store.project_dir(project_id) / "outputs" / "adopted"
+    def _artifacts_root(self, project_id: str) -> Path:
+        root = self.store.project_dir(project_id) / "outputs" / "artifacts"
         root.mkdir(parents=True, exist_ok=True)
         return root
+
+    def _registry_path(self, project_id: str) -> Path:
+        return self._artifacts_root(project_id) / "registry.json"
 
     def _read_registry(self, project_id: str) -> dict[str, Any]:
         rp = self._registry_path(project_id)
         if not rp.is_file():
-            return {"adopted": []}
+            return {"artifacts": []}
         try:
             data = json.loads(rp.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and isinstance(data.get("adopted"), list):
+            if isinstance(data, dict) and isinstance(data.get("artifacts"), list):
                 return data
         except json.JSONDecodeError:
             pass
-        return {"adopted": []}
+        return {"artifacts": []}
 
     def _write_registry(self, project_id: str, data: dict[str, Any]) -> None:
         rp = self._registry_path(project_id)
@@ -98,325 +161,669 @@ class DeliverablesService:
         docx_files = sorted(reports_dir.glob("*.docx"), key=lambda p: p.stat().st_mtime, reverse=True)
         return docx_files[0] if docx_files else None
 
-    def _scan_drafts(self, project_id: str) -> list[dict[str, Any]]:
-        pdir = self.store.project_dir(project_id)
-        drafts: list[dict[str, Any]] = []
-
-        report_docx = self.find_latest_report(project_id)
-        if report_docx is not None:
-            st = report_docx.stat()
-            drafts.append({
-                "source_key": "report_docx",
-                "id": "report_docx",
-                "name": report_docx.name,
-                "kind": "report",
-                "kind_label": "评估报告",
-                "summary": f"Word 评价报告（{max(1, round(st.st_size / 1024))} KB）",
-                "updated_at": int(st.st_mtime),
-                "fingerprint": f"report:{int(st.st_mtime)}:{st.st_size}",
-                "download_url": f"/georisk/api/projects/{project_id}/report-download",
-                "action": "report",
+    def _decorate_artifact(self, project_id: str, item: dict[str, Any]) -> dict[str, Any]:
+        aid = item["artifact_id"]
+        raw_versions = item.get("versions") or []
+        versions_desc = sorted(raw_versions, key=lambda v: int(v.get("version", 0)), reverse=True)
+        decorated_versions = []
+        for v in versions_desc:
+            ver = int(v["version"])
+            decorated_versions.append({
+                **v,
+                "version": ver,
+                "version_label": v.get("version_label") or f"v{ver}",
+                "download_url": f"/georisk/api/projects/{project_id}/artifacts/{aid}/v{ver}/download",
+                "raw_url": f"/georisk/api/projects/{project_id}/artifacts/{aid}/v{ver}/raw",
+                "preview_url": f"/georisk/api/projects/{project_id}/artifacts/{aid}/v{ver}/preview",
             })
-
-        cand_path = pdir / "outputs" / "insar_candidates.geojson"
-        if cand_path.is_file():
-            st = cand_path.stat()
-            fc = json.loads(cand_path.read_text(encoding="utf-8"))
-            feats = fc.get("features", [])
-            conf = sum(1 for f in feats if (f.get("properties") or {}).get("review_status") == "confirmed")
-            pend = sum(1 for f in feats if (f.get("properties") or {}).get("review_status", "pending") == "pending")
-            drafts.append({
-                "source_key": "insar_candidates",
-                "id": "insar_candidates",
-                "name": "InSAR 活动滑坡复核台账.geojson",
-                "kind": "inventory",
-                "kind_label": "隐患台账",
-                "summary": f"共 {len(feats)} 处候选靶区（已确认 {conf} 处 · 待复核 {pend} 处）",
-                "updated_at": int(st.st_mtime),
-                "fingerprint": f"insar:{int(st.st_mtime)}:{st.st_size}:{conf}",
-                "download_url": f"/georisk/api/projects/{project_id}/geojson/output%3Ainsar_candidates",
-                "action": "dossier",
-            })
-
-        stats_path = pdir / "outputs" / "last_stats_roi.geojson"
-        if stats_path.is_file():
-            st = stats_path.stat()
-            drafts.append({
-                "source_key": "last_stats_roi",
-                "id": "last_stats_roi",
-                "name": "多 GIS 联合空间统计区.geojson",
-                "kind": "inventory",
-                "kind_label": "空间统计",
-                "summary": "最近一次多图层联合空间统计边界与汇总结果",
-                "updated_at": int(st.st_mtime),
-                "fingerprint": f"stats:{int(st.st_mtime)}:{st.st_size}",
-                "download_url": f"/georisk/api/projects/{project_id}/geojson/output%3Alast_stats_roi",
-                "action": "stats",
-            })
-
-        ov_dir = pdir / "outputs" / "overlays"
-        if ov_dir.is_dir():
-            pngs = sorted(ov_dir.glob("*.png"))
-            if pngs:
-                ov_names = [p.stem for p in pngs]
-                latest_ts = max(int(p.stat().st_mtime) for p in pngs)
-                drafts.append({
-                    "source_key": "spatial_overlays",
-                    "id": "spatial_overlays",
-                    "name": "专题空间栅格图层组",
-                    "kind": "layer",
-                    "kind_label": "专题图层",
-                    "summary": "已发布图层：" + " / ".join(ov_names),
-                    "updated_at": latest_ts,
-                    "fingerprint": f"overlays:{latest_ts}:{','.join(ov_names)}",
-                    "download_url": None,
-                    "action": "map",
-                })
-        return drafts
-
-    def list_deliverables(self, project_id: str) -> dict[str, Any]:
-        reg = self._read_registry(project_id)
-        adopted_list: list[dict[str, Any]] = reg.get("adopted", [])
-        drafts = self._scan_drafts(project_id)
-
-        adopted_by_source: dict[str, dict[str, Any]] = {
-            item["source_key"]: item for item in adopted_list if item.get("source_key")
-        }
-        enriched_drafts = []
-        for d in drafts:
-            rec = adopted_by_source.get(d["source_key"])
-            latest_ver = rec["versions"][-1] if rec and rec.get("versions") else None
-            enriched_drafts.append({
-                **d,
-                "already_adopted": bool(latest_ver and latest_ver.get("fingerprint") == d["fingerprint"]),
-                "latest_version": latest_ver["version"] if latest_ver else 0,
-            })
-
-        # Decorate adopted version download/preview URLs dynamically
-        decorated_adopted = []
-        for item in adopted_list:
-            did = item["deliverable_id"]
-            versions = []
-            for v in item.get("versions", []):
-                ver = int(v["version"])
-                v_copy = {
-                    **v,
-                    "download_url": (
-                        f"/georisk/api/projects/{project_id}/deliverables/adopted/{did}/v{ver}/download"
-                        if v.get("primary_file")
-                        else None
-                    ),
-                    "preview_url": (
-                        f"/georisk/api/projects/{project_id}/deliverables/adopted/{did}/v{ver}/preview"
-                        if item.get("kind") == "report"
-                        else None
-                    ),
-                }
-                versions.append(v_copy)
-            if versions:
-                decorated_adopted.append({
-                    **item,
-                    "versions": list(reversed(versions)),  # newest first
-                    "latest_version": versions[-1]["version"],
-                    "updated_at": versions[-1]["adopted_at"],
-                })
-
+        latest = decorated_versions[0] if decorated_versions else None
+        kind = item.get("kind") or "document"
         return {
+            "artifact_id": aid,
             "project_id": project_id,
-            "drafts": enriched_drafts,
-            "adopted": decorated_adopted,
-            # Backwards-compatible flat list for existing callers
-            "deliverables": enriched_drafts,
+            "title": item.get("title") or (latest["filename"] if latest else aid),
+            "kind": kind,
+            "kind_label": KIND_LABELS.get(kind, "分析文档"),
+            "description": item.get("description") or "",
+            "session_id": item.get("session_id") or "",
+            "session_title": item.get("session_title") or "",
+            "created_by": item.get("created_by") or "Agent",
+            "created_at": int(item.get("created_at") or (latest["created_at"] if latest else 0)),
+            "updated_at": int(item.get("updated_at") or (latest["created_at"] if latest else 0)),
+            "current_version": latest["version"] if latest else 0,
+            "version_label": latest["version_label"] if latest else "v0",
+            "version_count": len(decorated_versions),
+            "filename": latest["filename"] if latest else "",
+            "mime_type": latest.get("mime_type", "") if latest else "",
+            "size_bytes": int(latest.get("size_bytes", 0)) if latest else 0,
+            "latest_note": latest.get("note", "") if latest else "",
+            "download_url": latest["download_url"] if latest else None,
+            "raw_url": latest["raw_url"] if latest else None,
+            "preview_url": latest["preview_url"] if latest else None,
+            "versions": decorated_versions,
         }
 
-    def adopt_draft(
+    def _store_version_files(
+        self,
+        snap_dir: Path,
+        *,
+        filename: str,
+        content_text: str | None = None,
+        content_bytes: bytes | None = None,
+        source_path: Path | None = None,
+        extra_sources: dict[str, Path] | None = None,
+    ) -> tuple[str, int, list[str]]:
+        snap_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = _sanitize_filename(filename)
+        dest = snap_dir / safe_name
+
+        if source_path is not None:
+            if not source_path.is_file():
+                raise FileNotFoundError(f"源文件不存在：{source_path}")
+            shutil.copy2(source_path, dest)
+        elif content_bytes is not None:
+            dest.write_bytes(content_bytes)
+        elif content_text is not None:
+            dest.write_text(content_text, encoding="utf-8")
+        else:
+            raise ValueError("必须提供 content_text、content_bytes 或 source_path 之一")
+
+        extra_files: list[str] = []
+        if extra_sources:
+            for rel, src_fp in extra_sources.items():
+                if not src_fp or not src_fp.is_file():
+                    continue
+                clean_rel = Path(rel).as_posix().lstrip("/")
+                if ".." in clean_rel.split("/"):
+                    continue
+                target = (snap_dir / clean_rel).resolve()
+                if not str(target).startswith(str(snap_dir.resolve())):
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_fp, target)
+                extra_files.append(clean_rel)
+
+        return safe_name, int(dest.stat().st_size), extra_files
+
+    def declare_artifact(
+        self,
+        project_id: str,
+        *,
+        title: str,
+        kind: str | None = None,
+        filename: str | None = None,
+        content_text: str | None = None,
+        content_bytes: bytes | None = None,
+        source_path: Path | None = None,
+        description: str = "",
+        note: str = "初稿生成",
+        created_by: str = "",
+        session_id: str | None = None,
+        session_title: str | None = None,
+        extra_sources: dict[str, Path] | None = None,
+    ) -> dict[str, Any]:
+        clean_title = (title or "").strip()
+        if not clean_title:
+            raise ValueError("成果标题不能为空")
+
+        ctx = read_active_context(self.store.settings.projects_root)
+        eff_session_id = (session_id if session_id is not None else ctx.get("session_id")) or ""
+        eff_session_title = (session_title if session_title is not None else ctx.get("session_title")) or ""
+        eff_actor = (created_by or ctx.get("actor") or "Agent").strip()
+
+        if filename:
+            raw_fname = filename
+        elif source_path is not None:
+            raw_fname = source_path.name
+        else:
+            raw_fname = f"{clean_title}.md"
+        safe_fname = _sanitize_filename(raw_fname, default_ext=".md")
+        eff_kind = _infer_kind(kind, safe_fname)
+
+        aid = f"art_{time.strftime('%Y%m%d')}_{uuid.uuid4().hex[:6]}"
+        snap_dir = self._artifacts_root(project_id) / aid / "v1"
+        stored_name, size_bytes, extra_files = self._store_version_files(
+            snap_dir,
+            filename=safe_fname,
+            content_text=content_text,
+            content_bytes=content_bytes,
+            source_path=source_path,
+            extra_sources=extra_sources,
+        )
+
+        now = int(time.time())
+        ver_entry = {
+            "version": 1,
+            "version_label": "v1",
+            "filename": stored_name,
+            "mime_type": _guess_mime(stored_name),
+            "size_bytes": size_bytes,
+            "note": (note or "初稿生成").strip(),
+            "created_by": eff_actor,
+            "created_at": now,
+            "session_id": eff_session_id,
+            "extra_files": extra_files,
+        }
+        artifact_obj = {
+            "artifact_id": aid,
+            "project_id": project_id,
+            "title": clean_title,
+            "kind": eff_kind,
+            "description": (description or "").strip(),
+            "session_id": eff_session_id,
+            "session_title": eff_session_title,
+            "created_by": eff_actor,
+            "created_at": now,
+            "updated_at": now,
+            "current_version": 1,
+            "versions": [ver_entry],
+        }
+
+        reg = self._read_registry(project_id)
+        reg.setdefault("artifacts", []).append(artifact_obj)
+        self._write_registry(project_id, reg)
+
+        decorated = self._decorate_artifact(project_id, artifact_obj)
+        return {"ok": True, "artifact": decorated, "version": decorated["versions"][0]}
+
+    def revise_artifact(
+        self,
+        project_id: str,
+        artifact_id: str,
+        *,
+        filename: str | None = None,
+        content_text: str | None = None,
+        content_bytes: bytes | None = None,
+        source_path: Path | None = None,
+        title: str | None = None,
+        description: str | None = None,
+        note: str = "内容修订",
+        created_by: str = "",
+        session_id: str | None = None,
+        extra_sources: dict[str, Path] | None = None,
+    ) -> dict[str, Any]:
+        reg = self._read_registry(project_id)
+        target = next((a for a in reg.get("artifacts", []) if a.get("artifact_id") == artifact_id), None)
+        if target is None:
+            raise FileNotFoundError(f"成果不存在：{artifact_id}")
+
+        ctx = read_active_context(self.store.settings.projects_root)
+        eff_session_id = (session_id if session_id is not None else ctx.get("session_id")) or target.get("session_id") or ""
+        eff_actor = (created_by or ctx.get("actor") or "Agent").strip()
+
+        existing_versions = target.get("versions") or []
+        prev_latest = max(existing_versions, key=lambda v: int(v.get("version", 0))) if existing_versions else None
+        next_ver = (int(prev_latest["version"]) + 1) if prev_latest else 1
+
+        if filename:
+            raw_fname = filename
+        elif source_path is not None:
+            raw_fname = source_path.name
+        elif prev_latest and prev_latest.get("filename"):
+            raw_fname = prev_latest["filename"]
+        else:
+            raw_fname = f"{target.get('title', artifact_id)}.md"
+
+        snap_dir = self._artifacts_root(project_id) / artifact_id / f"v{next_ver}"
+        stored_name, size_bytes, extra_files = self._store_version_files(
+            snap_dir,
+            filename=raw_fname,
+            content_text=content_text,
+            content_bytes=content_bytes,
+            source_path=source_path,
+            extra_sources=extra_sources,
+        )
+
+        now = int(time.time())
+        ver_entry = {
+            "version": next_ver,
+            "version_label": f"v{next_ver}",
+            "filename": stored_name,
+            "mime_type": _guess_mime(stored_name),
+            "size_bytes": size_bytes,
+            "note": (note or f"修订 v{next_ver}").strip(),
+            "created_by": eff_actor,
+            "created_at": now,
+            "session_id": eff_session_id,
+            "extra_files": extra_files,
+        }
+        target.setdefault("versions", []).append(ver_entry)
+        target["current_version"] = next_ver
+        target["updated_at"] = now
+        if title is not None and title.strip():
+            target["title"] = title.strip()
+        if description is not None:
+            target["description"] = description.strip()
+        if not target.get("session_id") and eff_session_id:
+            target["session_id"] = eff_session_id
+
+        self._write_registry(project_id, reg)
+        decorated = self._decorate_artifact(project_id, target)
+        return {"ok": True, "artifact": decorated, "version": decorated["versions"][0]}
+
+    def declare_from_susceptibility_report(
+        self,
+        project_id: str,
+        *,
+        title: str | None = None,
+        description: str = "",
+        note: str = "区域易发性评价报告生成",
+        created_by: str = "",
+        session_id: str | None = None,
+        session_title: str | None = None,
+        revise_artifact_id: str | None = None,
+    ) -> dict[str, Any]:
+        pdir = self.store.project_dir(project_id)
+        report_docx = self.find_latest_report(project_id)
+        if report_docx is None:
+            raise FileNotFoundError("未找到最新生成的 Word 评价报告")
+
+        extra: dict[str, Path] = {}
+        eval_json = pdir / "outputs" / "susceptibility_run" / "reports" / "evaluation_summary.json"
+        if eval_json.is_file():
+            extra["evaluation_summary.json"] = eval_json
+        fig_dir = pdir / "outputs" / "susceptibility_run" / "figures"
+        if fig_dir.is_dir():
+            for fn in FIGURE_LABELS:
+                fp = fig_dir / fn
+                if fp.is_file():
+                    extra[f"figures/{fn}"] = fp
+
+        proj_meta = self.store.get_project_meta(project_id)
+        proj_name = (proj_meta or {}).get("name") or project_id
+        eff_title = (title or f"{proj_name}地质灾害易发性评价报告").strip()
+        eff_desc = description or "基于空间交叉验证与五级易发性区划生成的 Word 评价报告（含验证图表）"
+
+        if revise_artifact_id:
+            return self.revise_artifact(
+                project_id,
+                revise_artifact_id,
+                filename=report_docx.name,
+                source_path=report_docx,
+                title=title,
+                description=description or None,
+                note=note,
+                created_by=created_by,
+                session_id=session_id,
+                extra_sources=extra,
+            )
+        return self.declare_artifact(
+            project_id,
+            title=eff_title,
+            kind="report",
+            filename=report_docx.name,
+            source_path=report_docx,
+            description=eff_desc,
+            note=note,
+            created_by=created_by,
+            session_id=session_id,
+            session_title=session_title,
+            extra_sources=extra,
+        )
+
+    def declare_from_output_snapshot(
         self,
         project_id: str,
         *,
         source_key: str,
         title: str | None = None,
-        note: str = "",
-        adopted_by: str = "unknown",
+        description: str = "",
+        note: str = "对话分析成果快照",
+        created_by: str = "",
         session_id: str | None = None,
+        session_title: str | None = None,
+        revise_artifact_id: str | None = None,
     ) -> dict[str, Any]:
-        drafts = {d["source_key"]: d for d in self._scan_drafts(project_id)}
-        draft = drafts.get(source_key)
-        if not draft:
-            raise FileNotFoundError(f"当前研究区暂无可采纳的产出：{source_key}")
-
-        pdir = self.store.project_dir(project_id)
-        reg = self._read_registry(project_id)
-        adopted_list: list[dict[str, Any]] = reg.setdefault("adopted", [])
-
-        existing = next((x for x in adopted_list if x.get("source_key") == source_key), None)
-        if existing is None:
-            existing = {
-                "deliverable_id": source_key,
-                "source_key": source_key,
-                "title": (title or draft["name"]).strip() or draft["name"],
-                "kind": draft["kind"],
-                "kind_label": draft["kind_label"],
-                "action": draft["action"],
-                "versions": [],
-            }
-            adopted_list.append(existing)
-        elif title and title.strip():
-            existing["title"] = title.strip()
-
-        next_ver = max((int(v.get("version", 0)) for v in existing["versions"]), default=0) + 1
-        snap_dir = self._adopted_root(project_id) / existing["deliverable_id"] / f"v{next_ver}"
-        snap_dir.mkdir(parents=True, exist_ok=True)
-
-        primary_file: str | None = None
-        extra_files: list[str] = []
-
+        """Snapshot an existing tool output (report_docx / insar_candidates / last_stats_roi) as an artifact."""
         if source_key == "report_docx":
-            src_docx = self.find_latest_report(project_id)
-            if src_docx is None:
-                raise FileNotFoundError("未找到 Word 评价报告文件")
-            shutil.copy2(src_docx, snap_dir / src_docx.name)
-            primary_file = src_docx.name
-            eval_json = pdir / "outputs" / "susceptibility_run" / "reports" / "evaluation_summary.json"
-            if eval_json.is_file():
-                shutil.copy2(eval_json, snap_dir / "evaluation_summary.json")
-                extra_files.append("evaluation_summary.json")
-            fig_dir = pdir / "outputs" / "susceptibility_run" / "figures"
-            if fig_dir.is_dir():
-                snap_figs = snap_dir / "figures"
-                snap_figs.mkdir(parents=True, exist_ok=True)
-                for fn in FIGURE_LABELS:
-                    fp = fig_dir / fn
-                    if fp.is_file():
-                        shutil.copy2(fp, snap_figs / fn)
-                        extra_files.append(f"figures/{fn}")
-        elif source_key == "insar_candidates":
+            return self.declare_from_susceptibility_report(
+                project_id,
+                title=title,
+                description=description,
+                note=note,
+                created_by=created_by,
+                session_id=session_id,
+                session_title=session_title,
+                revise_artifact_id=revise_artifact_id,
+            )
+        pdir = self.store.project_dir(project_id)
+        if source_key == "insar_candidates":
             src = pdir / "outputs" / "insar_candidates.geojson"
-            shutil.copy2(src, snap_dir / "insar_candidates.geojson")
-            primary_file = "insar_candidates.geojson"
+            if not src.is_file():
+                raise FileNotFoundError("当前研究区尚未生成 InSAR 活动滑坡复核台账")
+            extra: dict[str, Path] = {}
             rev = pdir / "outputs" / "landslide_reviews.json"
             if rev.is_file():
-                shutil.copy2(rev, snap_dir / "landslide_reviews.json")
-                extra_files.append("landslide_reviews.json")
-        elif source_key == "last_stats_roi":
-            src = pdir / "outputs" / "last_stats_roi.geojson"
-            shutil.copy2(src, snap_dir / "last_stats_roi.geojson")
-            primary_file = "last_stats_roi.geojson"
-        elif source_key == "spatial_overlays":
-            ov_dir = pdir / "outputs" / "overlays"
-            manifest = []
-            for p in sorted(ov_dir.glob("*.json")):
-                shutil.copy2(p, snap_dir / p.name)
-                manifest.append(p.stem)
-            (snap_dir / "layers_manifest.json").write_text(
-                json.dumps({"layers": manifest, "captured_at": int(time.time())}, ensure_ascii=False, indent=2),
-                encoding="utf-8",
+                extra["landslide_reviews.json"] = rev
+            eff_title = (title or f"InSAR 活动滑坡复核台账（{time.strftime('%m-%d %H:%M')}）").strip()
+            if revise_artifact_id:
+                return self.revise_artifact(
+                    project_id,
+                    revise_artifact_id,
+                    filename="insar_candidates.geojson",
+                    source_path=src,
+                    title=title,
+                    description=description or None,
+                    note=note,
+                    created_by=created_by,
+                    session_id=session_id,
+                    extra_sources=extra,
+                )
+            return self.declare_artifact(
+                project_id,
+                title=eff_title,
+                kind="inventory",
+                filename="insar_candidates.geojson",
+                source_path=src,
+                description=description or "InSAR 形变异常聚类与人工复核台账快照",
+                note=note,
+                created_by=created_by,
+                session_id=session_id,
+                session_title=session_title,
+                extra_sources=extra,
             )
-            primary_file = "layers_manifest.json"
+        if source_key == "last_stats_roi":
+            src = pdir / "outputs" / "last_stats_roi.geojson"
+            if not src.is_file():
+                raise FileNotFoundError("当前研究区尚未运行多图层空间统计")
+            eff_title = (title or f"多 GIS 联合空间统计区（{time.strftime('%m-%d %H:%M')}）").strip()
+            if revise_artifact_id:
+                return self.revise_artifact(
+                    project_id,
+                    revise_artifact_id,
+                    filename="last_stats_roi.geojson",
+                    source_path=src,
+                    title=title,
+                    description=description or None,
+                    note=note,
+                    created_by=created_by,
+                    session_id=session_id,
+                )
+            return self.declare_artifact(
+                project_id,
+                title=eff_title,
+                kind="stats",
+                filename="last_stats_roi.geojson",
+                source_path=src,
+                description=description or "多图层联合空间统计边界与汇总快照",
+                note=note,
+                created_by=created_by,
+                session_id=session_id,
+                session_title=session_title,
+            )
+        raise ValueError(f"不支持的产出快照类型：{source_key}")
 
-        ver_record = {
-            "version": next_ver,
-            "version_label": f"v{next_ver}",
-            "note": (note or "").strip() or f"采纳为正式成果 v{next_ver}",
-            "summary": draft["summary"],
-            "fingerprint": draft["fingerprint"],
-            "adopted_by": adopted_by,
-            "adopted_at": int(time.time()),
-            "session_id": session_id,
-            "primary_file": primary_file,
-            "extra_files": extra_files,
-        }
-        existing["versions"].append(ver_record)
-        self._write_registry(project_id, reg)
-        return {
-            "ok": True,
-            "deliverable_id": existing["deliverable_id"],
-            "title": existing["title"],
-            "version": ver_record,
-        }
-
-    def _version_dir(self, project_id: str, deliverable_id: str, version: int) -> tuple[dict[str, Any], dict[str, Any], Path]:
+    def list_artifacts(
+        self,
+        project_id: str,
+        *,
+        q: str = "",
+        kind: str = "all",
+        created_by: str = "all",
+        session_id: str = "",
+        sort: str = "updated_desc",
+        page: int = 1,
+        page_size: int = 20,
+    ) -> dict[str, Any]:
         reg = self._read_registry(project_id)
-        item = next((x for x in reg.get("adopted", []) if x.get("deliverable_id") == deliverable_id), None)
-        if not item:
-            raise FileNotFoundError(f"已采纳成果不存在：{deliverable_id}")
-        ver_rec = next((v for v in item.get("versions", []) if int(v.get("version", 0)) == int(version)), None)
-        if not ver_rec:
-            raise FileNotFoundError(f"版本不存在：{deliverable_id} v{version}")
-        snap_dir = self._adopted_root(project_id) / deliverable_id / f"v{int(version)}"
-        if not snap_dir.is_dir():
-            raise FileNotFoundError("归档快照目录缺失")
-        return item, ver_rec, snap_dir
+        all_items = [self._decorate_artifact(project_id, a) for a in reg.get("artifacts", []) if a.get("versions")]
 
-    def preview_adopted_report(self, project_id: str, deliverable_id: str, version: int) -> dict[str, Any]:
-        item, ver_rec, snap_dir = self._version_dir(project_id, deliverable_id, version)
-        primary = ver_rec.get("primary_file")
-        docx_path = (snap_dir / primary) if primary else None
-        blocks = parse_docx_blocks(docx_path) if docx_path and docx_path.is_file() else []
-        eval_path = snap_dir / "evaluation_summary.json"
-        evaluation = json.loads(eval_path.read_text(encoding="utf-8")) if eval_path.is_file() else None
-        figures = []
-        fig_dir = snap_dir / "figures"
-        if fig_dir.is_dir():
-            for fn, label in FIGURE_LABELS.items():
-                fp = fig_dir / fn
-                if fp.is_file():
-                    figures.append({
-                        "filename": fn,
-                        "label": label,
-                        "url": f"/georisk/api/projects/{project_id}/deliverables/adopted/{deliverable_id}/v{version}/figures/{fn}",
-                    })
+        counts_by_kind: dict[str, int] = {"all": len(all_items), **{k: 0 for k in KIND_LABELS}}
+        authors_set: set[str] = set()
+        for it in all_items:
+            k = it["kind"]
+            counts_by_kind[k] = counts_by_kind.get(k, 0) + 1
+            if it["created_by"]:
+                authors_set.add(it["created_by"])
+
+        filtered = all_items
+        if kind and kind != "all":
+            filtered = [it for it in filtered if it["kind"] == kind]
+        if created_by and created_by != "all":
+            filtered = [it for it in filtered if it["created_by"] == created_by]
+        if session_id:
+            filtered = [
+                it for it in filtered
+                if it["session_id"] == session_id
+                or any(v.get("session_id") == session_id for v in it["versions"])
+            ]
+        q_norm = (q or "").strip().lower()
+        if q_norm:
+            def _matches(it: dict[str, Any]) -> bool:
+                hay = " ".join([
+                    it.get("title", ""),
+                    it.get("description", ""),
+                    it.get("filename", ""),
+                    it.get("session_title", ""),
+                    it.get("created_by", ""),
+                    it.get("latest_note", ""),
+                ]).lower()
+                return all(tok in hay for tok in q_norm.split())
+            filtered = [it for it in filtered if _matches(it)]
+
+        if sort == "created_desc":
+            filtered.sort(key=lambda x: (x["created_at"], x["artifact_id"]), reverse=True)
+        elif sort == "title_asc":
+            filtered.sort(key=lambda x: (x["title"].lower(), -x["updated_at"]))
+        else:
+            filtered.sort(key=lambda x: (x["updated_at"], x["artifact_id"]), reverse=True)
+
+        total = len(filtered)
+        ps = max(1, min(100, int(page_size or 20)))
+        total_pages = max(1, (total + ps - 1) // ps)
+        pg = max(1, min(total_pages, int(page or 1)))
+        start = (pg - 1) * ps
+        page_items = filtered[start : start + ps]
+
         return {
-            "exists": bool(docx_path and docx_path.is_file()),
-            "is_adopted": True,
-            "deliverable_id": deliverable_id,
-            "version": int(version),
-            "version_label": ver_rec.get("version_label", f"v{version}"),
-            "adopted_by": ver_rec.get("adopted_by"),
-            "adopted_at": ver_rec.get("adopted_at"),
-            "note": ver_rec.get("note", ""),
-            "filename": f"{item['title']} ({ver_rec.get('version_label', f'v{version}')})",
-            "updated_at": ver_rec.get("adopted_at"),
-            "download_url": f"/georisk/api/projects/{project_id}/deliverables/adopted/{deliverable_id}/v{version}/download",
-            "blocks": blocks,
-            "evaluation": evaluation,
-            "figures": figures,
+            "project_id": project_id,
+            "total": total,
+            "total_all": len(all_items),
+            "page": pg,
+            "page_size": ps,
+            "total_pages": total_pages,
+            "counts_by_kind": counts_by_kind,
+            "authors": sorted(authors_set),
+            "items": page_items,
         }
 
-    def get_adopted_primary_file(self, project_id: str, deliverable_id: str, version: int) -> tuple[Path, str]:
-        _, ver_rec, snap_dir = self._version_dir(project_id, deliverable_id, version)
-        primary = ver_rec.get("primary_file")
-        if not primary:
-            raise FileNotFoundError("该版本无可下载文件")
-        fp = (snap_dir / primary).resolve()
-        if not str(fp).startswith(str(snap_dir.resolve())) or not fp.is_file():
-            raise FileNotFoundError("归档文件不存在")
-        stem = fp.stem
-        dl_name = f"{stem}_v{int(version)}{fp.suffix}"
-        return fp, dl_name
+    def get_artifact(self, project_id: str, artifact_id: str) -> dict[str, Any]:
+        reg = self._read_registry(project_id)
+        target = next((a for a in reg.get("artifacts", []) if a.get("artifact_id") == artifact_id), None)
+        if target is None:
+            raise FileNotFoundError(f"成果不存在：{artifact_id}")
+        return self._decorate_artifact(project_id, target)
 
-    def get_adopted_figure(self, project_id: str, deliverable_id: str, version: int, filename: str) -> Path:
+    def _resolve_version(
+        self, project_id: str, artifact_id: str, version: int | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any], Path]:
+        art = self.get_artifact(project_id, artifact_id)
+        if not art["versions"]:
+            raise FileNotFoundError("成果暂无可用版本")
+        if version is None:
+            ver_obj = art["versions"][0]
+        else:
+            ver_obj = next((v for v in art["versions"] if v["version"] == int(version)), None)
+            if ver_obj is None:
+                raise FileNotFoundError(f"成果版本不存在：v{version}")
+        snap_dir = self._artifacts_root(project_id) / artifact_id / f"v{ver_obj['version']}"
+        return art, ver_obj, snap_dir
+
+    def get_version_file(
+        self, project_id: str, artifact_id: str, version: int | None = None
+    ) -> tuple[Path, str, str]:
+        _, ver_obj, snap_dir = self._resolve_version(project_id, artifact_id, version)
+        fp = snap_dir / ver_obj["filename"]
+        if not fp.is_file():
+            raise FileNotFoundError("成果归档文件不存在")
+        return fp, ver_obj["filename"], ver_obj.get("mime_type") or _guess_mime(ver_obj["filename"])
+
+    def get_version_figure(
+        self, project_id: str, artifact_id: str, version: int, filename: str
+    ) -> Path:
         if "/" in filename or "\\" in filename or ".." in filename:
-            raise ValueError("非法文件名")
-        _, _, snap_dir = self._version_dir(project_id, deliverable_id, version)
-        fp = (snap_dir / "figures" / filename).resolve()
+            raise ValueError("非法图表文件名")
+        _, ver_obj, snap_dir = self._resolve_version(project_id, artifact_id, version)
+        fp = snap_dir / "figures" / filename
         if not fp.is_file():
             raise FileNotFoundError("归档图表不存在")
         return fp
 
-    def delete_adopted_version(self, project_id: str, deliverable_id: str, version: int) -> dict[str, Any]:
+    def preview_artifact(
+        self, project_id: str, artifact_id: str, version: int | None = None
+    ) -> dict[str, Any]:
+        art, ver_obj, snap_dir = self._resolve_version(project_id, artifact_id, version)
+        fp = snap_dir / ver_obj["filename"]
+        if not fp.is_file():
+            raise FileNotFoundError("成果文件不存在")
+
+        ext = fp.suffix.lower()
+        ver_num = ver_obj["version"]
+        base: dict[str, Any] = {
+            "artifact": art,
+            "version": ver_obj,
+            "filename": ver_obj["filename"],
+            "download_url": ver_obj["download_url"],
+            "raw_url": ver_obj["raw_url"],
+        }
+
+        if ext in {".md", ".markdown", ".txt"}:
+            txt = fp.read_text(encoding="utf-8", errors="replace")
+            return {
+                **base,
+                "preview_type": "markdown",
+                "content": txt[:200_000],
+                "truncated": len(txt) > 200_000,
+            }
+
+        if ext == ".docx":
+            eval_path = snap_dir / "evaluation_summary.json"
+            evaluation = json.loads(eval_path.read_text(encoding="utf-8")) if eval_path.is_file() else None
+            figures = []
+            fig_dir = snap_dir / "figures"
+            if fig_dir.is_dir():
+                for fn, label in FIGURE_LABELS.items():
+                    ffp = fig_dir / fn
+                    if ffp.is_file():
+                        figures.append({
+                            "filename": fn,
+                            "label": label,
+                            "url": f"/georisk/api/projects/{project_id}/artifacts/{artifact_id}/v{ver_num}/figures/{fn}",
+                        })
+            return {
+                **base,
+                "preview_type": "docx",
+                "blocks": parse_docx_blocks(fp),
+                "evaluation": evaluation,
+                "figures": figures,
+            }
+
+        if ext == ".geojson":
+            try:
+                fc = json.loads(fp.read_text(encoding="utf-8"))
+                feats = fc.get("features") if isinstance(fc, dict) else []
+                feats = feats if isinstance(feats, list) else []
+                rows = []
+                for idx, f in enumerate(feats[:100]):
+                    props = f.get("properties") if isinstance(f, dict) else {}
+                    geom = (f.get("geometry") or {}).get("type", "") if isinstance(f, dict) else ""
+                    rows.append({"#": idx + 1, "几何类型": geom, **(props or {})})
+                return {
+                    **base,
+                    "preview_type": "geojson",
+                    "feature_count": len(feats),
+                    "rows": rows,
+                    "geojson": fc if fp.stat().st_size <= 512 * 1024 else None,
+                }
+            except Exception as exc:
+                return {**base, "preview_type": "text", "content": f"GeoJSON 解析失败：{exc}"}
+
+        if ext == ".csv":
+            txt = fp.read_text(encoding="utf-8", errors="replace")
+            reader = csv.reader(io.StringIO(txt))
+            rows = []
+            for idx, r in enumerate(reader):
+                rows.append(r)
+                if idx >= 200:
+                    break
+            return {**base, "preview_type": "table", "rows": rows}
+
+        if ext == ".json":
+            txt = fp.read_text(encoding="utf-8", errors="replace")
+            try:
+                pretty = json.dumps(json.loads(txt), ensure_ascii=False, indent=2)
+            except Exception:
+                pretty = txt
+            return {**base, "preview_type": "json", "content": pretty[:120_000]}
+
+        if ext in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+            return {**base, "preview_type": "image"}
+
+        if ext == ".pdf":
+            return {**base, "preview_type": "pdf"}
+
+        return {**base, "preview_type": "binary"}
+
+    def rename_artifact(
+        self,
+        project_id: str,
+        artifact_id: str,
+        *,
+        title: str | None = None,
+        description: str | None = None,
+    ) -> dict[str, Any]:
         reg = self._read_registry(project_id)
-        adopted_list = reg.get("adopted", [])
-        item = next((x for x in adopted_list if x.get("deliverable_id") == deliverable_id), None)
-        if not item:
-            raise FileNotFoundError(f"已采纳成果不存在：{deliverable_id}")
-        before = len(item.get("versions", []))
-        item["versions"] = [v for v in item.get("versions", []) if int(v.get("version", 0)) != int(version)]
-        if len(item["versions"]) == before:
-            raise FileNotFoundError(f"版本不存在：{deliverable_id} v{version}")
-        snap_dir = self._adopted_root(project_id) / deliverable_id / f"v{int(version)}"
-        if snap_dir.is_dir():
-            shutil.rmtree(snap_dir, ignore_errors=True)
-        if not item["versions"]:
-            reg["adopted"] = [x for x in adopted_list if x.get("deliverable_id") != deliverable_id]
+        target = next((a for a in reg.get("artifacts", []) if a.get("artifact_id") == artifact_id), None)
+        if target is None:
+            raise FileNotFoundError(f"成果不存在：{artifact_id}")
+        if title is not None:
+            clean = title.strip()
+            if not clean:
+                raise ValueError("成果标题不能为空")
+            target["title"] = clean
+        if description is not None:
+            target["description"] = description.strip()
+        target["updated_at"] = int(time.time())
         self._write_registry(project_id, reg)
-        return {"ok": True, "deliverable_id": deliverable_id, "deleted_version": int(version)}
+        return {"ok": True, "artifact": self._decorate_artifact(project_id, target)}
+
+    def delete_artifact(
+        self,
+        project_id: str,
+        artifact_id: str,
+        version: int | None = None,
+    ) -> dict[str, Any]:
+        reg = self._read_registry(project_id)
+        artifacts: list[dict[str, Any]] = reg.get("artifacts", [])
+        target = next((a for a in artifacts if a.get("artifact_id") == artifact_id), None)
+        if target is None:
+            raise FileNotFoundError(f"成果不存在：{artifact_id}")
+
+        art_dir = self._artifacts_root(project_id) / artifact_id
+        if version is None:
+            if art_dir.is_dir():
+                shutil.rmtree(art_dir, ignore_errors=True)
+            reg["artifacts"] = [a for a in artifacts if a.get("artifact_id") != artifact_id]
+            self._write_registry(project_id, reg)
+            return {"ok": True, "deleted_artifact_id": artifact_id, "deleted_all": True}
+
+        ver_num = int(version)
+        before = len(target.get("versions", []))
+        target["versions"] = [v for v in target.get("versions", []) if int(v.get("version", 0)) != ver_num]
+        if len(target["versions"]) == before:
+            raise FileNotFoundError(f"成果版本不存在：v{ver_num}")
+
+        vdir = art_dir / f"v{ver_num}"
+        if vdir.is_dir():
+            shutil.rmtree(vdir, ignore_errors=True)
+
+        if not target["versions"]:
+            if art_dir.is_dir():
+                shutil.rmtree(art_dir, ignore_errors=True)
+            reg["artifacts"] = [a for a in artifacts if a.get("artifact_id") != artifact_id]
+        else:
+            latest = max(target["versions"], key=lambda v: int(v.get("version", 0)))
+            target["current_version"] = int(latest["version"])
+            target["updated_at"] = int(latest.get("created_at", time.time()))
+        self._write_registry(project_id, reg)
+        return {"ok": True, "deleted_artifact_id": artifact_id, "deleted_version": ver_num}

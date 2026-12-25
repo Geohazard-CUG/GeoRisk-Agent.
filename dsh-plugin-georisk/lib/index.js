@@ -602,6 +602,55 @@ export async function apply(ctx, config = {}) {
     return null;
   }
 
+  function extractArtifactFromToolResult(ed) {
+    if (!ed || typeof ed !== "object") return null;
+    const chunks = [];
+    if (typeof ed.output === "string") chunks.push(ed.output);
+    if (typeof ed.result === "string") chunks.push(ed.result);
+    if (typeof ed.content === "string") chunks.push(ed.content);
+    const arr = Array.isArray(ed.content)
+      ? ed.content
+      : Array.isArray(ed.result?.content)
+      ? ed.result.content
+      : Array.isArray(ed.output?.content)
+      ? ed.output.content
+      : [];
+    for (const b of arr) {
+      if (b && typeof b.text === "string") chunks.push(b.text);
+    }
+    for (const raw of chunks) {
+      if (!raw || !raw.includes("artifact_id")) continue;
+      try {
+        const parsed = JSON.parse(raw);
+        const art = parsed?.artifact && parsed.artifact.artifact_id
+          ? parsed.artifact
+          : parsed?.artifact_id
+          ? parsed
+          : null;
+        if (art && art.artifact_id) {
+          const ver = parsed?.version || (Array.isArray(art.versions) ? art.versions[0] : null) || {};
+          return {
+            artifact_id: art.artifact_id,
+            project_id: art.project_id || "",
+            title: art.title || art.filename || art.artifact_id,
+            kind: art.kind || "document",
+            kind_label: art.kind_label || "分析文档",
+            filename: ver.filename || art.filename || "",
+            version: Number(ver.version || art.current_version || 1),
+            version_label: ver.version_label || art.version_label || `v${ver.version || art.current_version || 1}`,
+            note: ver.note || art.latest_note || "",
+            description: art.description || "",
+            download_url: ver.download_url || art.download_url || "",
+            preview_url: ver.preview_url || art.preview_url || "",
+          };
+        }
+      } catch {
+        // ignore non-json chunks
+      }
+    }
+    return null;
+  }
+
   function compactHistoryEvents(rawEvents) {
     const out = [];
     for (const ev of rawEvents) {
@@ -624,6 +673,11 @@ export async function apply(ctx, config = {}) {
       } else if (t === "tool/call") {
         const tn = ed.name || ed.toolCall?.name;
         if (tn) out.push({ type: t, data: { name: tn } });
+      } else if (t === "tool/result") {
+        const extracted = extractArtifactFromToolResult(ed);
+        if (extracted) {
+          out.push({ type: "artifact/declared", data: extracted });
+        }
       } else if (t === "assistant/message") {
         const raw = ed.content || ed.message?.content;
         if (Array.isArray(raw)) {
@@ -1460,6 +1514,28 @@ export async function apply(ctx, config = {}) {
                 } catch {
                   // ignore best-effort active project sync
                 }
+              }
+              try {
+                const ctxFile = path.join(repoRoot, "data", "projects", ".active_context.json");
+                const sessionTitle = allMeta?.[sessionId]?.title || rawText.replace(/\s+/g, " ").slice(0, 50);
+                fs.writeFileSync(
+                  ctxFile,
+                  JSON.stringify(
+                    {
+                      project_id: projectId || "demo_zigui",
+                      project_name: projectName || "",
+                      session_id: sessionId,
+                      session_title: sessionTitle,
+                      actor: actor.username || "Agent",
+                      updated_at: Math.floor(Date.now() / 1000),
+                    },
+                    null,
+                    2
+                  ),
+                  "utf-8"
+                );
+              } catch {
+                // ignore best-effort context sync
               }
               const text = projectId
                 ? `[[GEORISK_PROJECT:${projectId}|${projectName}]]\n${rawText}`

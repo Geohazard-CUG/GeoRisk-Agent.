@@ -22,3 +22,9 @@ description: GeoRisk-Agent 地灾空间统计、区域风险评价与 InSAR+光�
 1. 调用 `mcp__georisk__insar_detect_anomalies` 基于 LOS 形变速率 + 相干性 + 坡度掩膜聚类提取候选靶区，并同步叠加至地图。
 2. 调用 `mcp__georisk__landslide_vlm_screen` 生成光学+形变对比切片并完成初筛。若返回 `mode: "heuristic_fallback"`，必须如实说明当前未配置外部 VLM 视觉模型 Key、结果为物理启发式初筛。
 3. **人工复核红线**：所有遥感识别候选体必须经用户在右侧地图面板（或通过 `mcp__georisk__landslide_submit_review`）确认后，才纳入正式评估报告。
+
+## 4. 成果沉淀与版本修订规范（对齐 Syfo Artifact）
+- **何时声明成果**：当用户明确要求**编写文档、分析报告、排查简报、防治方案、专题统计摘要、汇总表或导出台账**时，调用 `mcp__georisk__artifact_declare` 将结构化内容（`content_markdown`）或工具产出快照（`source_key`）声明为一份正式成果（`v1`）。
+- **普通问答不声明**：简单的单句咨询、参数确认、概念解释直接文字回复，不要滥用 `artifact_declare`。
+- **同对象修订原则**：当用户要求修改、补充或完善已有成果时，**禁止重复声明新成果**；应先用 `mcp__georisk__artifact_list` / `mcp__georisk__artifact_read` 确认原 `artifact_id` 与全文，再调用 `mcp__georisk__artifact_revise` 在同一成果对象上追加 `v2 / v3` 版本并写明修订说明 `note`。
+- **评价报告自动入库**：调用 `mcp__georisk__risk_generate_report` 生成 Word 报告时会自动声明为成果；若用户要求重新生成并更新某份已有报告，请传入 `revise_artifact_id`。

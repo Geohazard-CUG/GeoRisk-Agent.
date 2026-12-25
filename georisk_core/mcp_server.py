@@ -9,6 +9,7 @@ except ImportError:
     from mcp.server.fastmcp import FastMCP as _MCPServer
 
 from .config import GeoRiskSettings
+from .deliverables import DeliverablesService
 from .insar_detect import InSARLandslideEngine
 from .kb import KBService
 from .project_store import ProjectStore
@@ -22,14 +23,17 @@ _kb = KBService(_settings)
 _stats = SpatialStatsEngine(_store)
 _risk = RiskAssessmentWrapper(_store)
 _insar = InSARLandslideEngine(_settings, _store)
+_deliverables = DeliverablesService(_store)
 
 mcp = _MCPServer(
     "georisk",
     instructions=(
         "GeoRisk-Agent 地灾风险评估专业工具集（M1 知识问答、M2 多 GIS 联合空间统计、"
-        "M3 区域风险评价与 Word 报告生成、M4 InSAR+光学滑坡识别与人工复核）。"
+        "M3 区域风险评价与 Word 报告生成、M4 InSAR+光学滑坡识别与人工复核、以及对齐 Syfo Artifact 的对话成果声明与版本修订）。"
         "所有面积、统计指标、模型精度、形变速率均必须调用工具实算，严禁估算或编造。"
         "查知识库时请按 kb_list → kb_ls → kb_search → kb_read 多轮查证，并附原文件名与页码。"
+        "当用户要求产出分析文档、简报、排查方案、治理建议书、汇总表或正式报告时，调用 artifact_declare 声明为成果（v1）；"
+        "当用户要求修改已有成果时，先用 artifact_list/artifact_read 定位原 artifact_id，再调用 artifact_revise 在同一成果对象上追加新版本（v2/v3）。"
     ),
 )
 
@@ -160,13 +164,25 @@ def risk_publish_map_layer(
 def risk_generate_report(
     project_id: str | None = None,
     include_confirmed_insar: bool = True,
+    title: str | None = None,
+    revise_artifact_id: str | None = None,
 ) -> str:
-    """基于区域易发性评价结果与模板自动生成 Word (.docx) 地灾评价报告，并可选附入已通过人工地图复核的 InSAR 滑坡清单。"""
-    return _dump(
-        _risk.generate_report(
-            project_id, include_confirmed_insar=include_confirmed_insar
-        )
+    """基于区域易发性评价结果与模板自动生成 Word (.docx) 地灾评价报告，并自动建档为可预览/可追溯的成果版本（传入 revise_artifact_id 可在同一成果上追加新版本）。"""
+    pid = _store.project_dir(project_id).name
+    res = _risk.generate_report(
+        pid, include_confirmed_insar=include_confirmed_insar
     )
+    try:
+        art_res = _deliverables.declare_from_susceptibility_report(
+            pid,
+            title=title,
+            note="包含已确认 InSAR 隐患清单的评价报告" if include_confirmed_insar else "区域易发性评价报告",
+            revise_artifact_id=revise_artifact_id,
+        )
+        res["artifact"] = art_res["artifact"]
+    except Exception as exc:
+        res["artifact_warning"] = str(exc)
+    return _dump(res)
 
 
 # ---------- M4: InSAR + Optical Landslide Identification & Human Review ----------
@@ -247,6 +263,144 @@ def map_sync_viewport(
 def map_get_roi(project_id: str | None = None) -> str:
     """读取用户在右侧 GIS 地图面板中最新框选保存的 ROI 区域 GeoJSON。"""
     return _dump(_store.get_roi(project_id) or {"saved_at": None, "geojson": None})
+
+
+# ---------- Conversation Artifacts (Syfo-style Declare / Revise / List / Read) ----------
+
+@mcp.tool()
+def artifact_declare(
+    title: str,
+    content_markdown: str | None = None,
+    source_key: str | None = None,
+    filename: str | None = None,
+    kind: str = "document",
+    description: str = "",
+    note: str = "初稿生成",
+    project_id: str | None = None,
+) -> str:
+    """声明一份新的对话成果（v1），归档到当前研究区成果库并在对话中展示成果卡片。
+    - 写入 Markdown 文档/简报/方案/表格时，传入 content_markdown 与清晰的中文 title（kind="document"）。
+    - 将刚生成的工具产出固化为独立成果时，传入 source_key（可选值：report_docx / insar_candidates / last_stats_roi）。
+    普通闲聊问答不要调用本工具；修改已有成果请使用 artifact_revise。"""
+    pid = _store.project_dir(project_id).name
+    if source_key:
+        res = _deliverables.declare_from_output_snapshot(
+            pid,
+            source_key=source_key,
+            title=title,
+            description=description,
+            note=note,
+        )
+    else:
+        if not content_markdown or not content_markdown.strip():
+            raise ValueError("请提供 content_markdown 或 source_key")
+        res = _deliverables.declare_artifact(
+            pid,
+            title=title,
+            kind=kind,
+            filename=filename,
+            content_text=content_markdown,
+            description=description,
+            note=note,
+        )
+    return _dump(res)
+
+
+@mcp.tool()
+def artifact_revise(
+    artifact_id: str,
+    content_markdown: str | None = None,
+    source_key: str | None = None,
+    filename: str | None = None,
+    title: str | None = None,
+    description: str | None = None,
+    note: str = "内容修订",
+    project_id: str | None = None,
+) -> str:
+    """对已有成果对象追加新版本（v2 / v3…），保留全部历史版本且不产生重复条目。修改已有文档前请先用 artifact_list / artifact_read 确认 artifact_id 与原文。"""
+    pid = _store.project_dir(project_id).name
+    if source_key:
+        res = _deliverables.declare_from_output_snapshot(
+            pid,
+            source_key=source_key,
+            title=title,
+            description=description or "",
+            note=note,
+            revise_artifact_id=artifact_id,
+        )
+    else:
+        if not content_markdown or not content_markdown.strip():
+            raise ValueError("请提供修订后的 content_markdown 或 source_key")
+        res = _deliverables.revise_artifact(
+            pid,
+            artifact_id,
+            filename=filename,
+            content_text=content_markdown,
+            title=title,
+            description=description,
+            note=note,
+        )
+    return _dump(res)
+
+
+@mcp.tool()
+def artifact_list(
+    project_id: str | None = None,
+    q: str = "",
+    kind: str = "all",
+    limit: int = 20,
+) -> str:
+    """列出当前研究区已有成果列表（含 artifact_id、最新版本、类型、创建人与来源会话），便于检索或定位需要修订的成果对象。"""
+    pid = _store.project_dir(project_id).name
+    res = _deliverables.list_artifacts(pid, q=q, kind=kind, page=1, page_size=min(max(1, limit), 50))
+    slim_items = [
+        {
+            "artifact_id": it["artifact_id"],
+            "title": it["title"],
+            "kind": it["kind"],
+            "kind_label": it["kind_label"],
+            "version_label": it["version_label"],
+            "version_count": it["version_count"],
+            "created_by": it["created_by"],
+            "updated_at": it["updated_at"],
+            "session_title": it["session_title"],
+            "description": it["description"],
+        }
+        for it in res["items"]
+    ]
+    return _dump({"project_id": pid, "total": res["total"], "items": slim_items})
+
+
+@mcp.tool()
+def artifact_read(
+    artifact_id: str,
+    version: int | None = None,
+    project_id: str | None = None,
+) -> str:
+    """读取指定成果（默认最新版本）的完整文本或结构化摘要，用于修订前审阅或引用。"""
+    pid = _store.project_dir(project_id).name
+    prev = _deliverables.preview_artifact(pid, artifact_id, version=version)
+    art = prev["artifact"]
+    out: dict[str, Any] = {
+        "artifact_id": art["artifact_id"],
+        "title": art["title"],
+        "version_label": prev["version"]["version_label"],
+        "filename": prev["filename"],
+        "preview_type": prev["preview_type"],
+    }
+    if prev["preview_type"] == "markdown":
+        out["content"] = prev.get("content", "")
+    elif prev["preview_type"] == "docx":
+        out["blocks"] = prev.get("blocks", [])[:80]
+        out["evaluation"] = prev.get("evaluation")
+    elif prev["preview_type"] == "geojson":
+        out["feature_count"] = prev.get("feature_count", 0)
+        out["rows"] = prev.get("rows", [])[:50]
+    elif prev["preview_type"] in {"json", "text"}:
+        out["content"] = prev.get("content", "")
+    elif prev["preview_type"] == "table":
+        out["rows"] = prev.get("rows", [])[:80]
+    return _dump(out)
 
 
 def main() -> None:
