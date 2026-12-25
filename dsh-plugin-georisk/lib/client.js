@@ -45,7 +45,7 @@ window.__ModuleLoader__.load({
           gap: "6px",
         },
         children: [
-          jsx("span", { children: "GeoRisk-Agent" }),
+          jsx("span", { children: "GeoRisk" }),
           jsx("span", {
             style: {
               fontSize: "10.5px",
@@ -176,7 +176,7 @@ window.__ModuleLoader__.load({
             jsx("iframe", {
               key: reloadKey,
               src: "/georisk/map",
-              title: "GeoRisk-Agent GIS Map",
+              title: "GeoRisk GIS Map",
               style: {
                 flex: 1,
                 width: "100%",

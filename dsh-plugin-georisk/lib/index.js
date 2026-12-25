@@ -360,12 +360,22 @@ button[type=submit]:hover{filter:brightness(1.06);transform:translateY(-1px)}
 }
 </style>`;
 
+  const geoFavicon = `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='2' y1='2' x2='30' y2='30' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0%25' stop-color='%230D9488'/%3E%3Cstop offset='100%25' stop-color='%230284C7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8.5' fill='url(%23g)'/%3E%3Ccircle cx='13.5' cy='7.8' r='1.75' fill='%23fff'/%3E%3Cpath d='M6.5 21.5L13.5 11.5L17.8 17.4L21.3 13.2L25.5 21.5' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M8.5 25.2C13.2 23.5 18.8 23.5 23.5 25.2' stroke='%23fff' stroke-opacity='.58' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E">`;
+
   const geoHead = `<div class="head">
   <div class="gr-brand">
-    <div class="gr-orb" aria-hidden="true">G</div>
+    <div class="gr-orb" aria-hidden="true" style="background:none;box-shadow:none">
+      <svg width="38" height="38" viewBox="0 0 32 32" fill="none">
+        <defs><linearGradient id="grLoginGrad" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0D9488"/><stop offset="100%" stop-color="#0284C7"/></linearGradient></defs>
+        <rect width="32" height="32" rx="8.5" fill="url(#grLoginGrad)"/>
+        <circle cx="13.5" cy="7.8" r="1.75" fill="#FFFFFF"/>
+        <path d="M6.5 21.5L13.5 11.5L17.8 17.4L21.3 13.2L25.5 21.5" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M8.5 25.2C13.2 23.5 18.8 23.5 23.5 25.2" stroke="#FFFFFF" stroke-opacity="0.58" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+    </div>
     <div>
-      <h1 class="gr-name">GeoRisk-Agent</h1>
-      <p class="gr-sub">空间地质灾害风险评估智能体</p>
+      <h1 class="gr-name">GeoRisk</h1>
+      <p class="gr-sub">地质灾害风险智能分析平台</p>
     </div>
   </div>
   <button type="button" class="gr-theme-btn" id="grLoginThemeBtn" title="切换浅色/深色主题" aria-label="切换主题">◐</button>
@@ -374,12 +384,12 @@ button[type=submit]:hover{filter:brightness(1.06);transform:translateY(-1px)}
   const themeScript = `<script>(function(){var b=document.getElementById("grLoginThemeBtn");if(!b)return;function sync(){var t=document.documentElement.getAttribute("data-theme")==="light"?"light":"dark";b.textContent=t==="light"?"☾":"☀";}sync();b.addEventListener("click",function(){var n=document.documentElement.getAttribute("data-theme")==="light"?"dark":"light";document.documentElement.setAttribute("data-theme",n);try{localStorage.setItem("georisk_theme",n);}catch(e){}sync();});})();</script>`;
 
   let out = html
-    .replace(/<title>[^<]*<\/title>/i, "<title>登录 · GeoRisk-Agent 空间地质灾害智能体</title>")
-    .replace("</head>", `${geoStyle}\n</head>`)
+    .replace(/<title>[^<]*<\/title>/i, "<title>登录 · GeoRisk</title>")
+    .replace("</head>", `${geoFavicon}\n${geoStyle}\n</head>`)
     .replace(/<div class="head">[\s\S]*?<\/div>/, geoHead)
     .replace("</body>", `${themeScript}\n</body>`)
-    .replace(/<a href="https:\/\/github\.com\/TecFancy\/dsh-auth-gate"[^>]*>[^<]*<\/a>/, "<span>GeoRisk-Agent · Spatial Intelligence</span>")
-    .replace(/Use the credentials issued by this instance&#39;s owner\.|使用本实例所有者签发的凭据。/g, "请使用团队账号登录空间工作台。")
+    .replace(/<a href="https:\/\/github\.com\/TecFancy\/dsh-auth-gate"[^>]*>[^<]*<\/a>/, "<span>GeoRisk · Spatial Intelligence</span>")
+    .replace(/Use the credentials issued by this instance&#39;s owner\.|使用本实例所有者签发的凭据。/g, "请使用团队账号登录 GeoRisk。")
     .replace(/<label for="username">Username<\/label>/g, '<label for="username">账号</label>')
     .replace(/placeholder="Enter your username"/g, 'placeholder="输入账号"')
     .replace(/<label for="password">Password<\/label>/g, '<label for="password">密码</label>')
@@ -387,7 +397,7 @@ button[type=submit]:hover{filter:brightness(1.06);transform:translateY(-1px)}
     .replace(/<label for="new">New password<\/label>/gi, '<label for="new">新密码</label>')
     .replace(/<label for="confirm">Confirm new password<\/label>/gi, '<label for="confirm">确认新密码</label>')
     .replace(/placeholder="Enter your password"/g, 'placeholder="输入密码"')
-    .replace(/<button type="submit">(?:Continue|继续)<\/button>/g, '<button type="submit">进入空间工作台</button>')
+    .replace(/<button type="submit">(?:Continue|继续)<\/button>/g, '<button type="submit">进入 GeoRisk</button>')
     .replace(/Signing in\.\.\./g, "正在验证…");
 
   return out;
