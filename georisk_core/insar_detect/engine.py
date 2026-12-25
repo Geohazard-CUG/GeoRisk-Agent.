@@ -227,12 +227,9 @@ class InSARLandslideEngine:
             d = ImageDraw.Draw(im)
             d.rectangle([bx0, by0, bx1, by1], outline=(255, 230, 50), width=2)
 
-        canvas = Image.new("RGB", (size * 2 + 12, size + 28), (24, 30, 29))
-        canvas.paste(opt_img, (0, 28))
-        canvas.paste(insar_img, (size + 12, 28))
-        draw = ImageDraw.Draw(canvas)
-        draw.text((8, 6), f"{cand_props['candidate_id']} Optical", fill=(235, 245, 242))
-        draw.text((size + 20, 6), f"InSAR Peak {cand_props['peak_vel_mm_yr']} mm/yr", fill=(255, 210, 110))
+        canvas = Image.new("RGB", (size * 2 + 8, size), (15, 23, 34))
+        canvas.paste(opt_img, (0, 0))
+        canvas.paste(insar_img, (size + 8, 0))
         canvas.save(chip_path)
         return chip_path
 
@@ -300,11 +297,11 @@ class InSARLandslideEngine:
                     props["vlm_features"] = parsed.get("geomorphic_features") or []
                     props["vlm_summary"] = str(parsed.get("summary") or raw_txt[:180])
                 except Exception as exc:
-                    self._apply_heuristic(props, reason=f"VLM调用失败已退回物理启发式初筛：{exc}")
+                    self._apply_heuristic(props, reason=f"视觉大模型暂不可用，已切换为形变与坡度物理判据初筛")
             else:
                 self._apply_heuristic(
                     props,
-                    reason="未配置 GEORISK_VLM_API_KEY/BASE_URL，当前采用物理形变+坡度启发式初筛（非 VLM 视觉判读）",
+                    reason="当前采用形变速率、坡度与相干性物理判据初筛；如需光学影像视觉判读，可在模型设置中接入视觉大模型",
                 )
 
             screened.append(
@@ -411,11 +408,16 @@ class InSARLandslideEngine:
             json.dumps(reviews, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
+        decision_zh = {
+            "confirmed": "已确认隐患",
+            "rejected": "已标为误报",
+            "pending": "待人工复核",
+        }.get(decision, decision)
         self.store.push_map_event(
             pdir.name,
             event_type="review_updated",
             highlight_id=candidate_id,
-            message=f"候选体 {candidate_id} 已标记为 {decision}",
+            message=f"候选靶区 {candidate_id} 已更新为「{decision_zh}」",
         )
         confirmed_n = sum(1 for r in reviews.values() if r.get("decision") == "confirmed")
         return {

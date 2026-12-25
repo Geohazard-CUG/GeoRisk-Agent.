@@ -62,8 +62,8 @@ html[data-theme="light"]{
   --surface-card:rgba(15,23,42,.038);
   --surface-subtle:rgba(15,23,42,.055);
   --surface-input:rgba(248,250,252,.96);
-  --border:rgba(15,23,42,.11);
-  --border-soft:rgba(15,23,42,.075);
+  --border:rgba(15,23,42,.13);
+  --border-soft:rgba(15,23,42,.085);
   --border-hi:rgba(13,148,136,.52);
   --ink:#0F172A;
   --ink-2:#334155;
@@ -390,6 +390,14 @@ textarea:-webkit-autofill:focus{
   flex:1;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px;
 }
 .sf-body > *{flex-shrink:0}
+.sf-close{
+  appearance:none;width:30px;height:30px;border-radius:9px;border:1px solid transparent;
+  background:transparent;color:var(--ink-3);cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;
+  transition:all .14s;
+}
+.sf-close:hover{background:var(--surface-subtle);border-color:var(--border);color:var(--ink)}
+.sf-close svg{width:15px;height:15px}
 .btn-glass{
   appearance:none;background:var(--surface-subtle);border:1px solid var(--border);
   color:var(--ink);border-radius:10px;padding:7px 11px;font:600 12px/1 var(--sans);
@@ -422,13 +430,21 @@ textarea:-webkit-autofill:focus{
 
 .chip-frame{
   border-radius:13px;overflow:hidden;border:1px solid var(--border);
-  background:#0B1220;position:relative;flex-shrink:0;min-height:150px;
+  background:var(--surface-card);flex-shrink:0;
 }
-.chip-frame img{width:100%;height:auto;display:block}
-.chip-cap{
-  position:absolute;left:8px;top:8px;background:rgba(9,13,22,.82);
-  border:1px solid rgba(255,255,255,.16);border-radius:6px;padding:2px 7px;
-  font-size:10.5px;font-weight:700;color:#E2E8F0;
+.chip-bar{
+  display:grid;grid-template-columns:1fr 1fr;gap:8px;
+  padding:7px 11px;background:var(--surface-subtle);
+  border-bottom:1px solid var(--border-soft);
+  font-size:11px;font-weight:650;color:var(--ink-2);
+}
+.chip-bar span{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.chip-bar small{font-family:var(--mono);font-weight:600;color:var(--crimson-ink);font-size:10.5px}
+.chip-frame img{width:100%;aspect-ratio:488/240;min-height:165px;object-fit:cover;display:block;background:#0F1722}
+.feat-tags{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px}
+.feat-tag{
+  font-size:10.8px;font-weight:600;padding:2px 8px;border-radius:999px;
+  background:var(--accent-bg);color:var(--accent-ink);border:1px solid var(--border-hi);
 }
 
 .metric-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
@@ -479,27 +495,56 @@ textarea:-webkit-autofill:focus{
   border:1px solid var(--border);border-radius:20px;
   box-shadow:var(--shadow);display:none;flex-direction:column;overflow:hidden;
   max-height:48vh;animation:riseUp .2s cubic-bezier(.22,1,.36,1);
+  transition:height .22s cubic-bezier(.22,1,.36,1),max-height .22s ease;
 }
 .island-card.open{display:flex}
-.island-card.tall{max-height:70vh}
+.island-card.expanded{height:min(68vh,620px);max-height:74vh}
 @keyframes riseUp{from{opacity:0;transform:translateY(10px) scale(.988)}to{opacity:1;transform:translateY(0) scale(1)}}
 
 .ic-head{
-  padding:10px 14px;border-bottom:1px solid var(--border-soft);
-  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:9px 12px 9px 15px;border-bottom:1px solid var(--border-soft);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;
 }
-.ic-title{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:var(--ink)}
-.ic-actions{display:flex;align-items:center;gap:6px}
+.ic-title{display:flex;align-items:center;gap:8px;font-size:12.8px;font-weight:700;color:var(--ink)}
+.ic-actions{display:flex;align-items:center;gap:3px}
+.ic-btn{
+  appearance:none;border:1px solid transparent;background:transparent;color:var(--ink-2);
+  height:28px;padding:0 8px;border-radius:8px;font:600 11.5px/1 var(--sans);
+  cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:all .14s;
+}
+.ic-btn:hover{background:var(--surface-subtle);border-color:var(--border-soft);color:var(--ink)}
+.ic-btn.active{background:var(--accent-bg);color:var(--accent-ink);border-color:var(--border-hi)}
+.ic-btn.icon-only{width:28px;padding:0;justify-content:center}
+.ic-btn svg{width:13.5px;height:13.5px;flex-shrink:0;opacity:.85}
+.ic-div{width:1px;height:14px;background:var(--border-soft);margin:0 3px}
+
+/* Floating Collapsed Chat Resume Strip (sits cleanly ABOVE input bar) */
+.chat-resume-bar{
+  display:none;align-items:center;justify-content:space-between;gap:10px;
+  align-self:center;width:fit-content;max-width:100%;
+  background:var(--surface-strong);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);
+  border:1px solid var(--border);border-radius:999px;padding:5px 8px 5px 13px;
+  box-shadow:var(--shadow-sm);animation:riseUp .16s ease;
+}
+.chat-resume-bar.show{display:flex}
+.chat-resume-main{
+  appearance:none;border:0;background:transparent;color:var(--ink);
+  font:600 12px/1 var(--sans);cursor:pointer;display:inline-flex;align-items:center;gap:7px;
+  padding:2px 4px;
+}
+.chat-resume-main:hover{color:var(--accent-ink)}
+.chat-resume-bar .ic-btn{height:24px;padding:0 7px;border-radius:999px;font-size:11px}
+
 .ic-body{
-  flex:1;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:11px;
+  flex:1;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px;
 }
 
 .msg{display:flex;flex-direction:column;gap:4px}
 .msg.user{align-items:flex-end}
 .msg.assistant{align-items:flex-start}
 .bubble{
-  border-radius:14px;padding:9px 13px;font-size:13px;line-height:1.65;
-  max-width:95%;word-break:break-word;
+  border-radius:14px;padding:10px 14px;font-size:13px;line-height:1.68;
+  max-width:92%;word-break:break-word;
 }
 .msg.user .bubble{
   background:linear-gradient(135deg,#0D9488,#0284C7);
@@ -507,8 +552,9 @@ textarea:-webkit-autofill:focus{
 }
 .msg.assistant .bubble{
   background:var(--surface-card);border:1px solid var(--border-soft);
-  color:var(--ink);border-bottom-left-radius:4px;width:100%;
+  color:var(--ink);border-bottom-left-radius:4px;
 }
+.msg.assistant .bubble.wide{width:100%;max-width:100%}
 .bubble h1,.bubble h2,.bubble h3{margin:8px 0 4px;font-size:13.8px;color:var(--accent-ink)}
 .bubble p{margin:0 0 6px}
 .bubble p:last-child{margin-bottom:0}
@@ -518,11 +564,15 @@ textarea:-webkit-autofill:focus{
 .bubble th,.bubble td{border:1px solid var(--border);padding:5px 7px;text-align:left}
 .bubble th{background:var(--accent-bg);color:var(--accent-ink)}
 
+.tool-strip{
+  display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;padding-bottom:7px;
+  border-bottom:1px solid var(--border-soft);
+}
 .tool-pill{
-  display:inline-flex;align-items:center;gap:5px;
-  font:600 11px/1.2 var(--mono);color:var(--accent-ink);
+  display:inline-flex;align-items:center;gap:4px;
+  font:600 10.8px/1.2 var(--mono);color:var(--accent-ink);
   background:var(--accent-bg);border:1px solid var(--border-hi);
-  padding:3px 9px;border-radius:999px;margin:0 5px 5px 0;
+  padding:3px 8px;border-radius:999px;
 }
 .tool-pill.err{color:var(--crimson-ink);background:rgba(244,63,94,.14);border-color:rgba(244,63,94,.38)}
 
@@ -587,7 +637,12 @@ textarea:-webkit-autofill:focus{
   box-shadow:0 6px 18px rgba(13,148,136,.28);transition:transform .14s,filter .14s;
 }
 .island-send:hover{filter:brightness(1.06);transform:translateY(-1px)}
-.island-send.stop{background:linear-gradient(135deg,#E11D48,#F43F5E);box-shadow:0 6px 18px rgba(244,63,94,.28)}
+.island-send.idle-empty{opacity:.58}
+.island-send.idle-empty:hover{opacity:.85;transform:none;filter:none}
+.island-send.stop{background:linear-gradient(135deg,#E11D48,#F43F5E);box-shadow:0 6px 18px rgba(244,63,94,.28);opacity:1}
+.field-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}
+.field-head label{margin-bottom:0}
+.field-state{font-size:11px;color:var(--accent-ink);font-weight:600}
 
 /* Toast */
 .toast{
@@ -673,7 +728,7 @@ textarea:-webkit-autofill:focus{
   .island-input{font-size:16px;flex:1 1 0%;min-width:0;min-height:34px;padding:6px 0}
   .island-send{height:34px;padding:0 13px;font-size:12.5px}
   .island-card{max-height:56dvh;border-radius:18px}
-  .island-card.tall{max-height:70dvh}
+  .island-card.expanded{height:72dvh;max-height:74dvh}
 
   .sheet-grabber{display:block}
   .side-float{
@@ -849,10 +904,12 @@ textarea:-webkit-autofill:focus{
   <div class="sheet-grabber"></div>
   <div class="sf-head">
     <div>
-      <div class="sf-kicker" style="color:var(--accent-ink)">INSAR × OPTICAL VERIFICATION</div>
+      <div class="sf-kicker" style="color:var(--accent-ink)">InSAR × 光学影像协同复核</div>
       <div class="sf-title">活动滑坡复核档案</div>
     </div>
-    <button class="btn-glass" style="padding:5px 9px" onclick="closeSidePanels()">✕</button>
+    <button class="sf-close" onclick="closeSidePanels()" title="关闭" aria-label="关闭">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
   </div>
   <div class="sf-body" id="dossierBody"></div>
 </aside>
@@ -862,10 +919,12 @@ textarea:-webkit-autofill:focus{
   <div class="sheet-grabber"></div>
   <div class="sf-head">
     <div>
-      <div class="sf-kicker" style="color:var(--sky-ink)">MULTI-GIS SPATIAL TELEMETRY</div>
-      <div class="sf-title">多图层联合空间统计</div>
+      <div class="sf-kicker" style="color:var(--sky-ink)">多源空间图层实时叠加</div>
+      <div class="sf-title">多 GIS 联合空间统计</div>
     </div>
-    <button class="btn-glass" style="padding:5px 9px" onclick="closeSidePanels()">✕</button>
+    <button class="sf-close" onclick="closeSidePanels()" title="关闭" aria-label="关闭">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
   </div>
   <div class="sf-body" id="statsBody">
     <div class="info-box">点击左上角「框选 ROI」在地图上拖拽圈选任意区段，或直接点击下方按钮对示范区全域执行实算。</div>
@@ -882,12 +941,31 @@ textarea:-webkit-autofill:focus{
         <span id="aiStateLabel">GeoRisk 空间智能体</span>
       </div>
       <div class="ic-actions">
-        <button class="btn-glass" id="btnTall" style="padding:4px 8px;font-size:11px">放大</button>
-        <button class="btn-glass" id="btnNewChat" style="padding:4px 8px;font-size:11px">新对话</button>
-        <button class="btn-glass" id="btnHideCard" style="padding:4px 8px;font-size:11px">收起</button>
+        <button type="button" class="ic-btn" id="btnExpand" title="展开更大的阅读视窗">
+          <svg id="iconExpand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          <svg id="iconShrink" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          <span id="labelExpand">展开</span>
+        </button>
+        <button type="button" class="ic-btn" id="btnNewChat" title="清空当前记录并开启新对话">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+          <span>新对话</span>
+        </button>
+        <span class="ic-div"></span>
+        <button type="button" class="ic-btn icon-only" id="btnHideCard" title="收起对话面板" aria-label="收起对话面板">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
       </div>
     </div>
     <div class="ic-body" id="chatLog"></div>
+  </div>
+
+  <div class="chat-resume-bar" id="chatResumeBar">
+    <button type="button" class="chat-resume-main" id="btnResumeCard">
+      <span class="status-dot dot-ok" id="resumeDot"></span>
+      <span id="resumeText">展开智能体对话</span>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m18 15-6-6-6 6"/></svg>
+    </button>
+    <button type="button" class="ic-btn" id="btnResumeNewChat" title="开启新对话">新对话</button>
   </div>
 
   <div class="intent-bar" id="intentBar">
@@ -902,9 +980,8 @@ textarea:-webkit-autofill:focus{
       <span id="roiChipText">◎ 已选 ROI</span>
       <button type="button" id="btnClearRoi" title="清除 ROI">✕</button>
     </span>
-    <button class="btn-glass hidden" id="btnResumeCard" style="padding:5px 9px;font-size:11.5px;border-radius:999px;align-self:center">展开对话</button>
     <textarea id="cmdInput" class="island-input" rows="1" placeholder="向空间智能体提问，或框选区域分析…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true"></textarea>
-    <button class="island-send" id="btnSend">执行 ↵</button>
+    <button class="island-send idle-empty" id="btnSend">执行 ↵</button>
   </div>
 </div>
 
@@ -916,16 +993,22 @@ textarea:-webkit-autofill:focus{
     <h3 id="settingsTitle">模型与视觉接口配置</h3>
     <p>Key 仅保存在当前服务器本机受限环境文件中，立即对当前工作台生效，不会暴露给浏览器前端。</p>
     <div class="field">
-      <label for="inpDsKey">DeepSeek API Key（必填，用于智能体推理与工具调度）</label>
+      <div class="field-head">
+        <label for="inpDsKey">DeepSeek API Key（必填，用于智能体推理）</label>
+        <span class="field-state" id="dsKeyState"></span>
+      </div>
       <div class="field-wrap">
-        <input id="inpDsKey" name="gr_cfg_ds_tok" type="text" class="masked" placeholder="sk-..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true">
+        <input id="inpDsKey" name="gr_cfg_ds_tok" type="text" class="masked" placeholder="sk-...（已配置时留空保持不变）" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true">
         <button type="button" class="eye-btn" data-toggle-mask="inpDsKey" title="显示/隐藏">👁</button>
       </div>
     </div>
     <div class="field">
-      <label for="inpVlmKey">视觉大模型 API Key（可选，用于光学影像滑坡初筛）</label>
+      <div class="field-head">
+        <label for="inpVlmKey">视觉大模型 API Key（可选，用于光学影像判读）</label>
+        <span class="field-state" id="vlmKeyState"></span>
+      </div>
       <div class="field-wrap">
-        <input id="inpVlmKey" name="gr_cfg_vlm_tok" type="text" class="masked" placeholder="留空则使用物理特征回退" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true">
+        <input id="inpVlmKey" name="gr_cfg_vlm_tok" type="text" class="masked" placeholder="留空则默认使用形变与坡度物理判据初筛" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true">
         <button type="button" class="eye-btn" data-toggle-mask="inpVlmKey" title="显示/隐藏">👁</button>
       </div>
     </div>
@@ -998,13 +1081,17 @@ textarea:-webkit-autofill:focus{
     lastStats: null,
     reportInfo: null,
     user: null,
+    hasDeepSeekKey: false,
+    hasVlmKey: false,
     sessionId: null,
     sse: null,
     busy: false,
     hasMessages: false,
+    msgCount: 0,
     streamingBubble: null,
     streamingText: "",
-    seenTools: new Set(),
+    turnToolCounts: new Map(),
+    seenToolIds: new Set(),
     turnGeneratedReport: false,
     animId: null,
     inertiaId: null,
@@ -1964,9 +2051,18 @@ textarea:-webkit-autofill:focus{
 
     const chipHtml = p.chip_filename ? `
       <div class="chip-frame">
-        <span class="chip-cap">光学影像 × InSAR 形变切片对比</span>
-        <img src="${API}/projects/${S.projectId}/chips/${encodeURIComponent(p.chip_filename)}" alt="${escHtml(p.candidate_id)}">
+        <div class="chip-bar">
+          <span>光学影像切片</span>
+          <span>InSAR 形变场 <small>${p.peak_vel_mm_yr} mm/yr</small></span>
+        </div>
+        <img src="${API}/projects/${S.projectId}/chips/${encodeURIComponent(p.chip_filename)}?v=2" alt="${escHtml(p.candidate_id)}">
       </div>` : "";
+
+    const rawSummary = String(p.vlm_summary || "形变速率与斜坡地形满足活动滑坡异常阈值，请结合光学纹理确认边界。")
+      .replace(/（未配置\s*GEORISK_VLM_API_KEY\/BASE_URL[^）]*）/g, "（当前采用形变与坡度物理判据初筛；如需光学影像视觉判读，可在模型设置中接入视觉大模型）");
+    const featsHtml = Array.isArray(p.vlm_features) && p.vlm_features.length
+      ? `<div class="feat-tags">${p.vlm_features.map(t => `<span class="feat-tag">${escHtml(t)}</span>`).join("")}</div>`
+      : "";
 
     body.innerHTML = `
       <div class="target-pills">${pillsHtml}</div>
@@ -1984,11 +2080,12 @@ textarea:-webkit-autofill:focus{
         <div class="m-tile"><span>平均坡度</span><strong>${p.mean_slope_deg ?? "-"}°</strong></div>
       </div>
       <div class="info-box">
-        <div style="display:flex;justify-content:space-between;margin-bottom:5px;font-size:11.5px">
+        <div style="display:flex;justify-content:space-between;margin-bottom:6px;font-size:11.5px">
           <b style="color:var(--accent-ink)">智能初筛判据</b>
           <span style="color:var(--ink-3)">${p.vlm_confidence != null ? `置信度 ${Math.round(p.vlm_confidence*100)}%` : ""}</span>
         </div>
-        <div>${escHtml(p.vlm_summary || "形变速率与斜坡地形满足活动滑坡异常阈值，请结合光学纹理确认边界。")}</div>
+        ${featsHtml}
+        <div>${escHtml(rawSummary)}</div>
       </div>
       <input class="note-field" id="revNote" placeholder="填写专家复核意见（可选）…" value="${escHtml(p.review_notes || "")}" autocomplete="off">
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:auto">
@@ -2245,28 +2342,37 @@ textarea:-webkit-autofill:focus{
   const chatLog = document.getElementById("chatLog");
   const islandCard = document.getElementById("islandCard");
   const intentBar = document.getElementById("intentBar");
-  const btnResumeCard = document.getElementById("btnResumeCard");
+  const chatResumeBar = document.getElementById("chatResumeBar");
+
+  function syncResumeStrip(){
+    const cardOpen = islandCard.classList.contains("open");
+    chatResumeBar.classList.toggle("show", S.hasMessages && !cardOpen);
+    intentBar.classList.toggle("hidden", S.hasMessages || cardOpen);
+    document.getElementById("resumeDot").className = "status-dot " + (S.busy ? "dot-warn" : "dot-ok");
+    document.getElementById("resumeText").textContent = S.busy
+      ? "智能体正在推演中 · 点击查看"
+      : `展开对话记录（${S.msgCount} 条）`;
+  }
 
   function openIslandCard(){
     islandCard.classList.add("open");
-    intentBar.classList.add("hidden");
-    btnResumeCard.classList.add("hidden");
+    syncResumeStrip();
     syncDockShift();
   }
   function hideIslandCard(){
     islandCard.classList.remove("open");
-    if(!S.hasMessages) intentBar.classList.remove("hidden");
-    else btnResumeCard.classList.remove("hidden");
+    syncResumeStrip();
     syncDockShift();
   }
 
-  function appendMsg(role, html){
+  function appendMsg(role, html, { wide = false } = {}){
     S.hasMessages = true;
+    S.msgCount += 1;
     openIslandCard();
     const wrap = document.createElement("div");
     wrap.className = `msg ${role}`;
     const b = document.createElement("div");
-    b.className = "bubble";
+    b.className = "bubble" + (wide ? " wide" : "");
     b.innerHTML = html;
     wrap.appendChild(b);
     chatLog.appendChild(wrap);
@@ -2274,13 +2380,28 @@ textarea:-webkit-autofill:focus{
     return b;
   }
 
+  function syncSendButton(){
+    const btn = document.getElementById("btnSend");
+    const empty = !cmdInput.value.trim();
+    btn.classList.toggle("stop", S.busy);
+    btn.classList.toggle("idle-empty", !S.busy && empty);
+    btn.textContent = S.busy ? "停止 ■" : "执行 ↵";
+  }
+
   function setBusy(v){
     S.busy = v;
-    const btn = document.getElementById("btnSend");
-    btn.classList.toggle("stop", v);
-    btn.textContent = v ? "停止 ■" : "执行 ↵";
+    syncSendButton();
     document.getElementById("aiStateLabel").textContent = v ? "空间智能体推演中…" : "GeoRisk 空间智能体";
     document.getElementById("aiStateDot").className = "status-dot " + (v ? "dot-warn" : "dot-ok");
+    syncResumeStrip();
+  }
+
+  function formatFriendlyError(rawMsg){
+    const m = String(rawMsg || "").trim();
+    if(!m || /aborted/i.test(m)) return { text: "本次分析请求已取消，请重新发送。", needKey: false };
+    if(/401|unauthorized|api.?key|invalid.?token|no routable provider/i.test(m)) return { text: "模型服务鉴权失败，请检查 DeepSeek API Key 是否有效。", needKey: true };
+    if(/failed to fetch|network/i.test(m)) return { text: "网络连接暂时中断，请稍后重试。", needKey: false };
+    return { text: m, needKey: !S.hasDeepSeekKey };
   }
 
   function extractTextFromBlocks(content){
@@ -2289,46 +2410,58 @@ textarea:-webkit-autofill:focus{
     return content.map(b => typeof b === "string" ? b : (b && b.type === "text" ? (b.text || "") : "")).join("");
   }
 
+  function ensureTurnBubble(){
+    if(!S.streamingBubble){
+      S.streamingBubble = appendMsg("assistant", "<p style='color:var(--ink-3)'>正在思考与调度专业地灾工具…</p>", { wide: true });
+    }
+    return S.streamingBubble;
+  }
+
+  function renderTurnBubble(){
+    const b = ensureTurnBubble();
+    const pills = [...S.turnToolCounts.entries()]
+      .map(([name, cnt]) => `<span class="tool-pill">⚙ ${escHtml(name)}${cnt > 1 ? ` ×${cnt}` : ""}</span>`)
+      .join("");
+    const toolsHtml = pills ? `<div class="tool-strip">${pills}</div>` : "";
+    const bodyHtml = S.streamingText
+      ? renderMd(S.streamingText)
+      : (S.busy ? "<p style='color:var(--ink-3)'>正在整合工具实算结果…</p>" : "");
+    b.innerHTML = toolsHtml + bodyHtml;
+    chatLog.scrollTop = chatLog.scrollHeight;
+  }
+
+  function recordTurnTool(rawName, callId){
+    const tname = String(rawName || "").replace(/^mcp__georisk__/, "").trim();
+    if(!tname) return;
+    const dedupKey = callId ? `${callId}` : `${tname}#${S.turnToolCounts.size}`;
+    if(callId && S.seenToolIds.has(dedupKey)) return;
+    if(callId) S.seenToolIds.add(dedupKey);
+    if(tname.includes("report")) S.turnGeneratedReport = true;
+    S.turnToolCounts.set(tname, (S.turnToolCounts.get(tname) || 0) + 1);
+    renderTurnBubble();
+  }
+
   function handleDshFrame(payload){
     if(payload.kind === "stream" && payload.frame){
       const f = payload.frame;
       if(f.type === "start"){
         setBusy(true);
-        S.streamingText = "";
-        S.seenTools = new Set();
-        S.turnGeneratedReport = false;
-        S.streamingBubble = appendMsg("assistant", "<p style='color:var(--ink-3)'>正在思考与调度专业地灾工具…</p>");
+        ensureTurnBubble();
       } else if(f.type === "chunk" && f.chunk){
         const c = f.chunk;
         if(c.type === "text-delta" || c.type === "text_delta" || c.type === "text"){
           const piece = c.text || c.delta || "";
           if(piece){
             S.streamingText += piece;
-            if(!S.streamingBubble) S.streamingBubble = appendMsg("assistant", "");
-            S.streamingBubble.innerHTML = renderMd(S.streamingText);
-            chatLog.scrollTop = chatLog.scrollHeight;
+            renderTurnBubble();
           }
         } else if(c.type === "reasoning-delta"){
           document.getElementById("aiStateLabel").textContent = "深度推理中…";
         } else if(c.type === "tool-call-delta" || c.type === "tool_use" || c.type === "tool_call"){
-          const rawName = String(c.name || "");
-          const callId = c.id || rawName;
-          if(rawName && !S.seenTools.has(callId)){
-            S.seenTools.add(callId);
-            const tname = rawName.replace(/^mcp__georisk__/, "");
-            if(tname.includes("report")) S.turnGeneratedReport = true;
-            if(!S.streamingBubble) S.streamingBubble = appendMsg("assistant", "");
-            if(!S.streamingText) S.streamingBubble.innerHTML = "";
-            S.streamingBubble.insertAdjacentHTML("beforeend", `<span class="tool-pill">⚙ ${escHtml(tname)}</span>`);
-            chatLog.scrollTop = chatLog.scrollHeight;
-          }
+          if(c.name) recordTurnTool(c.name, c.id || c.toolCallId);
         }
       } else if(f.type === "end"){
-        if(S.streamingText && S.streamingBubble){
-          S.streamingBubble.innerHTML = renderMd(S.streamingText);
-        }
-        S.streamingBubble = null;
-        S.streamingText = "";
+        if(S.streamingText) renderTurnBubble();
         pollEvents();
       }
       return;
@@ -2339,39 +2472,35 @@ textarea:-webkit-autofill:focus{
       const evData = ev.data || ev;
       if(ev.type === "turn/start"){
         setBusy(true);
+        S.streamingBubble = null;
+        S.streamingText = "";
+        S.turnToolCounts = new Map();
+        S.seenToolIds = new Set();
+        S.turnGeneratedReport = false;
+        ensureTurnBubble();
       } else if(ev.type === "tool/call"){
         const rawName = String(evData.name || (evData.toolCall && evData.toolCall.name) || "");
-        const callId = evData.id || evData.toolCallId || rawName;
-        if(rawName && !S.seenTools.has(callId)){
-          S.seenTools.add(callId);
-          const tname = rawName.replace(/^mcp__georisk__/, "");
-          if(tname.includes("report")) S.turnGeneratedReport = true;
-          const target = S.streamingBubble || appendMsg("assistant", "");
-          target.insertAdjacentHTML("beforeend", `<span class="tool-pill">⚙ ${escHtml(tname)}</span>`);
-          chatLog.scrollTop = chatLog.scrollHeight;
-        }
+        const callId = evData.id || evData.toolCallId || (evData.toolCall && evData.toolCall.id);
+        if(rawName) recordTurnTool(rawName, callId);
       } else if(ev.type === "assistant/message"){
         const raw = evData.content || (evData.message && evData.message.content);
         const txt = extractTextFromBlocks(raw);
-        const toolCalls = Array.isArray(raw)
-          ? raw.filter(b => b && (b.type === "tool_use" || b.type === "tool-call" || b.type === "tool_call")).map(b => String(b.name || "").replace(/^mcp__georisk__/, ""))
-          : [];
-        if(toolCalls.some(n => n.includes("report"))) S.turnGeneratedReport = true;
-        const toolsHtml = toolCalls.map(n => `<span class="tool-pill">⚙ ${escHtml(n)}</span>`).join("");
-        if(txt || toolsHtml){
-          if(S.streamingBubble){
-            S.streamingBubble.innerHTML = (toolsHtml ? `<div>${toolsHtml}</div>` : "") + (txt ? renderMd(txt) : "");
-          } else {
-            appendMsg("assistant", (toolsHtml ? `<div>${toolsHtml}</div>` : "") + (txt ? renderMd(txt) : ""));
+        if(Array.isArray(raw)){
+          for(const b of raw){
+            if(b && (b.type === "tool_use" || b.type === "tool-call" || b.type === "tool_call") && b.name){
+              recordTurnTool(b.name, b.id || b.toolCallId);
+            }
           }
-          chatLog.scrollTop = chatLog.scrollHeight;
         }
-        S.streamingBubble = null;
-        S.streamingText = "";
+        if(txt){
+          S.streamingText = txt;
+          renderTurnBubble();
+        }
       } else if(ev.type === "tool/result" || ev.type === "tool/end"){
         pollEvents();
       } else if(ev.type === "turn/end"){
         setBusy(false);
+        if(S.streamingBubble && S.streamingText) renderTurnBubble();
         S.streamingBubble = null;
         S.streamingText = "";
         pollEvents().then(() => {
@@ -2384,8 +2513,11 @@ textarea:-webkit-autofill:focus{
         document.getElementById("aiStateLabel").textContent = "模型重试中…";
       } else if(ev.type === "agent/error" || ev.type === "turn/error"){
         setBusy(false);
-        const msg = (evData && (evData.message || evData.error)) || "执行失败，请检查模型 API Key 配置";
-        appendMsg("assistant", `<span class="tool-pill err">⚠ ${escHtml(msg)}</span>`);
+        S.streamingBubble = null;
+        const rawErr = (evData && (evData.message || evData.error)) || "执行失败，请重试";
+        const fe = formatFriendlyError(rawErr);
+        const keyHint = fe.needKey ? `<p style="font-size:12px;color:var(--ink-3);margin-top:6px">请点击右上角头像 →「模型与视觉配置」检查 DeepSeek API Key。</p>` : "";
+        appendMsg("assistant", `<span class="tool-pill err">⚠ ${escHtml(fe.text)}</span>${keyHint}`);
       }
     }
   }
@@ -2415,17 +2547,19 @@ textarea:-webkit-autofill:focus{
     cmdInput.style.height = h + "px";
     cmdInput.style.overflowY = cmdInput.scrollHeight > 108 ? "auto" : "hidden";
   }
-  cmdInput.addEventListener("input", autoResizeInput);
+  cmdInput.addEventListener("input", () => { autoResizeInput(); syncSendButton(); });
   syncInputPlaceholder();
+  syncSendButton();
 
   async function sendPrompt(text){
-    const clean = String(text || "").trim();
-    if(!clean) return;
     if(S.busy){
-      if(S.sessionId) await fetch(`${DSH}/sessions/${encodeURIComponent(S.sessionId)}/cancel`, { method: "POST" });
+      if(S.sessionId) await fetch(`${DSH}/sessions/${encodeURIComponent(S.sessionId)}/cancel`, { method: "POST" }).catch(() => {});
       setBusy(false);
+      showToast("已中止当前推演");
       return;
     }
+    const clean = String(text || "").trim();
+    if(!clean) return;
     appendMsg("user", renderMd(clean));
     cmdInput.value = "";
     autoResizeInput();
@@ -2438,11 +2572,15 @@ textarea:-webkit-autofill:focus{
       });
       if(!r.ok){
         const err = await r.json().catch(() => ({}));
-        throw new Error(err.message || `HTTP ${r.status}`);
+        throw new Error(err.message || `服务请求失败 (HTTP ${r.status})`);
       }
     }catch(err){
       setBusy(false);
-      appendMsg("assistant", `<span class="tool-pill err">⚠ ${escHtml(err.message)}</span><p style="font-size:12px;color:var(--ink-3)">如果尚未配置 DeepSeek API Key，请点击右上角用户头像 →「模型与视觉配置」填入即可。</p>`);
+      const fe = formatFriendlyError(err.message);
+      const keyHint = fe.needKey
+        ? `<p style="font-size:12px;color:var(--ink-3);margin-top:6px">请点击右上角用户头像 →「模型与视觉配置」填入 DeepSeek API Key。</p>`
+        : "";
+      appendMsg("assistant", `<span class="tool-pill err">⚠ ${escHtml(fe.text)}</span>${keyHint}`);
     }
   }
 
@@ -2465,9 +2603,15 @@ textarea:-webkit-autofill:focus{
       if(modRes && modRes.ok){
         const d = await modRes.json();
         const ok = d.hasDeepSeekKey || ((d.catalog && d.catalog.routableProviders && d.catalog.routableProviders.length > 0));
+        S.hasDeepSeekKey = Boolean(ok);
+        S.hasVlmKey = Boolean(d.hasVlmKey);
         document.getElementById("modelDot").className = "status-dot " + (ok ? "dot-ok" : "dot-warn");
         document.getElementById("modelLabel").textContent = ok ? "已就绪" : "待配置";
         document.getElementById("avatarWarnDot").classList.toggle("show", !ok);
+        const dsSt = document.getElementById("dsKeyState");
+        const vlmSt = document.getElementById("vlmKeyState");
+        if(dsSt) dsSt.textContent = ok ? "● 已配置" : "未配置";
+        if(vlmSt) vlmSt.textContent = d.hasVlmKey ? "● 已配置" : "未启用";
         if(d.vlmModel) document.getElementById("inpVlmModel").value = d.vlmModel;
       }
     }catch{}
@@ -2876,18 +3020,39 @@ textarea:-webkit-autofill:focus{
       sendPrompt(cmdInput.value);
     }
   });
-  document.getElementById("btnHideCard").addEventListener("click", hideIslandCard);
-  document.getElementById("btnResumeCard").addEventListener("click", openIslandCard);
-  document.getElementById("btnTall").addEventListener("click", () => {
-    const tall = islandCard.classList.toggle("tall");
-    document.getElementById("btnTall").textContent = tall ? "标准" : "放大";
-  });
-  document.getElementById("btnNewChat").addEventListener("click", () => {
-    if(S.sse) S.sse.close();
-    S.sessionId = null; S.streamingBubble = null; S.hasMessages = false; setBusy(false);
+  async function resetChatSession(){
+    if(S.busy && S.sessionId){
+      await fetch(`${DSH}/sessions/${encodeURIComponent(S.sessionId)}/cancel`, { method: "POST" }).catch(() => {});
+    }
+    if(S.sse){ S.sse.close(); S.sse = null; }
+    S.sessionId = null;
+    S.streamingBubble = null;
+    S.streamingText = "";
+    S.hasMessages = false;
+    S.msgCount = 0;
+    islandCard.classList.remove("expanded");
+    document.getElementById("iconExpand").classList.remove("hidden");
+    document.getElementById("iconShrink").classList.add("hidden");
+    document.getElementById("labelExpand").textContent = "展开";
+    document.getElementById("btnExpand").classList.remove("active");
+    setBusy(false);
     chatLog.innerHTML = "";
     hideIslandCard();
+    cmdInput.focus();
+    showToast("已开启新对话");
+  }
+
+  document.getElementById("btnHideCard").addEventListener("click", hideIslandCard);
+  document.getElementById("btnResumeCard").addEventListener("click", openIslandCard);
+  document.getElementById("btnResumeNewChat").addEventListener("click", resetChatSession);
+  document.getElementById("btnExpand").addEventListener("click", () => {
+    const exp = islandCard.classList.toggle("expanded");
+    document.getElementById("iconExpand").classList.toggle("hidden", exp);
+    document.getElementById("iconShrink").classList.toggle("hidden", !exp);
+    document.getElementById("labelExpand").textContent = exp ? "还原" : "展开";
+    document.getElementById("btnExpand").classList.toggle("active", exp);
   });
+  document.getElementById("btnNewChat").addEventListener("click", resetChatSession);
 
   /* ---------- Settings Modal ---------- */
   const modal = document.getElementById("settingsModal");

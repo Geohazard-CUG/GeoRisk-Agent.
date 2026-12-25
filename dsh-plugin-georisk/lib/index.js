@@ -447,7 +447,11 @@ export async function apply(ctx, config = {}) {
         if (pathname.startsWith("/georisk/dsh/")) {
           const sub = pathname.slice("/georisk/dsh".length);
           const ac = new AbortController();
-          req.on("close", () => ac.abort());
+          // IMPORTANT: In Node 18+, req emits 'close' as soon as POST body finishes reading.
+          // Watch res 'close' before writableEnded so only genuine client disconnects abort.
+          res.on("close", () => {
+            if (!res.writableEnded) ac.abort();
+          });
 
           try {
             if (sub === "/models" && req.method === "GET") {
