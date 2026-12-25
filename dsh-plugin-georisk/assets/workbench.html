@@ -1,0 +1,1083 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GeoRisk-Agent · 地质灾害风险评估空间智能体</title>
+<style>
+:root{
+  --bg:#0c1413;
+  --panel:#131f1e;
+  --panel2:#1a2927;
+  --panel3:#213432;
+  --line:#283c39;
+  --line2:#35504c;
+  --ink:#ebf3f1;
+  --mut:#91aba5;
+  --teal:#28b39f;
+  --teal-dark:#14635a;
+  --teal-bg:rgba(40,179,159,.15);
+  --amb:#f4a236;
+  --amb-bg:rgba(244,162,54,.16);
+  --rose:#ea5467;
+  --rose-bg:rgba(234,84,103,.16);
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:13.5px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+
+/* Main App Shell: Full-bleed Spatial Map + Docked AI Command Panel */
+.app{
+  display:grid;
+  grid-template-rows:50px 1fr;
+  grid-template-columns:1fr 420px;
+  width:100%;height:100%;
+  transition:grid-template-columns .2s ease;
+}
+.app.map-full{grid-template-columns:1fr 0px}
+.app.map-full .copilot{overflow:hidden;border-left:0}
+
+/* Top Header */
+.topbar{
+  grid-column:1 / -1;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:0 16px;background:var(--panel);border-bottom:1px solid var(--line);
+  z-index:20;
+}
+.brand-wrap{display:flex;align-items:center;gap:10px;min-width:0}
+.brand-logo{
+  width:28px;height:28px;border-radius:8px;background:var(--teal-dark);
+  display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;
+}
+.brand-title{font-weight:750;font-size:14.5px;letter-spacing:-.01em;white-space:nowrap}
+.proj-pill{
+  font-size:11.5px;font-weight:600;padding:3px 10px;border-radius:999px;
+  background:var(--teal-bg);color:#8be4d6;border:1px solid rgba(40,179,159,.35);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;
+}
+.toolbar{display:flex;align-items:center;gap:7px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+.toolbar::-webkit-scrollbar{display:none}
+.btn{
+  appearance:none;border:1px solid var(--line2);background:var(--panel2);color:var(--ink);
+  font:600 12px/1 var(--sans);padding:7px 11px;border-radius:8px;cursor:pointer;white-space:nowrap;
+  display:inline-flex;align-items:center;gap:5px;text-decoration:none;transition:all .15s;
+}
+.btn:hover{background:var(--panel3);border-color:#4c6e68}
+.btn.primary{background:var(--teal);border-color:var(--teal);color:#061412}
+.btn.primary:hover{background:#34c4af}
+.btn.active{background:var(--teal);border-color:var(--teal);color:#061412}
+.btn.warn{background:var(--amb-bg);border-color:rgba(244,162,54,.45);color:#ffd28c}
+.btn.danger{background:var(--rose-bg);border-color:rgba(234,84,103,.45);color:#ff9ba8}
+.btn.ghost{background:transparent;border-color:var(--line)}
+.btn.hidden{display:none}
+.status-dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+.dot-ok{background:#28d18a;box-shadow:0 0 6px #28d18a}
+.dot-warn{background:var(--amb);box-shadow:0 0 6px var(--amb)}
+
+/* Spatial Map Stage */
+.stage{position:relative;overflow:hidden;background:#08100f;min-width:0}
+canvas#map{width:100%;height:100%;display:block;cursor:grab}
+canvas#map.drawing{cursor:crosshair}
+canvas#map.dragging{cursor:grabbing}
+
+/* Floating GIS Inspector Drawer (Left side of Map) */
+.drawer{
+  position:absolute;left:14px;top:14px;bottom:52px;width:300px;max-width:calc(100% - 28px);
+  background:rgba(19,31,30,.93);backdrop-filter:blur(10px);
+  border:1px solid var(--line2);border-radius:12px;
+  display:flex;flex-direction:column;overflow:hidden;
+  box-shadow:0 12px 32px rgba(0,0,0,.42);
+  transition:transform .2s ease,opacity .2s ease;z-index:10;
+}
+.drawer.collapsed{transform:translateX(-320px);opacity:0;pointer-events:none}
+.drawer-tabs{display:grid;grid-template-columns:1fr 1fr 1fr;border-bottom:1px solid var(--line)}
+.dtab{
+  appearance:none;border:0;background:transparent;color:var(--mut);
+  font:600 12px/1 var(--sans);padding:11px 6px;cursor:pointer;border-bottom:2px solid transparent;
+}
+.dtab.active{color:#8be4d6;border-bottom-color:var(--teal);background:rgba(40,179,159,.08)}
+.dpane{flex:1;overflow-y:auto;padding:12px;display:none}
+.dpane.active{display:block}
+.sec-label{font-size:11px;font-weight:700;color:var(--mut);letter-spacing:.05em;margin:10px 0 6px}
+.sec-label:first-child{margin-top:0}
+.layer-row{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:7px 9px;border-radius:8px;background:var(--panel2);border:1px solid var(--line);margin-bottom:6px;
+}
+.layer-row label{display:flex;align-items:center;gap:7px;cursor:pointer;flex:1;min-width:0;font-size:12.5px}
+.layer-row input[type=checkbox]{accent-color:var(--teal)}
+.sw{width:11px;height:11px;border-radius:3px;flex-shrink:0;border:1px solid rgba(255,255,255,.15)}
+.slider-row{display:flex;align-items:center;gap:8px;margin:6px 0 12px;font-size:12px;color:var(--mut)}
+.slider-row input{flex:1;accent-color:var(--teal)}
+
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 11px;margin-bottom:8px}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px}
+.kv{font-size:12px;color:var(--mut);margin:2px 0}
+.kv b{color:var(--ink)}
+.chip-img{width:100%;border-radius:7px;border:1px solid var(--line);margin:7px 0;display:block}
+.note-input{
+  width:100%;margin-top:6px;padding:6px 8px;border-radius:6px;
+  border:1px solid var(--line2);background:var(--bg);color:var(--ink);font:12px var(--sans);
+}
+.actions{display:flex;gap:6px;margin-top:7px}
+.actions .btn{flex:1;justify-content:center;padding:6px 7px}
+.badge{font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px}
+.st-pending{background:var(--amb-bg);color:#ffd28c}
+.st-confirmed{background:var(--rose-bg);color:#ff9ba8}
+.st-rejected{background:rgba(145,171,165,.18);color:var(--mut)}
+.stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+.stat-box{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px}
+.stat-box .k{font-size:11px;color:var(--mut)}
+.stat-box .v{font:700 13.5px/1.3 var(--mono);color:#8be4d6}
+
+/* Floating Legend & Bottom HUD */
+.legend-box{
+  position:absolute;right:14px;top:14px;
+  background:rgba(12,20,19,.88);backdrop-filter:blur(8px);
+  border:1px solid var(--line);border-radius:10px;padding:9px 12px;
+  max-width:210px;font-size:11.5px;z-index:8;
+}
+.legend-title{font-weight:700;margin-bottom:5px;color:#dff0ec}
+.legend-row{display:flex;align-items:center;gap:7px;margin:3px 0;color:var(--mut)}
+
+.hud-bottom{
+  position:absolute;left:14px;bottom:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  pointer-events:none;z-index:8;
+}
+.hud-chip{
+  background:rgba(12,20,19,.86);backdrop-filter:blur(6px);
+  border:1px solid var(--line);border-radius:8px;padding:4px 10px;
+  font:11.5px/1.4 var(--mono);color:#c3dad4;
+}
+.toast{
+  position:absolute;left:50%;top:14px;transform:translate(-50%,-8px);
+  background:rgba(20,99,90,.96);color:#fff;padding:8px 14px;border-radius:999px;
+  font-size:12.5px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.38);
+  opacity:0;transition:all .2s;pointer-events:none;z-index:25;white-space:nowrap;
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* Right GeoRisk AI Copilot Panel */
+.copilot{
+  background:var(--panel);border-left:1px solid var(--line);
+  display:flex;flex-direction:column;min-width:0;overflow:hidden;
+}
+.co-head{
+  padding:11px 14px;border-bottom:1px solid var(--line);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.co-title{font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:7px}
+.co-messages{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+
+.welcome{display:flex;flex-direction:column;gap:10px}
+.welcome h3{margin:0;font-size:16px;color:#eaf5f2}
+.welcome p{margin:0;font-size:12.5px;color:var(--mut)}
+.quick-grid{display:grid;grid-template-columns:1fr;gap:8px;margin-top:4px}
+.qcard{
+  text-align:left;appearance:none;cursor:pointer;
+  background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;
+  color:var(--ink);transition:all .15s;font-family:var(--sans);
+}
+.qcard:hover{border-color:var(--teal);background:#1d312f}
+.qcard .qt{font-weight:700;font-size:13px;color:#8be4d6;margin-bottom:3px}
+.qcard .qd{font-size:12px;color:var(--mut);line-height:1.45}
+
+.msg{max-width:100%;display:flex;flex-direction:column;gap:5px}
+.msg.user{align-items:flex-end}
+.msg.assistant{align-items:flex-start}
+.bubble{
+  border-radius:12px;padding:10px 13px;font-size:13px;line-height:1.62;
+  max-width:96%;word-break:break-word;
+}
+.msg.user .bubble{background:var(--teal-dark);color:#f0fbf8;border-bottom-right-radius:4px}
+.msg.assistant .bubble{background:var(--panel2);border:1px solid var(--line);border-bottom-left-radius:4px;width:100%}
+.bubble h1,.bubble h2,.bubble h3{margin:8px 0 4px;font-size:14px;color:#93e8db}
+.bubble p{margin:0 0 6px}
+.bubble p:last-child{margin-bottom:0}
+.bubble ul,.bubble ol{margin:4px 0 6px;padding-left:18px}
+.bubble code{font:12px var(--mono);background:rgba(0,0,0,.3);padding:1px 5px;border-radius:4px;color:#93e8db}
+.bubble pre{background:#0b1211;padding:9px 11px;border-radius:8px;overflow-x:auto;margin:6px 0;font:12px/1.5 var(--mono)}
+.bubble table{border-collapse:collapse;width:100%;margin:7px 0;font-size:12px}
+.bubble th,.bubble td{border:1px solid var(--line2);padding:5px 7px;text-align:left}
+.bubble th{background:rgba(40,179,159,.12);color:#9be8dc}
+
+.tool-pill{
+  display:inline-flex;align-items:center;gap:6px;
+  font:11.5px/1.3 var(--mono);color:#93e8db;
+  background:rgba(40,179,159,.1);border:1px solid rgba(40,179,159,.28);
+  padding:4px 9px;border-radius:7px;margin:2px 4px 4px 0;
+}
+.tool-pill.err{color:#ff9ba8;background:var(--rose-bg);border-color:rgba(234,84,103,.35)}
+
+.co-input{
+  padding:11px 12px;border-top:1px solid var(--line);background:var(--panel);
+  display:flex;flex-direction:column;gap:8px;
+}
+.co-input textarea{
+  width:100%;min-height:62px;max-height:150px;resize:none;
+  border:1px solid var(--line2);border-radius:10px;padding:9px 11px;
+  background:var(--bg);color:var(--ink);font:13px/1.5 var(--sans);outline:none;
+}
+.co-input textarea:focus{border-color:var(--teal)}
+.co-bar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.co-hint{font-size:11.5px;color:var(--mut)}
+
+/* Settings Modal */
+.modal-bg{
+  position:fixed;inset:0;background:rgba(0,0,0,.62);backdrop-filter:blur(4px);
+  display:none;align-items:center;justify-content:center;padding:16px;z-index:50;
+}
+.modal-bg.open{display:flex}
+.modal{
+  width:100%;max-width:460px;background:var(--panel);border:1px solid var(--line2);
+  border-radius:14px;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.55);
+}
+.modal h3{margin:0 0 6px;font-size:16px}
+.field{margin-top:12px}
+.field label{display:block;font-size:12px;font-weight:600;color:var(--mut);margin-bottom:5px}
+.field input{
+  width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--line2);
+  background:var(--bg);color:var(--ink);font:13px var(--mono);
+}
+.modal-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+
+@media(max-width:920px){
+  .app{grid-template-columns:1fr;grid-template-rows:50px 46% 1fr}
+  .copilot{border-left:0;border-top:1px solid var(--line)}
+  .drawer{width:260px}
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <!-- TOP HEADER -->
+  <header class="topbar">
+    <div class="brand-wrap">
+      <div class="brand-logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 28 28" fill="none">
+          <path d="M4 21L10.8 10L15.4 16.5L18.6 12.5L24 21H4Z" fill="#e3f1ee"/>
+          <circle cx="20" cy="8" r="2.6" fill="#f4a236"/>
+        </svg>
+      </div>
+      <span class="brand-title">GeoRisk-Agent</span>
+      <span class="proj-pill" id="proj-badge">秭归示范区 v0.1</span>
+    </div>
+
+    <div class="toolbar">
+      <button class="btn" id="btn-drawer">图层与复核</button>
+      <button class="btn" id="btn-draw">框选 ROI</button>
+      <button class="btn" id="btn-stats">ROI 联合统计</button>
+      <button class="btn" id="btn-fit">居中全区</button>
+      <a class="btn warn hidden" id="btn-report" href="#" download>下载 Word 报告</a>
+      <button class="btn ghost" id="btn-toggle-ai">全屏地图</button>
+      <button class="btn" id="btn-settings"><span class="status-dot dot-warn" id="model-dot"></span><span id="model-label">模型设置</span></button>
+      <form method="POST" action="/auth/logout" style="margin:0"><button class="btn ghost" type="submit">退出</button></form>
+    </div>
+  </header>
+
+  <!-- LEFT: FULL-BLEED GIS SPATIAL CANVAS -->
+  <main class="stage">
+    <canvas id="map"></canvas>
+
+    <!-- Collapsible Floating GIS Drawer -->
+    <aside class="drawer collapsed" id="drawer">
+      <div class="drawer-tabs">
+        <button class="dtab active" data-tab="layers">图层控制</button>
+        <button class="dtab" data-tab="candidates">滑坡复核 <span id="cand-count"></span></button>
+        <button class="dtab" data-tab="stats">空间统计</button>
+      </div>
+      <section class="dpane active" id="pane-layers">
+        <div class="sec-label">栅格底图与评价成果</div>
+        <div id="raster-list"></div>
+        <div class="slider-row">
+          <span>叠加透明度</span>
+          <input id="opacity" type="range" min="15" max="100" value="82">
+          <span id="opacity-val">82%</span>
+        </div>
+        <div class="sec-label">矢量专题图层</div>
+        <div id="vector-list"></div>
+      </section>
+      <section class="dpane" id="pane-candidates">
+        <div class="sec-label">InSAR + 光学候选滑坡人工复核</div>
+        <div id="cand-list"><div class="card kv">加载中…</div></div>
+      </section>
+      <section class="dpane" id="pane-stats">
+        <div class="sec-label">ROI / 区域联合统计结果</div>
+        <div id="stats-out"><div class="card kv">点击顶部「框选 ROI」在地图拖拽拉框，或在右侧让智能体分析指定乡镇。</div></div>
+      </section>
+    </aside>
+
+    <div class="legend-box" id="legend"></div>
+    <div class="toast" id="toast"></div>
+    <div class="hud-bottom">
+      <div class="hud-chip" id="hud-coord">经纬度：--</div>
+      <div class="hud-chip" id="hud-zoom">缩放：1.0×</div>
+      <div class="hud-chip">拖拽平移 · 滚轮缩放 · 框选即统计</div>
+    </div>
+  </main>
+
+  <!-- RIGHT: GEORISK AI COMMAND COPILOT (Powered by DSH Backend Harness) -->
+  <section class="copilot">
+    <div class="co-head">
+      <div class="co-title"><span class="status-dot dot-ok"></span>地灾智能体指挥舱</div>
+      <div style="display:flex;gap:6px">
+        <button class="btn ghost" id="btn-new-chat">新对话</button>
+      </div>
+    </div>
+
+    <div class="co-messages" id="chat-log">
+      <div class="welcome" id="welcome-box">
+        <h3>你好，我是 GeoRisk-Agent</h3>
+        <p>所有空间统计、易发性建模、规范检索与 InSAR 识别均由 Python 地灾内核实算并实时联动左侧地图。你可以直接点下面四个示范任务体验：</p>
+        <div class="quick-grid">
+          <button class="qcard" data-prompt="请用知识库四步查证：1) T/CAGHP 038-2018 规范里一级工程暴雨工况安全系数 Fs 要求是多少？2) 秭归示范区项目编号 ZG-2025-008 重点关注哪两个乡镇？请附原文件名。">
+            <div class="qt">M1 · 规范与项目知识问答（无向量库）</div>
+            <div class="qd">查 T/CAGHP 团体标准安全系数 + 秭归历史项目排查简报，带原文出处</div>
+          </button>
+          <button class="qcard" data-prompt="请对归州镇执行多 GIS 联合空间统计，统计坡度大于 25° 且距断层 500m 以内的热点面积占比、主要岩性分布以及历史滑坡点密度，并高亮到地图。">
+            <div class="qt">M2 · 多 GIS 联合空间统计</div>
+            <div class="qd">叠加坡度、断层缓冲、岩性与隐患点，实算面积密度并同步高亮地图</div>
+          </button>
+          <button class="qcard" data-prompt="请检查 demo_zigui 数据就绪度，用随机森林运行区域滑坡易发性评价并发布五级区划图层到地图，最后自动生成附带已人工确认 InSAR 滑坡清单的 Word 评估报告。">
+            <div class="qt">M3 · 区域风险评价 + 自动生成 Word 报告</div>
+            <div class="qd">5×5 空间交叉验证 + 五级易发性出图 + 自动装配 Word 评估报告</div>
+          </button>
+          <button class="qcard" data-prompt="请基于 demo_zigui 的 InSAR 形变速率、相干性与坡度掩膜提取活动性滑坡候选靶区，生成光学+形变切片完成初筛，并同步到地图等待人工复核。">
+            <div class="qt">M4 · InSAR 形变 + 光学滑坡识别</div>
+            <div class="qd">形变聚类提取靶区 → 光学对比切片初筛 → 地图专家勾选确认闭环</div>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="co-input">
+      <textarea id="prompt-box" placeholder="输入地灾问题，例如：分析我刚在地图上框选的区域风险特征…（Enter 发送，Shift+Enter 换行）"></textarea>
+      <div class="co-bar">
+        <span class="co-hint" id="chat-status">安全沙箱模式 · 仅开放地灾 17 个专业工具</span>
+        <div style="display:flex;gap:6px">
+          <button class="btn danger hidden" id="btn-stop">停止</button>
+          <button class="btn primary" id="btn-send">发送指令</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- MODEL & API KEY SETTINGS MODAL -->
+<div class="modal-bg" id="settings-modal">
+  <div class="modal">
+    <h3>模型与视觉识别 API 配置</h3>
+    <p class="kv">配置一次即全团队共用，凭据仅保存在本机 <code>.env</code> 与 DSH 凭据库（0600 权限）。</p>
+    <div class="field">
+      <label>DeepSeek API Key（主对话与报告生成，必填）</label>
+      <input id="inp-ds-key" type="password" placeholder="sk-...">
+    </div>
+    <div class="field">
+      <label>模块 4 视觉大模型 API Key（可选，如 Qwen-VL / 豆包视觉）</label>
+      <input id="inp-vlm-key" type="password" placeholder="留空则使用物理形变启发式初筛">
+    </div>
+    <div class="field">
+      <label>视觉模型 Base URL（OpenAI 兼容，可选）</label>
+      <input id="inp-vlm-url" type="text" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1">
+    </div>
+    <div class="field">
+      <label>视觉模型名称（可选）</label>
+      <input id="inp-vlm-model" type="text" placeholder="qwen-vl-max">
+    </div>
+    <div class="kv" id="settings-msg" style="margin-top:10px;color:#8be4d6"></div>
+    <div class="modal-foot">
+      <button class="btn ghost" id="btn-close-settings">关闭</button>
+      <button class="btn primary" id="btn-save-settings">保存并生效</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const API = "/georisk/api";
+  const DSH = "/georisk/dsh";
+
+  const state = {
+    projectId: "demo_zigui",
+    bounds: [110.66, 30.82, 110.86, 30.98],
+    view: { cx: 110.76, cy: 30.90, scale: 1.0 },
+    rasterLayers: [
+      { id: "elevation", label: "DEM 高程地形", active: true, img: null, meta: null },
+      { id: "slope", label: "坡度分布 (Slope)", active: false, img: null, meta: null },
+      { id: "insar_los_vel", label: "InSAR LOS 形变速率", active: true, img: null, meta: null },
+      { id: "susceptibility_class", label: "滑坡五级易发性区划", active: true, img: null, meta: null },
+    ],
+    vectorLayers: [
+      { id: "townships", label: "乡镇行政区边界", active: true, color: "#6ec4b6", data: null },
+      { id: "faults", label: "区域断裂带", active: true, color: "#f4a236", data: null },
+      { id: "landslides", label: "历史在册滑坡点", active: true, color: "#7ad6ff", data: null },
+      { id: "output:insar_candidates", label: "InSAR 识别候选靶区", active: true, color: "#ff5c72", data: null },
+      { id: "output:last_stats_roi", label: "空间统计高亮范围", active: true, color: "#ffe066", data: null },
+    ],
+    opacity: 0.82,
+    drawing: false,
+    drawRect: null,
+    savedRoi: null,
+    selectedCandId: null,
+    lastEventSeq: 0,
+    sessionId: null,
+    sse: null,
+    streamingBubble: null,
+    streamingText: "",
+    busy: false,
+  };
+
+  const canvas = document.getElementById("map");
+  const ctx = canvas.getContext("2d");
+
+  function showToast(msg){
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.remove("show"), 3000);
+  }
+
+  function resize(){
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    render();
+  }
+  window.addEventListener("resize", resize);
+
+  function geoToPx(lon, lat){
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    const [minx, miny, maxx, maxy] = state.bounds;
+    const base = Math.min((w * 0.82) / Math.max(1e-6, maxx - minx), (h * 0.82) / Math.max(1e-6, maxy - miny)) * state.view.scale;
+    return [w / 2 + (lon - state.view.cx) * base, h / 2 - (lat - state.view.cy) * base];
+  }
+  function pxToGeo(x, y){
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    const [minx, miny, maxx, maxy] = state.bounds;
+    const base = Math.min((w * 0.82) / Math.max(1e-6, maxx - minx), (h * 0.82) / Math.max(1e-6, maxy - miny)) * state.view.scale;
+    return [state.view.cx + (x - w / 2) / base, state.view.cy - (y - h / 2) / base];
+  }
+  function fitBounds(b){
+    const t = b || state.bounds;
+    state.view.cx = (t[0] + t[2]) / 2;
+    state.view.cy = (t[1] + t[3]) / 2;
+    const full = Math.max(state.bounds[2] - state.bounds[0], state.bounds[3] - state.bounds[1]);
+    const sub = Math.max(t[2] - t[0], t[3] - t[1]);
+    state.view.scale = Math.min(6, Math.max(0.75, full / Math.max(sub, 1e-5) * 0.92));
+    document.getElementById("hud-zoom").textContent = `缩放：${state.view.scale.toFixed(2)}×`;
+    render();
+  }
+
+  function drawRing(ring){
+    ring.forEach((pt, i) => {
+      const [x, y] = geoToPx(pt[0], pt[1]);
+      if(i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+  }
+
+  function render(){
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    ctx.fillStyle = "#08100f";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "rgba(110,196,182,0.07)";
+    ctx.lineWidth = 1;
+    const [minx, miny, maxx, maxy] = state.bounds;
+    for(let lon = Math.floor(minx/0.04)*0.04; lon <= maxx+0.04; lon += 0.04){
+      const [x] = geoToPx(lon, miny); ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+    }
+    for(let lat = Math.floor(miny/0.04)*0.04; lat <= maxy+0.04; lat += 0.04){
+      const [, y] = geoToPx(minx, lat); ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    }
+
+    for(const rl of state.rasterLayers){
+      if(!rl.active || !rl.img || !rl.meta) continue;
+      const b = rl.meta.bounds_wgs84 || state.bounds;
+      const [x0, y0] = geoToPx(b[0], b[3]);
+      const [x1, y1] = geoToPx(b[2], b[1]);
+      ctx.save();
+      ctx.globalAlpha = rl.id === "elevation" ? 0.52 : state.opacity;
+      ctx.drawImage(rl.img, x0, y0, x1 - x0, y1 - y0);
+      ctx.restore();
+    }
+
+    for(const vl of state.vectorLayers){
+      if(!vl.active || !vl.data || !vl.data.features) continue;
+      for(const f of vl.data.features){
+        const g = f.geometry, p = f.properties || {};
+        if(!g) continue;
+        if(g.type === "Polygon" || g.type === "MultiPolygon"){
+          const polys = g.type === "Polygon" ? [g.coordinates] : g.coordinates;
+          ctx.save();
+          if(vl.id === "output:insar_candidates"){
+            const st = p.review_status || "pending";
+            ctx.strokeStyle = st === "confirmed" ? "#ff4d67" : st === "rejected" ? "#8fa39d" : "#ffd166";
+            ctx.fillStyle = st === "confirmed" ? "rgba(255,77,103,0.28)" : st === "rejected" ? "rgba(143,163,157,0.12)" : "rgba(255,209,102,0.22)";
+            ctx.lineWidth = p.candidate_id === state.selectedCandId ? 3 : 2;
+          } else if(vl.id === "output:last_stats_roi"){
+            ctx.strokeStyle = "#ffe066"; ctx.fillStyle = "rgba(255,224,102,0.12)";
+            ctx.setLineDash([6, 4]); ctx.lineWidth = 2.2;
+          } else {
+            ctx.strokeStyle = "rgba(110,196,182,0.52)"; ctx.fillStyle = "rgba(110,196,182,0.03)"; ctx.lineWidth = 1.2;
+          }
+          for(const poly of polys){
+            ctx.beginPath(); drawRing(poly[0]); ctx.fill(); ctx.stroke();
+            let sx = 0, sy = 0; for(const pt of poly[0]){ sx += pt[0]; sy += pt[1]; }
+            const [lx, ly] = geoToPx(sx / poly[0].length, sy / poly[0].length);
+            if(vl.id === "townships" && p.name){
+              ctx.fillStyle = "rgba(225,244,239,0.78)"; ctx.font = "600 11.5px -apple-system,PingFang SC,sans-serif";
+              ctx.textAlign = "center"; ctx.fillText(p.name, lx, ly);
+            } else if(vl.id === "output:insar_candidates" && p.candidate_id){
+              ctx.fillStyle = "#fff"; ctx.font = "700 11px ui-monospace,Menlo,sans-serif";
+              ctx.textAlign = "center"; ctx.fillText(`${p.candidate_id} (${p.peak_vel_mm_yr})`, lx, ly - 6);
+            }
+          }
+          ctx.restore();
+        } else if(g.type === "LineString"){
+          ctx.save(); ctx.strokeStyle = "#f4a236"; ctx.lineWidth = 2.2; ctx.setLineDash([8, 4]);
+          ctx.beginPath();
+          g.coordinates.forEach((pt, i) => { const [x, y] = geoToPx(pt[0], pt[1]); if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y); });
+          ctx.stroke(); ctx.restore();
+        } else if(g.type === "Point"){
+          const [x, y] = geoToPx(g.coordinates[0], g.coordinates[1]);
+          ctx.save(); ctx.beginPath(); ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+          ctx.fillStyle = (p.scale === "特大型" || p.scale === "大型") ? "#ff7a59" : "#64d2ff";
+          ctx.fill(); ctx.strokeStyle = "#081211"; ctx.lineWidth = 1.2; ctx.stroke(); ctx.restore();
+        }
+      }
+    }
+
+    if(state.savedRoi && state.savedRoi.geometry){
+      ctx.save(); ctx.strokeStyle = "#28e3c8"; ctx.fillStyle = "rgba(40,227,200,0.12)"; ctx.lineWidth = 2.2;
+      ctx.beginPath(); drawRing(state.savedRoi.geometry.coordinates[0]); ctx.fill(); ctx.stroke(); ctx.restore();
+    }
+    if(state.drawRect){
+      const { x0, y0, x1, y1 } = state.drawRect;
+      ctx.save(); ctx.strokeStyle = "#28e3c8"; ctx.fillStyle = "rgba(40,227,200,0.18)";
+      ctx.lineWidth = 2; ctx.setLineDash([5, 3]);
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0); ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); ctx.restore();
+    }
+  }
+
+  function updateLegend(){
+    const el = document.getElementById("legend");
+    const top = [...state.rasterLayers].reverse().find(r => r.active && r.meta && r.meta.legend);
+    if(!top){ el.innerHTML = `<div class="legend-title">图例</div><div class="legend-row">未开启栅格层</div>`; return; }
+    el.innerHTML = `<div class="legend-title">${top.label}</div>` +
+      top.meta.legend.map(it => `<div class="legend-row"><span class="sw" style="background:${it.color}"></span><span>${it.label}</span></div>`).join("");
+  }
+
+  function buildLayerControls(){
+    document.getElementById("raster-list").innerHTML = state.rasterLayers.map(rl => `
+      <div class="layer-row">
+        <label><input type="checkbox" data-rtype="raster" data-id="${rl.id}" ${rl.active ? "checked" : ""}><span>${rl.label}</span></label>
+        <span style="font-size:11px;color:${rl.meta ? '#7fe0d1' : '#6c807a'}">${rl.meta ? '就绪' : '按需'}</span>
+      </div>`).join("");
+
+    document.getElementById("vector-list").innerHTML = state.vectorLayers.map(vl => {
+      const n = (vl.data && vl.data.features) ? vl.data.features.length : 0;
+      return `<div class="layer-row">
+        <label><input type="checkbox" data-rtype="vector" data-id="${vl.id}" ${vl.active ? "checked" : ""}><span class="sw" style="background:${vl.color}"></span><span>${vl.label}</span></label>
+        <span style="font-size:11px;color:var(--mut)">${n}</span>
+      </div>`;
+    }).join("");
+
+    document.querySelectorAll("input[data-rtype]").forEach(cb => {
+      cb.addEventListener("change", async () => {
+        const id = cb.dataset.id;
+        if(cb.dataset.rtype === "raster"){
+          const l = state.rasterLayers.find(x => x.id === id);
+          l.active = cb.checked;
+          if(l.active && !l.img) await loadRasterLayer(l);
+          updateLegend();
+        } else {
+          const l = state.vectorLayers.find(x => x.id === id);
+          l.active = cb.checked;
+          if(l.active && !l.data) await loadVectorLayer(l);
+        }
+        render();
+      });
+    });
+  }
+
+  async function loadRasterLayer(layer){
+    try{
+      const r = await fetch(`${API}/projects/${state.projectId}/overlay/${layer.id}`);
+      if(!r.ok) return;
+      layer.meta = await r.json();
+      await new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => { layer.img = img; resolve(); };
+        img.onerror = resolve;
+        img.src = `${API}/projects/${state.projectId}/overlay/${layer.id}.png`;
+      });
+    }catch{}
+  }
+
+  async function loadVectorLayer(layer){
+    try{
+      const r = await fetch(`${API}/projects/${state.projectId}/geojson/${encodeURIComponent(layer.id)}`);
+      layer.data = r.ok ? await r.json() : null;
+    }catch{ layer.data = null; }
+  }
+
+  function renderCandidates(){
+    const vl = state.vectorLayers.find(x => x.id === "output:insar_candidates");
+    const feats = (vl && vl.data && vl.data.features) || [];
+    document.getElementById("cand-count").textContent = feats.length ? `(${feats.length})` : "";
+    const box = document.getElementById("cand-list");
+    if(!feats.length){
+      box.innerHTML = `<div class="card kv">暂无候选体，请点右侧 M4 指令提取 InSAR 形变靶区。</div>`;
+      return;
+    }
+    box.innerHTML = feats.map(f => {
+      const p = f.properties;
+      const st = p.review_status || "pending";
+      const stLabel = st === "confirmed" ? "已确认隐患" : st === "rejected" ? "已驳回误报" : "待人工复核";
+      const chipHtml = p.chip_filename ? `<img class="chip-img" loading="lazy" src="${API}/projects/${state.projectId}/chips/${p.chip_filename}" alt="${p.candidate_id}">` : "";
+      return `<div class="card" data-cid="${p.candidate_id}">
+        <div class="card-head"><b style="font-family:var(--mono)">${p.candidate_id}</b><span class="badge st-${st}">${stLabel}</span></div>
+        <div class="kv">坐标：<b>${p.centroid_text}</b></div>
+        <div class="kv">峰值形变：<b>${p.peak_vel_mm_yr} mm/yr</b> · 面积：<b>${p.area_km2} km²</b> · 均坡：<b>${p.mean_slope_deg ?? '-'}°</b></div>
+        ${p.vlm_confidence != null ? `<div class="kv">初筛置信度：<b>${Math.round(p.vlm_confidence*100)}%</b>（${p.vlm_mode || ''}）</div>` : ''}
+        ${p.vlm_summary ? `<div class="kv" style="margin-top:4px">${p.vlm_summary}</div>` : ''}
+        ${chipHtml}
+        <input class="note-input" placeholder="复核备注（可选）" value="${(p.review_notes || '').replace(/"/g, '&quot;')}">
+        <div class="actions">
+          <button class="btn" data-act="focus" data-cid="${p.candidate_id}">定位</button>
+          <button class="btn danger" data-act="confirmed" data-cid="${p.candidate_id}">✓ 确认隐患</button>
+          <button class="btn" data-act="rejected" data-cid="${p.candidate_id}">✕ 驳回</button>
+        </div>
+      </div>`;
+    }).join("");
+
+    box.querySelectorAll("button[data-act]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const cid = btn.dataset.cid, act = btn.dataset.act;
+        const feat = feats.find(x => x.properties.candidate_id === cid);
+        if(act === "focus" && feat){
+          state.selectedCandId = cid;
+          const b = feat.properties.bbox_wgs84;
+          fitBounds([b[0]-0.015, b[1]-0.015, b[2]+0.015, b[3]+0.015]);
+          return;
+        }
+        const notes = btn.closest(".card").querySelector(".note-input").value.trim();
+        const r = await fetch(`${API}/projects/${state.projectId}/review`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ candidate_id: cid, decision: act, notes }),
+        });
+        if(r.ok){
+          showToast(`${cid} 已更新为：${act === 'confirmed' ? '确认隐患' : '驳回误报'}`);
+          await loadVectorLayer(vl); renderCandidates(); render();
+        }
+      });
+    });
+  }
+
+  function renderStats(data){
+    const jo = data.joint_overlay || {}, ls = data.landslides || {};
+    const sl = (data.raster_stats && data.raster_stats.slope) || {};
+    const lith = (data.raster_stats && data.raster_stats.lithology_distribution) || [];
+    document.getElementById("stats-out").innerHTML = `
+      <div class="card">
+        <div class="card-head"><b>${data.roi_label}</b><span class="proj-pill">${data.roi_area_km2} km²</span></div>
+        <div class="stat-grid">
+          <div class="stat-box"><div class="k">平均 / 最大坡度</div><div class="v">${sl.mean ?? '-'}° / ${sl.max ?? '-'}°</div></div>
+          <div class="stat-box"><div class="k">滑坡点 / 密度</div><div class="v">${ls.count ?? 0}处 (${ls.density_per_km2 ?? 0}/km²)</div></div>
+          <div class="stat-box"><div class="k">复合热点面积</div><div class="v">${jo.joint_hotspot_area_km2 ?? '-'} km²</div></div>
+          <div class="stat-box"><div class="k">复合热点占比</div><div class="v">${jo.joint_hotspot_ratio_pct ?? '-'}%</div></div>
+        </div>
+        ${jo.condition ? `<div class="kv" style="margin-top:8px">复合条件：<b>${jo.condition}</b></div>` : ''}
+      </div>
+      ${lith.length ? `<div class="card"><div class="sec-label">岩性面积占比</div>` +
+        lith.map(it => `<div class="kv">• ${it.label}：<b>${it.ratio_pct}%</b>（${it.area_km2} km²）</div>`).join("") + `</div>` : ''}`;
+  }
+
+  async function refreshSpatial(){
+    try{
+      const [lr, rr] = await Promise.all([
+        fetch(`${API}/projects/${state.projectId}/layers`),
+        fetch(`${API}/projects/${state.projectId}/report-status`),
+      ]);
+      if(lr.ok){
+        const ld = await lr.json();
+        if(ld.project && ld.project.bounds_wgs84) state.bounds = ld.project.bounds_wgs84;
+        if(ld.project && ld.project.name) document.getElementById("proj-badge").textContent = ld.project.name;
+      }
+      if(rr.ok){
+        const rd = await rr.json();
+        const btn = document.getElementById("btn-report");
+        if(rd.exists && rd.download_url){ btn.href = rd.download_url; btn.classList.remove("hidden"); }
+      }
+      // Only fetch active rasters + vectors in parallel for fast load!
+      await Promise.all([
+        ...state.rasterLayers.filter(r => r.active).map(loadRasterLayer),
+        ...state.vectorLayers.filter(v => v.active).map(loadVectorLayer),
+      ]);
+      buildLayerControls(); renderCandidates(); updateLegend(); render();
+    }catch{}
+  }
+
+  async function pollEvents(){
+    try{
+      const r = await fetch(`${API}/projects/${state.projectId}/events?since=${state.lastEventSeq}`);
+      if(!r.ok) return;
+      const evs = (await r.json()).events || [];
+      if(!evs.length) return;
+      const last = evs[evs.length - 1];
+      state.lastEventSeq = last.seq;
+      if(last.active_layers){
+        for(const id of last.active_layers){
+          const clean = id.startsWith("overlay:") ? id.slice(8) : id;
+          const rl = state.rasterLayers.find(x => x.id === clean); if(rl) rl.active = true;
+          const vl = state.vectorLayers.find(x => x.id === id); if(vl) vl.active = true;
+        }
+      }
+      await refreshSpatial();
+      if(last.bbox) fitBounds(last.bbox);
+      if(last.message) showToast(last.message);
+    }catch{}
+  }
+
+  /* ---------- Lightweight Markdown Renderer ---------- */
+  function escHtml(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+  function renderMd(md){
+    const lines = escHtml(md || "").split("\n");
+    let out = "", inCode = false, inTable = false, tableRows = [];
+    function flushTable(){
+      if(!tableRows.length) return;
+      out += "<table>";
+      tableRows.forEach((row, idx) => {
+        if(idx === 1 && /^[\s|:-]+$/.test(row)) return;
+        const cells = row.replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+        const tag = idx === 0 ? "th" : "td";
+        out += "<tr>" + cells.map(c => `<${tag}>${inlineMd(c)}</${tag}>`).join("") + "</tr>";
+      });
+      out += "</table>";
+      tableRows = []; inTable = false;
+    }
+    function inlineMd(t){
+      return t
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+        .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    }
+    for(const line of lines){
+      if(line.startsWith("```")){
+        flushTable();
+        if(!inCode){ out += "<pre><code>"; inCode = true; } else { out += "</code></pre>"; inCode = false; }
+        continue;
+      }
+      if(inCode){ out += line + "\n"; continue; }
+      if(line.trim().startsWith("|") && line.trim().endsWith("|")){
+        inTable = true; tableRows.push(line.trim()); continue;
+      } else if(inTable){ flushTable(); }
+
+      if(/^###\s+/.test(line)) out += `<h3>${inlineMd(line.replace(/^###\s+/,""))}</h3>`;
+      else if(/^##\s+/.test(line)) out += `<h2>${inlineMd(line.replace(/^##\s+/,""))}</h2>`;
+      else if(/^#\s+/.test(line)) out += `<h1>${inlineMd(line.replace(/^#\s+/,""))}</h1>`;
+      else if(/^[-*]\s+/.test(line)) out += `<p>• ${inlineMd(line.replace(/^[-*]\s+/,""))}</p>`;
+      else if(line.trim() === "") out += "";
+      else out += `<p>${inlineMd(line)}</p>`;
+    }
+    flushTable();
+    if(inCode) out += "</code></pre>";
+    return out || "<p>…</p>";
+  }
+
+  /* ---------- DSH Backend Session & SSE Chat ---------- */
+  const chatLog = document.getElementById("chat-log");
+  function appendMsg(role, html){
+    const wb = document.getElementById("welcome-box");
+    if(wb) wb.style.display = "none";
+    const wrap = document.createElement("div");
+    wrap.className = `msg ${role}`;
+    const b = document.createElement("div");
+    b.className = "bubble";
+    b.innerHTML = html;
+    wrap.appendChild(b);
+    chatLog.appendChild(wrap);
+    chatLog.scrollTop = chatLog.scrollHeight;
+    return b;
+  }
+
+  function setBusy(v){
+    state.busy = v;
+    document.getElementById("btn-stop").classList.toggle("hidden", !v);
+    document.getElementById("btn-send").disabled = v;
+    document.getElementById("chat-status").textContent = v ? "GeoRisk 智能体执行中…" : "安全沙箱模式 · 仅开放地灾 17 个专业工具";
+  }
+
+  function extractTextFromBlocks(content){
+    if(typeof content === "string") return content;
+    if(!Array.isArray(content)) return "";
+    return content.map(b => {
+      if(typeof b === "string") return b;
+      if(b && b.type === "text") return b.text || "";
+      return "";
+    }).join("");
+  }
+
+  function handleDshFrame(payload){
+    if(payload.kind === "stream" && payload.frame){
+      const f = payload.frame;
+      if(f.type === "start"){
+        setBusy(true);
+        state.streamingText = "";
+        state.streamingBubble = appendMsg("assistant", "<p>正在思考与调度地灾工具…</p>");
+      } else if(f.type === "chunk" && f.chunk){
+        const c = f.chunk;
+        if(c.type === "text_delta" || c.type === "text" || typeof c.delta === "string" || typeof c.text === "string"){
+          const piece = c.delta || c.text || "";
+          if(piece){
+            state.streamingText += piece;
+            if(!state.streamingBubble) state.streamingBubble = appendMsg("assistant", "");
+            state.streamingBubble.innerHTML = renderMd(state.streamingText);
+            chatLog.scrollTop = chatLog.scrollHeight;
+          }
+        } else if(c.type === "tool_use" || c.type === "tool_call" || c.name){
+          const tname = String(c.name || "").replace(/^mcp__georisk__/, "");
+          if(tname){
+            if(!state.streamingBubble) state.streamingBubble = appendMsg("assistant", "");
+            state.streamingBubble.insertAdjacentHTML("beforeend", `<div><span class="tool-pill">⚙ 调用工具：${escHtml(tname)}</span></div>`);
+            chatLog.scrollTop = chatLog.scrollHeight;
+          }
+        }
+      } else if(f.type === "end"){
+        setBusy(false);
+        state.streamingBubble = null;
+        state.streamingText = "";
+        pollEvents();
+      }
+      return;
+    }
+
+    if(payload.kind === "event" && payload.event){
+      const ev = payload.event;
+      if(ev.type === "assistant/message" && ev.data){
+        const txt = extractTextFromBlocks(ev.data.content || (ev.data.message && ev.data.message.content));
+        const toolCalls = (ev.data.content || (ev.data.message && ev.data.message.content) || [])
+          .filter(b => b && (b.type === "tool_use" || b.type === "tool_call"))
+          .map(b => String(b.name || "").replace(/^mcp__georisk__/, ""));
+        const toolsHtml = toolCalls.map(n => `<span class="tool-pill">⚙ ${escHtml(n)}</span>`).join("");
+        if(txt || toolsHtml){
+          if(state.streamingBubble){
+            state.streamingBubble.innerHTML = (toolsHtml ? `<div>${toolsHtml}</div>` : "") + (txt ? renderMd(txt) : "");
+          } else {
+            appendMsg("assistant", (toolsHtml ? `<div>${toolsHtml}</div>` : "") + (txt ? renderMd(txt) : ""));
+          }
+          chatLog.scrollTop = chatLog.scrollHeight;
+        }
+        if(!toolCalls.length){
+          setBusy(false);
+          state.streamingBubble = null;
+          state.streamingText = "";
+        }
+      } else if(ev.type === "tool/result" || ev.type === "tool/end"){
+        pollEvents();
+      } else if(ev.type === "agent/error" || ev.type === "turn/error"){
+        setBusy(false);
+        const msg = (ev.data && (ev.data.message || ev.data.error)) || "执行失败，请检查模型 API Key 配置";
+        appendMsg("assistant", `<span class="tool-pill err">⚠ ${escHtml(msg)}</span>`);
+      }
+    }
+  }
+
+  async function ensureSession(){
+    if(state.sessionId) return state.sessionId;
+    const r = await fetch(`${DSH}/sessions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agentPreset: "georisk" }),
+    });
+    if(!r.ok) throw new Error("创建会话失败");
+    const d = await r.json();
+    state.sessionId = d.sessionId;
+    if(state.sse) state.sse.close();
+    state.sse = new EventSource(`${DSH}/sessions/${encodeURIComponent(state.sessionId)}/stream`);
+    state.sse.onmessage = (e) => {
+      try{ handleDshFrame(JSON.parse(e.data)); }catch{}
+    };
+    return state.sessionId;
+  }
+
+  async function sendPrompt(text){
+    const clean = String(text || "").trim();
+    if(!clean || state.busy) return;
+    appendMsg("user", renderMd(clean));
+    document.getElementById("prompt-box").value = "";
+    setBusy(true);
+    try{
+      const sid = await ensureSession();
+      const r = await fetch(`${DSH}/sessions/${encodeURIComponent(sid)}/prompt`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: clean }),
+      });
+      if(!r.ok){
+        const err = await r.json().catch(() => ({}));
+        throw new Error(err.message || `HTTP ${r.status}`);
+      }
+    }catch(err){
+      setBusy(false);
+      appendMsg("assistant", `<span class="tool-pill err">⚠ ${escHtml(err.message)}</span><p class="kv">如果尚未配置 DeepSeek API Key，请点右上角「模型设置」填入即可使用。</p>`);
+    }
+  }
+
+  async function refreshModelStatus(){
+    try{
+      const r = await fetch(`${DSH}/models`);
+      if(!r.ok) return;
+      const d = await r.json();
+      const ok = d.hasDeepSeekKey || ((d.catalog && d.catalog.routableProviders && d.catalog.routableProviders.length > 0));
+      document.getElementById("model-dot").className = "status-dot " + (ok ? "dot-ok" : "dot-warn");
+      document.getElementById("model-label").textContent = ok ? "DeepSeek 就绪" : "请配模型 Key";
+      if(d.vlmModel) document.getElementById("inp-vlm-model").value = d.vlmModel;
+    }catch{}
+  }
+
+  /* ---------- UI Interactions ---------- */
+  let isPan = false, panStart = null, viewStart = null;
+  canvas.addEventListener("mousedown", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    if(state.drawing){ state.drawRect = { x0: x, y0: y, x1: x, y1: y }; return; }
+    isPan = true; canvas.classList.add("dragging"); panStart = [x, y]; viewStart = { ...state.view };
+  });
+  window.addEventListener("mousemove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    if(x >= 0 && y >= 0 && x <= rect.width && y <= rect.height){
+      const [lon, lat] = pxToGeo(x, y);
+      document.getElementById("hud-coord").textContent = `${lon.toFixed(4)}°E, ${lat.toFixed(4)}°N`;
+    }
+    if(state.drawing && state.drawRect){ state.drawRect.x1 = x; state.drawRect.y1 = y; render(); return; }
+    if(isPan && panStart){
+      const [lon0, lat0] = pxToGeo(panStart[0], panStart[1]);
+      const [lon1, lat1] = pxToGeo(x, y);
+      state.view.cx = viewStart.cx - (lon1 - lon0);
+      state.view.cy = viewStart.cy - (lat1 - lat0);
+      render();
+    }
+  });
+  window.addEventListener("mouseup", async () => {
+    if(isPan){ isPan = false; canvas.classList.remove("dragging"); }
+    if(state.drawing && state.drawRect){
+      const { x0, y0, x1, y1 } = state.drawRect;
+      state.drawRect = null; state.drawing = false;
+      canvas.classList.remove("drawing"); document.getElementById("btn-draw").classList.remove("active");
+      if(Math.abs(x1 - x0) > 10 && Math.abs(y1 - y0) > 10){
+        const [aLon, aLat] = pxToGeo(x0, y0), [bLon, bLat] = pxToGeo(x1, y1);
+        const minx = Math.min(aLon, bLon), maxx = Math.max(aLon, bLon);
+        const miny = Math.min(aLat, bLat), maxy = Math.max(aLat, bLat);
+        const roi = { type: "Feature", properties: { source: "map_roi" }, geometry: { type: "Polygon", coordinates: [[[minx,miny],[maxx,miny],[maxx,maxy],[minx,maxy],[minx,miny]]] } };
+        state.savedRoi = roi; render();
+        await fetch(`${API}/projects/${state.projectId}/roi`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ geojson: roi }) });
+        showToast("已保存框选 ROI，正在计算空间统计…");
+        await runQuickStats(roi);
+      }
+    }
+  });
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    state.view.scale = Math.min(8, Math.max(0.5, state.view.scale * (e.deltaY < 0 ? 1.15 : 0.87)));
+    document.getElementById("hud-zoom").textContent = `缩放：${state.view.scale.toFixed(2)}×`;
+    render();
+  }, { passive: false });
+
+  async function runQuickStats(roi){
+    const r = await fetch(`${API}/projects/${state.projectId}/quick-stats`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(roi ? { geojson: roi } : null),
+    });
+    if(r.ok){
+      renderStats(await r.json());
+      document.getElementById("drawer").classList.remove("collapsed");
+      document.getElementById("btn-drawer").classList.add("active");
+      switchDrawerTab("stats");
+      const hl = state.vectorLayers.find(x => x.id === "output:last_stats_roi");
+      await loadVectorLayer(hl); render();
+    }
+  }
+
+  function switchDrawerTab(name){
+    document.querySelectorAll(".dtab").forEach(t => t.classList.toggle("active", t.dataset.tab === name));
+    document.querySelectorAll(".dpane").forEach(p => p.classList.toggle("active", p.id === "pane-" + name));
+  }
+  document.querySelectorAll(".dtab").forEach(t => t.addEventListener("click", () => switchDrawerTab(t.dataset.tab)));
+
+  document.getElementById("btn-drawer").addEventListener("click", () => {
+    const d = document.getElementById("drawer");
+    const open = d.classList.toggle("collapsed");
+    document.getElementById("btn-drawer").classList.toggle("active", !open);
+  });
+  document.getElementById("btn-draw").addEventListener("click", () => {
+    state.drawing = !state.drawing;
+    canvas.classList.toggle("drawing", state.drawing);
+    document.getElementById("btn-draw").classList.toggle("active", state.drawing);
+    if(state.drawing) showToast("请在地图上按住左键拖拽框选 ROI");
+  });
+  document.getElementById("btn-stats").addEventListener("click", () => runQuickStats(state.savedRoi));
+  document.getElementById("btn-fit").addEventListener("click", () => fitBounds(state.bounds));
+  document.getElementById("btn-toggle-ai").addEventListener("click", () => {
+    const full = document.getElementById("app").classList.toggle("map-full");
+    document.getElementById("btn-toggle-ai").textContent = full ? "展开助手" : "全屏地图";
+    setTimeout(resize, 220);
+  });
+  document.getElementById("opacity").addEventListener("input", (e) => {
+    state.opacity = Number(e.target.value) / 100;
+    document.getElementById("opacity-val").textContent = `${e.target.value}%`;
+    render();
+  });
+
+  document.querySelectorAll(".qcard").forEach(btn => btn.addEventListener("click", () => sendPrompt(btn.dataset.prompt)));
+  document.getElementById("btn-send").addEventListener("click", () => sendPrompt(document.getElementById("prompt-box").value));
+  document.getElementById("prompt-box").addEventListener("keydown", (e) => {
+    if(e.key === "Enter" && !e.shiftKey){ e.preventDefault(); sendPrompt(e.target.value); }
+  });
+  document.getElementById("btn-stop").addEventListener("click", async () => {
+    if(state.sessionId) await fetch(`${DSH}/sessions/${encodeURIComponent(state.sessionId)}/cancel`, { method: "POST" });
+    setBusy(false);
+  });
+  document.getElementById("btn-new-chat").addEventListener("click", () => {
+    if(state.sse) state.sse.close();
+    state.sessionId = null; state.streamingBubble = null; setBusy(false);
+    chatLog.querySelectorAll(".msg").forEach(m => m.remove());
+    const wb = document.getElementById("welcome-box"); if(wb) wb.style.display = "flex";
+  });
+
+  // Settings Modal
+  const modal = document.getElementById("settings-modal");
+  document.getElementById("btn-settings").addEventListener("click", () => { modal.classList.add("open"); document.getElementById("settings-msg").textContent = ""; });
+  document.getElementById("btn-close-settings").addEventListener("click", () => modal.classList.remove("open"));
+  document.getElementById("btn-save-settings").addEventListener("click", async () => {
+    const body = {
+      deepseekApiKey: document.getElementById("inp-ds-key").value,
+      vlmApiKey: document.getElementById("inp-vlm-key").value,
+      vlmBaseUrl: document.getElementById("inp-vlm-url").value,
+      vlmModel: document.getElementById("inp-vlm-model").value,
+    };
+    const r = await fetch(`${DSH}/config`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if(r.ok){
+      document.getElementById("settings-msg").textContent = "已保存并立即生效！";
+      document.getElementById("inp-ds-key").value = "";
+      document.getElementById("inp-vlm-key").value = "";
+      await refreshModelStatus();
+      setTimeout(() => modal.classList.remove("open"), 900);
+    } else {
+      document.getElementById("settings-msg").textContent = "保存失败，请重试";
+    }
+  });
+
+  resize();
+  refreshSpatial().then(() => fitBounds(state.bounds));
+  refreshModelStatus();
+  setInterval(pollEvents, 3000);
+})();
+</script>
+</body>
+</html>
