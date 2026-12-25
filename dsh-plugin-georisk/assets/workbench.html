@@ -3043,20 +3043,17 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     }
     S.panelTab = tabId;
     if(S.nav === "map") switchNav("chat", { keepPanel: true });
-    // Build contextual tab set tailored to current page
+    // Unified single-object panel header across Chat, KB, and Artifacts:
+    // Opening a document, artifact, or map in Chat uses the exact same clean UI as KB / Artifacts.
     const tabs = [];
-    if(S.nav === "kb"){
+    if(tabId === "report" || tabId === "charts"){
+      tabs.push({ id: "report", label: "评估报告" });
+      tabs.push({ id: "charts", label: "验证精度" });
+    } else if(tabId === "doc"){
       tabs.push({ id: "doc", label: "文档原文" });
-    } else if(S.nav === "deliverables"){
+    } else if(tabId === "artifact"){
       tabs.push({ id: "artifact", label: "成果预览" });
-      if(tabId === "map") tabs.push({ id: "map", label: "空间地图" });
     } else {
-      if(tabId === "artifact" || S.activeArtifactId) tabs.push({ id: "artifact", label: "成果预览" });
-      if(tabId === "doc" || S.activeDocId) tabs.push({ id: "doc", label: "原文" });
-      if(tabId === "report" || tabId === "charts" || S.reportInfo?.exists){
-        tabs.push({ id: "report", label: "评估报告" });
-        tabs.push({ id: "charts", label: "验证精度" });
-      }
       tabs.push({ id: "map", label: "空间地图" });
     }
     S.panelAvailableTabs = tabs;
