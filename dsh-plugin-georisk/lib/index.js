@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -388,6 +388,93 @@ export async function apply(ctx, config = {}) {
 
   const dshHome = process.env.DSH_HOME || path.join(repoRoot, ".dsh");
   const sessionMetaPath = path.join(dshHome, "georisk-sessions-meta.json");
+  const historyCache = new Map();
+
+  function findSessionLogFile(sessionId) {
+    if (!sessionId || !/^[A-Za-z0-9._-]+$/.test(sessionId)) return null;
+    const sessionsRoot = path.join(dshHome, "sessions");
+    if (!fs.existsSync(sessionsRoot)) return null;
+    try {
+      for (const slug of fs.readdirSync(sessionsRoot)) {
+        const candidate = path.join(sessionsRoot, slug, sessionId, "session.v4.jsonl.zstd");
+        if (fs.existsSync(candidate)) return candidate;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function compactHistoryEvents(rawEvents) {
+    const out = [];
+    for (const ev of rawEvents) {
+      if (!ev || typeof ev !== "object") continue;
+      const t = ev.type;
+      const ed = ev.data || ev;
+      if (t === "user/message") {
+        if (ed.synthetic || ed.internal || ed.source === "system") continue;
+        if (ed.source && typeof ed.source === "object" && ed.source.kind && ed.source.kind !== "user") continue;
+        out.push({ type: t, data: { content: ed.content, source: ed.source } });
+      } else if (t === "tool/call") {
+        const tn = ed.name || ed.toolCall?.name;
+        if (tn) out.push({ type: t, data: { name: tn } });
+      } else if (t === "assistant/message") {
+        const raw = ed.content || ed.message?.content;
+        if (Array.isArray(raw)) {
+          const slim = [];
+          for (const b of raw) {
+            if (!b || typeof b !== "object") continue;
+            if (b.type === "text" && typeof b.text === "string" && b.text) {
+              slim.push({ type: "text", text: b.text });
+            } else if ((b.type === "tool_use" || b.type === "tool-call" || b.type === "tool_call") && b.name) {
+              slim.push({ type: "tool_use", name: b.name });
+            }
+          }
+          if (slim.length) out.push({ type: t, data: { content: slim } });
+        } else if (typeof raw === "string" && raw) {
+          out.push({ type: t, data: { content: raw } });
+        }
+      }
+    }
+    return out;
+  }
+
+  function readSessionHistoryFast(sessionId) {
+    return new Promise((resolve) => {
+      const logFile = findSessionLogFile(sessionId);
+      if (!logFile) return resolve(null);
+      let stat;
+      try {
+        stat = fs.statSync(logFile);
+      } catch {
+        return resolve(null);
+      }
+      const stamp = `${stat.mtimeMs}:${stat.size}`;
+      const cached = historyCache.get(sessionId);
+      if (cached && cached.stamp === stamp) {
+        return resolve(cached.events);
+      }
+      execFile("zstd", ["-dc", logFile], { maxBuffer: 25 * 1024 * 1024 }, (err, stdout) => {
+        if (err) return resolve(null);
+        const rawEvents = [];
+        for (const line of String(stdout || "").split("\n")) {
+          if (!line.trim()) continue;
+          try {
+            rawEvents.push(JSON.parse(line));
+          } catch {
+            // skip malformed line
+          }
+        }
+        const events = compactHistoryEvents(rawEvents);
+        if (historyCache.size > 60) {
+          const oldestKey = historyCache.keys().next().value;
+          historyCache.delete(oldestKey);
+        }
+        historyCache.set(sessionId, { stamp, events });
+        resolve(events);
+      });
+    });
+  }
 
   function readSessionMeta() {
     try {
@@ -567,6 +654,11 @@ export async function apply(ctx, config = {}) {
             const historyMatch = sub.match(/^\/sessions\/([^/]+)\/history$/);
             if (historyMatch && req.method === "GET") {
               const sessionId = decodeURIComponent(historyMatch[1]);
+              const fastEvents = await readSessionHistoryFast(sessionId);
+              if (fastEvents !== null) {
+                sendJson(res, 200, { sessionId, events: fastEvents, fast: true });
+                return;
+              }
               const histAc = new AbortController();
               const timer = setTimeout(() => histAc.abort(), 4500);
               let snapshotRecords = [];
@@ -581,7 +673,9 @@ export async function apply(ctx, config = {}) {
                 );
                 for await (const frame of iterable) {
                   if (frame && frame.type === "snapshot") {
-                    snapshotRecords = (frame.records || []).map((r) => r.event).filter(Boolean);
+                    snapshotRecords = compactHistoryEvents(
+                      (frame.records || []).map((r) => r.event).filter(Boolean)
+                    );
                     histAc.abort();
                     break;
                   }
@@ -591,7 +685,7 @@ export async function apply(ctx, config = {}) {
               } finally {
                 clearTimeout(timer);
               }
-              sendJson(res, 200, { sessionId, events: snapshotRecords });
+              sendJson(res, 200, { sessionId, events: snapshotRecords, fast: false });
               return;
             }
 

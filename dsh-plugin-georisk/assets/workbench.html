@@ -2576,7 +2576,47 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         return tb - ta;
       });
       renderThreadList();
+      // Silently pre-warm top recent sessions so switching threads is 0ms instant
+      setTimeout(() => {
+        for(const item of S.sessions.slice(0, 6)){
+          const sid = item.sessionId || item.id;
+          if(sid && !S.sessionCache.has(sid)) fetchSessionHistory(sid).catch(() => {});
+        }
+      }, 150);
     }catch{}
+  }
+
+  S.sessionCache = new Map();
+  S.sessionInflight = new Map();
+  S.loadSeq = 0;
+  S.sseSid = null;
+
+  function ensureSse(sid){
+    if(!sid) return;
+    if(S.sse && S.sseSid === sid && S.sse.readyState !== 2) return;
+    if(S.sse){ S.sse.close(); S.sse = null; }
+    S.sseSid = sid;
+    S.sse = new EventSource(`${DSH}/sessions/${encodeURIComponent(sid)}/stream`);
+    S.sse.onmessage = (e) => { try{ handleDshFrame(JSON.parse(e.data)); }catch{} };
+  }
+
+  async function fetchSessionHistory(sid, { force = false } = {}){
+    if(!force && S.sessionCache.has(sid)) return S.sessionCache.get(sid);
+    if(!force && S.sessionInflight.has(sid)) return S.sessionInflight.get(sid);
+    const p = fetch(`${DSH}/sessions/${encodeURIComponent(sid)}/history`)
+      .then(r => r.ok ? r.json() : { events: [] })
+      .then(d => {
+        const evs = d.events || [];
+        S.sessionCache.set(sid, evs);
+        S.sessionInflight.delete(sid);
+        return evs;
+      })
+      .catch(err => {
+        S.sessionInflight.delete(sid);
+        throw err;
+      });
+    S.sessionInflight.set(sid, p);
+    return p;
   }
 
   async function persistSessionMeta(patch){
@@ -2696,7 +2736,8 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     if(S.busy && S.sessionId){
       await fetch(`${DSH}/sessions/${encodeURIComponent(S.sessionId)}/cancel`, { method: "POST" }).catch(() => {});
     }
-    if(S.sse){ S.sse.close(); S.sse = null; }
+    if(S.sse){ S.sse.close(); S.sse = null; S.sseSid = null; }
+    S.loadSeq++;
     S.sessionId = null; S.hasMessages = false; S.streamingBubble = null; S.streamingText = "";
     S.panelTab = null; S.panelFull = false;
     setBusy(false);
@@ -2708,75 +2749,93 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   document.getElementById("btnNewChat").addEventListener("click", openNewChat);
   document.getElementById("btnBrandHome").addEventListener("click", openNewChat);
 
-  async function loadSession(sid){
-    if(S.sse){ S.sse.close(); S.sse = null; }
-    S.sessionId = sid; S.streamingBubble = null; S.streamingText = ""; S.hasMessages = true; setBusy(false);
-    switchNav("chat");
-    const m = S.sessionMeta[sid] || {};
-    document.getElementById("chatTopbar").classList.remove("clean");
-    document.getElementById("chatTitle").textContent = m.title || `会话 ${sid.slice(0, 8)}`;
+  function renderSessionEvents(sid, events){
     const inner = document.getElementById("chatInner");
-    inner.innerHTML = `<p style="color:var(--ink-3);text-align:center;padding:30px 0">正在恢复历史对话…</p>`;
-
-    try{
-      const r = await fetch(`${DSH}/sessions/${encodeURIComponent(sid)}/history`);
-      const d = r.ok ? await r.json() : { events: [] };
-      inner.innerHTML = "";
-      let firstUserText = "";
-      let pendingTools = new Map();
-      for(const ev of d.events || []){
-        const ed = ev.data || ev;
-        if(ev.type === "user/message" || ev.type === "prompt/received" || (ev.type === "turn/start" && ed.content)){
-          if(ed.synthetic || ed.internal || ed.source === "system") continue;
-          if(ed.source && typeof ed.source === "object" && ed.source.kind && ed.source.kind !== "user") continue;
-          const rawTxt = extractTextFromBlocks(ed.content || ed.message?.content || ed.text);
-          const txt = rawTxt
-            .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
-            .replace(/<available_skills>[\s\S]*?<\/available_skills>/gi, "")
-            .trim();
-          if(!txt || /^Current runtime context\./i.test(txt) || /^Time sampled while preparing/i.test(txt) || /^Browser time zone for this request/i.test(txt)) continue;
-          if(!firstUserText) firstUserText = txt;
-          appendMsg("user", renderMd(txt));
-          pendingTools = new Map();
-        } else if(ev.type === "tool/call"){
-          const tn = String(ed.name || ed.toolCall?.name || "").replace(/^mcp__georisk__/, "");
-          if(tn) pendingTools.set(tn, (pendingTools.get(tn) || 0) + 1);
-        } else if(ev.type === "assistant/message"){
-          const raw = ed.content || ed.message?.content;
-          if(Array.isArray(raw)){
-            for(const b of raw){
-              if(b && (b.type === "tool_use" || b.type === "tool-call" || b.type === "tool_call") && b.name){
-                const tn = String(b.name).replace(/^mcp__georisk__/, "");
-                pendingTools.set(tn, (pendingTools.get(tn) || 0) + 1);
-              }
+    const m = S.sessionMeta[sid] || {};
+    inner.innerHTML = "";
+    let firstUserText = "";
+    let pendingTools = new Map();
+    for(const ev of events || []){
+      const ed = ev.data || ev;
+      if(ev.type === "user/message" || ev.type === "prompt/received" || (ev.type === "turn/start" && ed.content)){
+        if(ed.synthetic || ed.internal || ed.source === "system") continue;
+        if(ed.source && typeof ed.source === "object" && ed.source.kind && ed.source.kind !== "user") continue;
+        const rawTxt = extractTextFromBlocks(ed.content || ed.message?.content || ed.text);
+        const txt = rawTxt
+          .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
+          .replace(/<available_skills>[\s\S]*?<\/available_skills>/gi, "")
+          .trim();
+        if(!txt || /^Current runtime context\./i.test(txt) || /^Time sampled while preparing/i.test(txt) || /^Browser time zone for this request/i.test(txt)) continue;
+        if(!firstUserText) firstUserText = txt;
+        appendMsg("user", renderMd(txt));
+        pendingTools = new Map();
+      } else if(ev.type === "tool/call"){
+        const tn = String(ed.name || ed.toolCall?.name || "").replace(/^mcp__georisk__/, "");
+        if(tn) pendingTools.set(tn, (pendingTools.get(tn) || 0) + 1);
+      } else if(ev.type === "assistant/message"){
+        const raw = ed.content || ed.message?.content;
+        if(Array.isArray(raw)){
+          for(const b of raw){
+            if(b && (b.type === "tool_use" || b.type === "tool-call" || b.type === "tool_call") && b.name){
+              const tn = String(b.name).replace(/^mcp__georisk__/, "");
+              pendingTools.set(tn, (pendingTools.get(tn) || 0) + 1);
             }
           }
-          const txt = extractTextFromBlocks(raw);
-          if(txt){
-            const trace = buildTraceSummary(pendingTools);
-            appendMsg("assistant", (trace ? `<div class="step-trace">✓ ${escHtml(trace)}</div>` : "") + renderMd(txt));
-            pendingTools = new Map();
-          }
+        }
+        const txt = extractTextFromBlocks(raw);
+        if(txt){
+          const trace = buildTraceSummary(pendingTools);
+          appendMsg("assistant", (trace ? `<div class="step-trace">✓ ${escHtml(trace)}</div>` : "") + renderMd(txt));
+          pendingTools = new Map();
         }
       }
-      if(!inner.children.length){
-        inner.innerHTML = `<p style="color:var(--ink-3);text-align:center;padding:30px 0">该会话暂无历史消息，可以直接继续提问。</p>`;
+    }
+    if(!inner.children.length){
+      inner.innerHTML = `<p style="color:var(--ink-3);text-align:center;padding:30px 0">该会话暂无历史消息，可以直接继续提问。</p>`;
+    }
+    if(firstUserText && !m.title){
+      const autoTitle = firstUserText.replace(/\s+/g, " ").slice(0, 22);
+      document.getElementById("chatTitle").textContent = autoTitle;
+      persistSessionMeta({ title: autoTitle });
+    }
+  }
+
+  async function loadSession(sid){
+    if(S.sessionId === sid && S.nav === "chat" && S.hasMessages) return;
+    if(S.sse && S.sseSid !== sid){ S.sse.close(); S.sse = null; S.sseSid = null; }
+    const seq = ++S.loadSeq;
+    const m = S.sessionMeta[sid] || {};
+    S.sessionId = sid; S.streamingBubble = null; S.streamingText = ""; S.hasMessages = true; setBusy(false);
+    switchNav("chat", { keepPanel: Boolean(m.lastPanel) });
+    document.getElementById("chatTopbar").classList.remove("clean");
+    document.getElementById("chatTitle").textContent = m.title || `会话 ${sid.replace(/^session-/, "").slice(0, 8)}`;
+    renderChatHeaderActions();
+
+    const inner = document.getElementById("chatInner");
+    const cached = S.sessionCache.get(sid);
+    if(cached){
+      renderSessionEvents(sid, cached);
+    } else {
+      // Only show loading indicator if cold fetch exceeds 220ms so fast reads never flash
+      const loadingTimer = setTimeout(() => {
+        if(seq === S.loadSeq && S.sessionId === sid){
+          inner.innerHTML = `<p style="color:var(--ink-3);text-align:center;padding:30px 0">正在恢复历史对话…</p>`;
+        }
+      }, 220);
+      try{
+        const evs = await fetchSessionHistory(sid);
+        clearTimeout(loadingTimer);
+        if(seq !== S.loadSeq) return;
+        renderSessionEvents(sid, evs);
+      }catch{
+        clearTimeout(loadingTimer);
+        if(seq !== S.loadSeq) return;
+        inner.innerHTML = `<p style="color:var(--ink-3);text-align:center;padding:30px 0">历史记录暂不可用，你可以继续提问。</p>`;
       }
-      if(firstUserText && !m.title){
-        const autoTitle = firstUserText.replace(/\s+/g, " ").slice(0, 22);
-        document.getElementById("chatTitle").textContent = autoTitle;
-        persistSessionMeta({ title: autoTitle });
-      }
-    }catch{
-      inner.innerHTML = `<p style="color:var(--ink-3);text-align:center;padding:30px 0">历史记录暂不可用，你可以继续提问。</p>`;
     }
 
-    // Reconnect SSE stream for future turns
-    S.sse = new EventSource(`${DSH}/sessions/${encodeURIComponent(sid)}/stream`);
-    S.sse.onmessage = (e) => { try{ handleDshFrame(JSON.parse(e.data)); }catch{} };
-
     if(m.lastPanel) openRightPanel(m.lastPanel, { docId: m.lastDocId || null });
-    else { S.panelTab = null; S.panelFull = false; syncSplitLayout(); }
+    else if(S.panelTab){ S.panelTab = null; S.panelFull = false; syncSplitLayout(); }
   }
 
   /* ---------- Markdown & Human-Readable Tool Trace ---------- */
@@ -2996,6 +3055,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           if(S.turnGeneratedReport && S.reportInfo?.exists) openRightPanel("report");
           else if(S.turnUsedMap && S.panelTab !== "map") openRightPanel("map");
           S.streamingBubble = null; S.streamingText = "";
+          if(S.sessionId) S.sessionCache.delete(S.sessionId);
           refreshSessions(); refreshDeliverables();
         });
       } else if(ev.type === "agent/error" || ev.type === "turn/error"){
@@ -3007,7 +3067,11 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   }
 
   async function ensureSession(firstTitle){
-    if(S.sessionId) return S.sessionId;
+    if(S.sessionId){
+      ensureSse(S.sessionId);
+      S.sessionCache.delete(S.sessionId);
+      return S.sessionId;
+    }
     const r = await fetch(`${DSH}/sessions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agentPreset: "georisk" }) });
     if(!r.ok) throw new Error("创建会话失败");
     const d = await r.json();
@@ -3015,9 +3079,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     const cleanTitle = String(firstTitle || "新对话").replace(/\s+/g, " ").slice(0, 22);
     document.getElementById("chatTitle").textContent = cleanTitle;
     await persistSessionMeta({ title: cleanTitle });
-    if(S.sse) S.sse.close();
-    S.sse = new EventSource(`${DSH}/sessions/${encodeURIComponent(S.sessionId)}/stream`);
-    S.sse.onmessage = (e) => { try{ handleDshFrame(JSON.parse(e.data)); }catch{} };
+    ensureSse(S.sessionId);
     refreshSessions();
     return S.sessionId;
   }
