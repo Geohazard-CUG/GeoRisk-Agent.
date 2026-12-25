@@ -729,6 +729,14 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   height:28px;padding:0 9px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;
 }
 .cost-pill:hover{border-color:var(--border-hi);color:var(--accent-ink);background:var(--accent-bg)}
+.pwd-rules{
+  display:grid;grid-template-columns:1fr 1fr;gap:5px 10px;
+  padding:10px 12px;border-radius:10px;background:var(--bg-soft);border:1px solid var(--border-soft);
+  margin-bottom:12px;font-size:11.6px;color:var(--ink-3);
+}
+.pwd-rule{display:flex;align-items:center;gap:5px}
+.pwd-rule.ok{color:var(--accent-ink);font-weight:600}
+.pwd-rule i{font-style:normal;font-family:var(--mono);font-size:11px;width:13px;display:inline-block}
 @media(max-width:960px){.cost-kpi-grid,.cost-cfg-grid{grid-template-columns:1fr 1fr}}
 .modal h3{font-size:15.5px;font-weight:700;margin-bottom:4px}
 .modal p{font-size:12px;color:var(--ink-3);margin-bottom:14px}
@@ -881,7 +889,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         <i class="dot-warn" id="modelDot"></i><span id="modelLabel">检测中</span>
       </span>
     </button>
-    <a class="up-item" href="/auth/password"><span>修改登录密码</span></a>
+    <button type="button" class="up-item" id="btnOpenChangePwd"><span>修改登录密码</span></button>
     <form method="POST" action="/auth/logout" style="margin:0">
       <button type="submit" class="up-item danger"><span>退出登录</span></button>
     </form>
@@ -1350,6 +1358,96 @@ input:-webkit-autofill,textarea:-webkit-autofill{
           <tbody id="adminUsersBody"></tbody>
         </table>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- In-App Self Password Change Modal -->
+<div class="modal-bg" id="changePwdModal">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head" style="margin-bottom:6px">
+      <div>
+        <h3 style="margin-bottom:2px">修改登录密码</h3>
+        <p style="margin-bottom:0">修改成功后将退出当前设备会话，需使用新密码重新登录。</p>
+      </div>
+      <button type="button" class="icon-btn" id="btnCloseChangePwd">✕</button>
+    </div>
+    <div class="fld">
+      <div class="fld-hd"><label for="cpCurrent">当前密码</label></div>
+      <div class="fld-wrap">
+        <input id="cpCurrent" type="text" class="masked" placeholder="输入当前登录密码" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true">
+        <button type="button" class="eye-btn" data-toggle-mask="cpCurrent" title="显示/隐藏">👁</button>
+      </div>
+    </div>
+    <div class="fld">
+      <div class="fld-hd">
+        <label for="cpNew">新密码</label>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="ghost-btn" style="height:22px;padding:0 7px;font-size:11px" id="btnCpGen">随机生成</button>
+          <button type="button" class="ghost-btn" style="height:22px;padding:0 7px;font-size:11px" id="btnCpCopy">复制</button>
+        </div>
+      </div>
+      <div class="fld-wrap">
+        <input id="cpNew" type="text" class="masked" placeholder="至少 14 位，含大小写字母、数字与符号" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true">
+        <button type="button" class="eye-btn" data-toggle-mask="cpNew" title="显示/隐藏">👁</button>
+      </div>
+    </div>
+    <div class="fld">
+      <div class="fld-hd"><label for="cpConfirm">确认新密码</label></div>
+      <div class="fld-wrap">
+        <input id="cpConfirm" type="text" class="masked" placeholder="再次输入新密码" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true">
+        <button type="button" class="eye-btn" data-toggle-mask="cpConfirm" title="显示/隐藏">👁</button>
+      </div>
+    </div>
+    <div class="pwd-rules" id="cpRules">
+      <div class="pwd-rule" data-rule="len"><i>○</i><span>至少 14 位字符</span></div>
+      <div class="pwd-rule" data-rule="upper"><i>○</i><span>包含大写字母 (A-Z)</span></div>
+      <div class="pwd-rule" data-rule="lower"><i>○</i><span>包含小写字母 (a-z)</span></div>
+      <div class="pwd-rule" data-rule="numsym"><i>○</i><span>包含数字与符号</span></div>
+      <div class="pwd-rule" data-rule="match"><i>○</i><span>两次新密码一致</span></div>
+      <div class="pwd-rule" data-rule="diff"><i>○</i><span>与当前密码不同</span></div>
+    </div>
+    <div id="cpMsg" style="font-size:12px;color:var(--rose);min-height:18px;margin-bottom:8px"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px">
+      <button type="button" class="ghost-btn" id="btnCancelChangePwd">取消</button>
+      <button type="button" class="ghost-btn primary" id="btnSubmitChangePwd">确认修改</button>
+    </div>
+  </div>
+</div>
+
+<!-- Admin Reset Member Password Modal -->
+<div class="modal-bg" id="resetUserPwdModal">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head" style="margin-bottom:6px">
+      <div>
+        <h3 style="margin-bottom:2px">重置成员密码</h3>
+        <p style="margin-bottom:0" id="rpTargetSub">目标账号：—</p>
+      </div>
+      <button type="button" class="icon-btn" id="btnCloseResetPwd">✕</button>
+    </div>
+    <div class="fld">
+      <div class="fld-hd">
+        <label for="rpNewPass">新密码（重置后对方现有登录将失效）</label>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="ghost-btn" style="height:22px;padding:0 7px;font-size:11px" id="btnRpGen">重新生成</button>
+          <button type="button" class="ghost-btn" style="height:22px;padding:0 7px;font-size:11px" id="btnRpCopy">复制</button>
+        </div>
+      </div>
+      <div class="fld-wrap">
+        <input id="rpNewPass" type="text" placeholder="至少 14 位，含大小写字母、数字与符号" autocomplete="off" spellcheck="false" data-1p-ignore data-lpignore="true">
+        <button type="button" class="eye-btn" data-toggle-mask="rpNewPass" title="显示/隐藏">👁</button>
+      </div>
+    </div>
+    <div class="pwd-rules" id="rpRules">
+      <div class="pwd-rule" data-rule="len"><i>○</i><span>至少 14 位字符</span></div>
+      <div class="pwd-rule" data-rule="upper"><i>○</i><span>包含大写字母 (A-Z)</span></div>
+      <div class="pwd-rule" data-rule="lower"><i>○</i><span>包含小写字母 (a-z)</span></div>
+      <div class="pwd-rule" data-rule="numsym"><i>○</i><span>包含数字与符号</span></div>
+    </div>
+    <div id="rpMsg" style="font-size:12px;color:var(--rose);min-height:18px;margin-bottom:8px"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px">
+      <button type="button" class="ghost-btn" id="btnCancelResetPwd">取消</button>
+      <button type="button" class="ghost-btn primary" id="btnConfirmResetPwd">确认重置</button>
     </div>
   </div>
 </div>
@@ -4037,19 +4135,161 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       if(res.ok){ await loadAdminUsers(); showToast(`已${disabled ? "禁用" : "启用"}账号 ${uname}`); }
       else showToast(jd.message || "操作失败");
     }));
-    tb.querySelectorAll("[data-u-pw]").forEach(b => b.addEventListener("click", async () => {
-      const uname = b.dataset.uPw;
-      const suggested = genStrongPassword();
-      const np = prompt(`为账号「${uname}」设置新密码（≥14位，含大小写+数字+符号）：`, suggested);
-      if(!np) return;
-      const res = await fetch(`${DSH}/admin/users/${encodeURIComponent(uname)}/password`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: np }),
-      });
-      const jd = await res.json().catch(() => ({}));
-      if(res.ok) showToast(`已重置 ${uname} 密码，请妥善发送给对方`);
-      else showToast(jd.message || "重置密码失败");
+    tb.querySelectorAll("[data-u-pw]").forEach(b => b.addEventListener("click", () => {
+      openResetPwdModal(b.dataset.uPw);
     }));
   }
+
+  /* ---------- Password Policy Helper & In-App Password Modals ---------- */
+  function evalPwdPolicy(pw, confirmPw = null, currentPw = null){
+    const s = String(pw || "");
+    return {
+      len: s.length >= 14,
+      upper: /[A-Z]/.test(s),
+      lower: /[a-z]/.test(s),
+      numsym: /[0-9]/.test(s) && /[^A-Za-z0-9\s]/.test(s),
+      match: confirmPw !== null ? (s.length > 0 && s === String(confirmPw)) : true,
+      diff: currentPw !== null ? (s.length > 0 && s !== String(currentPw)) : true,
+    };
+  }
+  function paintPwdRules(containerId, res){
+    document.querySelectorAll(`#${containerId} .pwd-rule`).forEach(el => {
+      const ok = Boolean(res[el.dataset.rule]);
+      el.classList.toggle("ok", ok);
+      const ic = el.querySelector("i");
+      if(ic) ic.textContent = ok ? "✓" : "○";
+    });
+  }
+
+  // Self Password Change Modal
+  const changePwdModal = document.getElementById("changePwdModal");
+  function syncCpRules(){
+    const cur = document.getElementById("cpCurrent").value;
+    const nw = document.getElementById("cpNew").value;
+    const cf = document.getElementById("cpConfirm").value;
+    const res = evalPwdPolicy(nw, cf, cur);
+    paintPwdRules("cpRules", res);
+    return res;
+  }
+  ["cpCurrent", "cpNew", "cpConfirm"].forEach(id => document.getElementById(id).addEventListener("input", syncCpRules));
+  document.getElementById("btnOpenChangePwd").addEventListener("click", () => {
+    userPop.classList.remove("open");
+    document.getElementById("cpCurrent").value = "";
+    document.getElementById("cpNew").value = "";
+    document.getElementById("cpConfirm").value = "";
+    document.getElementById("cpMsg").textContent = "";
+    syncCpRules();
+    changePwdModal.classList.add("open");
+    document.getElementById("cpCurrent").focus();
+  });
+  const closeChangePwd = () => changePwdModal.classList.remove("open");
+  document.getElementById("btnCloseChangePwd").addEventListener("click", closeChangePwd);
+  document.getElementById("btnCancelChangePwd").addEventListener("click", closeChangePwd);
+  changePwdModal.addEventListener("click", (e) => { if(e.target === changePwdModal) closeChangePwd(); });
+  document.getElementById("btnCpGen").addEventListener("click", () => {
+    const pw = genStrongPassword();
+    const nw = document.getElementById("cpNew"), cf = document.getElementById("cpConfirm");
+    nw.value = pw; cf.value = pw;
+    nw.classList.remove("masked"); cf.classList.remove("masked");
+    syncCpRules();
+    showToast("已生成 16 位高强度密码，请记得复制保存");
+  });
+  document.getElementById("btnCpCopy").addEventListener("click", async () => {
+    const pw = document.getElementById("cpNew").value;
+    if(!pw) return;
+    try{ await navigator.clipboard.writeText(pw); showToast("已复制新密码到剪贴板"); }catch{ showToast("请手动选中复制"); }
+  });
+  document.getElementById("btnSubmitChangePwd").addEventListener("click", async () => {
+    const cur = document.getElementById("cpCurrent").value;
+    const nw = document.getElementById("cpNew").value;
+    const msgEl = document.getElementById("cpMsg");
+    msgEl.style.color = "var(--rose)";
+    msgEl.textContent = "";
+    if(!cur){ msgEl.textContent = "请输入当前密码"; return; }
+    const chk = syncCpRules();
+    if(!chk.len || !chk.upper || !chk.lower || !chk.numsym){ msgEl.textContent = "新密码尚未满足全部强度规则"; return; }
+    if(!chk.match){ msgEl.textContent = "两次输入的新密码不一致"; return; }
+    if(!chk.diff){ msgEl.textContent = "新密码不能与当前密码相同"; return; }
+    const btn = document.getElementById("btnSubmitChangePwd");
+    btn.disabled = true; btn.textContent = "提交中…";
+    try{
+      const r = await fetch("/auth/password", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ current: cur, password: nw }).toString(),
+      });
+      const d = await r.json().catch(() => ({}));
+      if(r.ok && d.ok !== false){
+        msgEl.style.color = "var(--accent-ink)";
+        msgEl.textContent = "密码修改成功，正在跳转登录页…";
+        setTimeout(() => { location.href = "/auth/login?next=%2F&notice=password-changed"; }, 900);
+      } else {
+        const map = {
+          invalid_current: "当前密码不正确",
+          invalid_credentials: "当前密码不正确",
+          same_password: "新密码不能与当前密码相同",
+          weak_password: "新密码不符合 14 位四类字符强度要求",
+          locked: "尝试次数过多，请稍后再试",
+        };
+        msgEl.textContent = map[d.error] || d.message || `修改失败 (${d.error || r.status})`;
+      }
+    }catch(err){
+      msgEl.textContent = `网络异常：${err.message}`;
+    }finally{
+      btn.disabled = false; btn.textContent = "确认修改";
+    }
+  });
+
+  // Admin Reset Member Password Modal
+  const resetUserPwdModal = document.getElementById("resetUserPwdModal");
+  let pendingResetUser = "";
+  function syncRpRules(){
+    const res = evalPwdPolicy(document.getElementById("rpNewPass").value);
+    paintPwdRules("rpRules", res);
+    return res;
+  }
+  document.getElementById("rpNewPass").addEventListener("input", syncRpRules);
+  function openResetPwdModal(uname){
+    pendingResetUser = uname;
+    document.getElementById("rpTargetSub").textContent = `目标账号：${uname}`;
+    const inp = document.getElementById("rpNewPass");
+    inp.value = genStrongPassword();
+    inp.classList.remove("masked");
+    document.getElementById("rpMsg").textContent = "";
+    syncRpRules();
+    resetUserPwdModal.classList.add("open");
+  }
+  const closeResetPwd = () => resetUserPwdModal.classList.remove("open");
+  document.getElementById("btnCloseResetPwd").addEventListener("click", closeResetPwd);
+  document.getElementById("btnCancelResetPwd").addEventListener("click", closeResetPwd);
+  resetUserPwdModal.addEventListener("click", (e) => { if(e.target === resetUserPwdModal) closeResetPwd(); });
+  document.getElementById("btnRpGen").addEventListener("click", () => {
+    document.getElementById("rpNewPass").value = genStrongPassword();
+    syncRpRules();
+  });
+  document.getElementById("btnRpCopy").addEventListener("click", async () => {
+    const pw = document.getElementById("rpNewPass").value;
+    if(!pw) return;
+    try{ await navigator.clipboard.writeText(pw); showToast("已复制新密码到剪贴板"); }catch{ showToast("请手动选中复制"); }
+  });
+  document.getElementById("btnConfirmResetPwd").addEventListener("click", async () => {
+    const pw = document.getElementById("rpNewPass").value;
+    const msgEl = document.getElementById("rpMsg");
+    msgEl.textContent = "";
+    const chk = syncRpRules();
+    if(!chk.len || !chk.upper || !chk.lower || !chk.numsym){ msgEl.textContent = "密码需满足全部 4 项强度规则"; return; }
+    const res = await fetch(`${DSH}/admin/users/${encodeURIComponent(pendingResetUser)}/password`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: pw }),
+    });
+    const jd = await res.json().catch(() => ({}));
+    if(res.ok){
+      closeResetPwd();
+      showToast(`已重置 ${pendingResetUser} 的密码，请复制发给对方`);
+    } else {
+      msgEl.textContent = jd.message || "重置失败";
+    }
+  });
 
   document.getElementById("btnOpenAdminUsers").addEventListener("click", () => {
     userPop.classList.remove("open");
@@ -4086,6 +4326,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       layerPop.classList.remove("open"); userPop.classList.remove("open");
       settingsModal.classList.remove("open"); uploadModal.classList.remove("open");
       projectModal.classList.remove("open"); adminUsersModal.classList.remove("open");
+      changePwdModal.classList.remove("open"); resetUserPwdModal.classList.remove("open");
       document.getElementById("adoptModal").classList.remove("open");
       if(S.drawing){ S.drawing = false; S.drawRect = null; mapRoot.classList.remove("drawing"); document.getElementById("btnDraw").classList.remove("active"); scheduleRender({ overlay: true }); }
       if(S.lensOn){ S.lensOn = false; mapRoot.classList.remove("lens-mode"); document.getElementById("btnLens").classList.remove("active"); scheduleRender({ overlay: true }); }

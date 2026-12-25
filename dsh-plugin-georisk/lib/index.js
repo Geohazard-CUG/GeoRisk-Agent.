@@ -319,6 +319,9 @@ button[type=submit]:hover{filter:brightness(1.06);transform:translateY(-1px)}
     .replace(/<label for="username">Username<\/label>/g, '<label for="username">账号</label>')
     .replace(/placeholder="Enter your username"/g, 'placeholder="输入账号"')
     .replace(/<label for="password">Password<\/label>/g, '<label for="password">密码</label>')
+    .replace(/<label for="current">Current password<\/label>/gi, '<label for="current">当前密码</label>')
+    .replace(/<label for="new">New password<\/label>/gi, '<label for="new">新密码</label>')
+    .replace(/<label for="confirm">Confirm new password<\/label>/gi, '<label for="confirm">确认新密码</label>')
     .replace(/placeholder="Enter your password"/g, 'placeholder="输入密码"')
     .replace(/<button type="submit">(?:Continue|继续)<\/button>/g, '<button type="submit">进入空间工作台</button>')
     .replace(/Signing in\.\.\./g, "正在验证…");
