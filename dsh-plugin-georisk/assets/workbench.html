@@ -210,8 +210,9 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .nav-l svg{width:15.5px;height:15.5px;flex-shrink:0;opacity:.82}
 .nav-btn.primary-new svg{opacity:1;color:var(--accent)}
 .nav-badge{font:600 10.5px/1.2 var(--mono);color:var(--ink-3)}
-.rail.collapsed .rail-actions{align-items:center;padding:4px 0}
+.rail.collapsed .rail-actions{align-items:center;padding:8px 0;gap:4px}
 .rail.collapsed .nav-btn{width:38px;height:36px;padding:0;justify-content:center}
+.rail.collapsed .nav-btn.primary-new{margin-bottom:2px}
 
 .rail-sep{height:1px;background:var(--border-soft);margin:0 12px}
 
@@ -257,8 +258,27 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .u-txt{min-width:0}
 .u-txt b{display:block;font-size:12.4px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .u-txt span{display:block;font-size:10.5px;color:var(--ink-3)}
-.rail.collapsed .rail-foot{justify-content:center;padding:8px 0}
-.rail.collapsed .user-trigger{flex:0;padding:4px}
+.rail.collapsed .rail-foot{margin-top:auto;justify-content:center;padding:10px 0}
+.rail.collapsed .user-trigger{flex:0 0 auto;width:38px;height:38px;padding:0;gap:0;justify-content:center;border-radius:10px}
+.rail.collapsed .u-warn{left:auto;right:5px;top:5px}
+
+/* Collapsed Rail Floating Tooltip */
+.rail-tip{
+  position:fixed;left:0;top:0;z-index:95;pointer-events:none;
+  padding:5px 10px;border-radius:8px;white-space:nowrap;
+  background:#111827;color:#F9FAFB;font:550 12px/1.3 var(--sans);
+  box-shadow:0 6px 18px rgba(15,23,42,.22);
+  opacity:0;transform:translate(-4px,-50%);
+  transition:opacity .12s ease,transform .12s ease;
+}
+.rail-tip::before{
+  content:"";position:absolute;left:-4px;top:50%;width:8px;height:8px;
+  background:inherit;transform:translateY(-50%) rotate(45deg);border-radius:1px;
+}
+.rail-tip.show{opacity:1;transform:translate(0,-50%)}
+[data-theme="dark"] .rail-tip{
+  background:#E2E8F0;color:#0F172A;box-shadow:0 8px 22px rgba(0,0,0,.45);
+}
 
 /* User Popover */
 .user-pop{
@@ -790,7 +810,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
         <div class="orb">G</div>
         <b>GeoRisk-Agent</b>
       </div>
-      <button type="button" class="icon-btn" id="btnCollapse" title="折叠侧边栏">
+      <button type="button" class="icon-btn" id="btnCollapse" title="折叠侧边栏" aria-label="折叠侧边栏" data-tip="展开侧边栏">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
       </button>
     </div>
@@ -810,33 +830,33 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     </div>
 
     <div class="rail-actions">
-      <button type="button" class="nav-btn primary-new" id="btnNewChat" title="新对话">
+      <button type="button" class="nav-btn primary-new" id="btnNewChat" aria-label="新对话" data-tip="新对话">
         <span class="nav-l">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
           <span class="hide-col">新对话</span>
         </span>
       </button>
-      <button type="button" class="nav-btn" data-nav="map" title="地图">
+      <button type="button" class="nav-btn" data-nav="map" aria-label="地图" data-tip="地图">
         <span class="nav-l">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
           <span class="hide-col">地图</span>
         </span>
       </button>
-      <button type="button" class="nav-btn" data-nav="kb" title="知识库">
+      <button type="button" class="nav-btn" data-nav="kb" aria-label="知识库" data-tip="知识库">
         <span class="nav-l">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
           <span class="hide-col">知识库</span>
         </span>
         <span class="nav-badge hide-col" id="kbCountBadge">0</span>
       </button>
-      <button type="button" class="nav-btn" data-nav="deliverables" title="成果">
+      <button type="button" class="nav-btn" data-nav="deliverables" aria-label="成果" data-tip="成果">
         <span class="nav-l">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
           <span class="hide-col">成果</span>
         </span>
         <span class="nav-badge hide-col" id="delivCountBadge">0</span>
       </button>
-      <button type="button" class="nav-btn" data-nav="cost" title="成本与用量">
+      <button type="button" class="nav-btn" data-nav="cost" aria-label="成本与用量" data-tip="成本与用量">
         <span class="nav-l">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
           <span class="hide-col">成本</span>
@@ -858,7 +878,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     <div class="rail-history hide-col" id="threadList"></div>
 
     <div class="rail-foot">
-      <button type="button" class="user-trigger" id="btnUserMenu" aria-haspopup="menu" aria-expanded="false">
+      <button type="button" class="user-trigger" id="btnUserMenu" aria-haspopup="menu" aria-expanded="false" aria-label="账号与设置" data-tip="账号与设置">
         <span class="av" id="avatarInitial">U</span>
         <span class="u-warn" id="avatarWarnDot"></span>
         <span class="u-txt hide-col">
@@ -869,6 +889,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       <button type="button" class="icon-btn hide-col" id="btnThemeQuick" title="切换浅色 / 深色主题">☾</button>
     </div>
   </aside>
+  <div class="rail-tip" id="railTip" role="tooltip" aria-hidden="true"></div>
 
   <!-- User Popover Menu -->
   <div class="user-pop" id="userPop" role="menu">
@@ -3829,7 +3850,58 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     }catch{}
   }
 
-  document.getElementById("btnCollapse").addEventListener("click", () => document.getElementById("rail").classList.toggle("collapsed"));
+  const railEl = document.getElementById("rail");
+  const railTipEl = document.getElementById("railTip");
+  function hideRailTip(){
+    railTipEl.classList.remove("show");
+    railTipEl.setAttribute("aria-hidden", "true");
+  }
+  function getRailTipText(el){
+    if(el.id === "btnUserMenu"){
+      const name = document.getElementById("umName")?.textContent?.trim();
+      return name ? `${name} · 账号与设置` : "账号与设置";
+    }
+    const base = el.dataset.tip || "";
+    const nav = el.dataset.nav;
+    if(nav === "kb"){
+      const c = document.getElementById("kbCountBadge")?.textContent?.trim();
+      return c && c !== "0" ? `${base} (${c})` : base;
+    }
+    if(nav === "deliverables"){
+      const c = document.getElementById("delivCountBadge")?.textContent?.trim();
+      return c && c !== "0" ? `${base} (${c})` : base;
+    }
+    if(nav === "cost"){
+      const c = document.getElementById("costMonthBadge")?.textContent?.trim();
+      return c ? `${base} · ${c}` : base;
+    }
+    return base;
+  }
+  function showRailTip(el){
+    if(!railEl.classList.contains("collapsed")) return;
+    const text = getRailTipText(el);
+    if(!text) return;
+    const rect = el.getBoundingClientRect();
+    railTipEl.textContent = text;
+    railTipEl.style.left = `${Math.round(rect.right + 10)}px`;
+    railTipEl.style.top = `${Math.round(rect.top + rect.height / 2)}px`;
+    railTipEl.classList.add("show");
+    railTipEl.setAttribute("aria-hidden", "false");
+  }
+  railEl.querySelectorAll("[data-tip]").forEach(el => {
+    el.addEventListener("mouseenter", () => showRailTip(el));
+    el.addEventListener("focus", () => showRailTip(el));
+    el.addEventListener("mouseleave", hideRailTip);
+    el.addEventListener("blur", hideRailTip);
+    el.addEventListener("click", hideRailTip);
+  });
+  document.getElementById("btnCollapse").addEventListener("click", () => {
+    const collapsed = railEl.classList.toggle("collapsed");
+    hideRailTip();
+    const btn = document.getElementById("btnCollapse");
+    btn.title = collapsed ? "" : "折叠侧边栏";
+    btn.setAttribute("aria-label", collapsed ? "展开侧边栏" : "折叠侧边栏");
+  });
   const userPop = document.getElementById("userPop");
   document.getElementById("btnUserMenu").addEventListener("click", (e) => {
     e.stopPropagation();
