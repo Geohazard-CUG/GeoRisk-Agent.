@@ -378,10 +378,10 @@ button[type=submit]:hover{filter:brightness(1.06);transform:translateY(-1px)}
       <p class="gr-sub">地质灾害风险智能分析平台</p>
     </div>
   </div>
-  <button type="button" class="gr-theme-btn" id="grLoginThemeBtn" title="切换浅色/深色主题" aria-label="切换主题">◐</button>
+  <button type="button" class="gr-theme-btn" id="grLoginThemeBtn" title="切换浅色/深色主题" aria-label="切换主题"></button>
 </div>`;
 
-  const themeScript = `<script>(function(){var b=document.getElementById("grLoginThemeBtn");if(!b)return;function sync(){var t=document.documentElement.getAttribute("data-theme")==="light"?"light":"dark";b.textContent=t==="light"?"☾":"☀";}sync();b.addEventListener("click",function(){var n=document.documentElement.getAttribute("data-theme")==="light"?"dark":"light";document.documentElement.setAttribute("data-theme",n);try{localStorage.setItem("georisk_theme",n);}catch(e){}sync();});})();</script>`;
+  const themeScript = `<script>(function(){var b=document.getElementById("grLoginThemeBtn");if(!b)return;var moon='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';var sun='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';function sync(){var t=document.documentElement.getAttribute("data-theme")==="light"?"light":"dark";b.innerHTML=t==="light"?moon:sun;}sync();b.addEventListener("click",function(){var n=document.documentElement.getAttribute("data-theme")==="light"?"dark":"light";document.documentElement.setAttribute("data-theme",n);try{localStorage.setItem("georisk_theme",n);}catch(e){}sync();});})();</script>`;
 
   let out = html
     .replace(/<title>[^<]*<\/title>/i, "<title>登录 · GeoRisk</title>")
