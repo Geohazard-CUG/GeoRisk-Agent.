@@ -12,6 +12,8 @@ wheels/
 # Virtual environments
 .venv
 .runtime/
+.dsh/
+data/
 
 # Local configuration and credentials
 .env

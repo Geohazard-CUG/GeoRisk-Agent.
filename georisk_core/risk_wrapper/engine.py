@@ -1,0 +1,295 @@
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import rasterio
+from PIL import Image
+from rasterio.warp import transform_bounds
+
+from ..project_store import ProjectStore
+
+# Ensure existing src/landslide_ai_agent package is importable.
+_SRC_DIR = Path(__file__).resolve().parent.parent.parent / "src"
+if str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
+
+from landslide_ai_agent.config import WorkflowConfig, discover_feature_availability
+from landslide_ai_agent.report_document import generate_docx_report
+from landslide_ai_agent.workflow import run_analysis_workflow
+
+# Five-level susceptibility color ramp (RGBA): very_low -> very_high
+SUSCEPTIBILITY_RGBA = {
+    1: (46, 139, 87, 175),    # 极低易发 - 深绿
+    2: (146, 208, 80, 180),   # 低易发 - 浅绿
+    3: (255, 217, 102, 190),  # 中易发 - 黄色
+    4: (244, 140, 48, 205),   # 高易发 - 橙色
+    5: (204, 41, 54, 220),    # 极高易发 - 深红
+}
+
+
+def render_raster_to_overlay_png(
+    raster_path: Path,
+    out_png: Path,
+    *,
+    mode: str = "susceptibility",
+) -> dict[str, Any]:
+    """Render a GeoTIFF into a transparent RGBA PNG + WGS84 bounds for Web map overlay."""
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(raster_path) as src:
+        band = src.read(1).astype(np.float64)
+        nodata = src.nodata
+        valid = np.isfinite(band)
+        if nodata is not None and not np.isnan(nodata):
+            valid &= band != nodata
+
+        h, w = band.shape
+        rgba = np.zeros((h, w, 4), dtype=np.uint8)
+
+        if mode == "susceptibility":
+            cls_arr = np.round(band).astype(int)
+            for code, color in SUSCEPTIBILITY_RGBA.items():
+                mask = valid & (cls_arr == code)
+                rgba[mask] = color
+            legend = [
+                {"code": 1, "label": "极低易发", "color": "#2e8b57"},
+                {"code": 2, "label": "低易发", "color": "#92d050"},
+                {"code": 3, "label": "中易发", "color": "#ffd966"},
+                {"code": 4, "label": "高易发", "color": "#f48c30"},
+                {"code": 5, "label": "极高易发", "color": "#cc2936"},
+            ]
+        elif mode == "insar":
+            # Diverging palette: red = subsidence (negative LOS), green = stable, blue = uplift
+            v = np.clip(band / 45.0, -1.0, 1.0)
+            neg = valid & (v < -0.15)
+            pos = valid & (v > 0.15)
+            stable = valid & (~neg) & (~pos)
+            rgba[stable] = (46, 160, 110, 70)
+            intensity_neg = np.clip((-v[neg] - 0.15) / 0.85, 0.0, 1.0)
+            rgba[neg, 0] = (210 + 45 * intensity_neg).astype(np.uint8)
+            rgba[neg, 1] = (150 - 125 * intensity_neg).astype(np.uint8)
+            rgba[neg, 2] = (40 - 25 * intensity_neg).astype(np.uint8)
+            rgba[neg, 3] = (155 + 85 * intensity_neg).astype(np.uint8)
+            intensity_pos = np.clip((v[pos] - 0.15) / 0.85, 0.0, 1.0)
+            rgba[pos, 0] = 40
+            rgba[pos, 1] = (130 + 60 * intensity_pos).astype(np.uint8)
+            rgba[pos, 2] = 220
+            rgba[pos, 3] = (140 + 70 * intensity_pos).astype(np.uint8)
+            legend = [
+                {"label": "强烈沉降 (< -30 mm/yr)", "color": "#e6241f"},
+                {"label": "中度形变 (-15 ~ -30 mm/yr)", "color": "#f08a24"},
+                {"label": "基本稳定 (-10 ~ +10 mm/yr)", "color": "#2ea06e"},
+                {"label": "抬升 (> +15 mm/yr)", "color": "#2892dc"},
+            ]
+        else:
+            # Continuous terrain / slope ramp
+            vmin = float(np.nanpercentile(band[valid], 2)) if np.any(valid) else 0.0
+            vmax = float(np.nanpercentile(band[valid], 98)) if np.any(valid) else 1.0
+            norm = np.clip((band - vmin) / max(vmax - vmin, 1e-6), 0.0, 1.0)
+            rgba[valid, 0] = (34 + 196 * norm[valid]).astype(np.uint8)
+            rgba[valid, 1] = (112 + 80 * (1.0 - np.abs(norm[valid] - 0.5) * 2.0)).astype(np.uint8)
+            rgba[valid, 2] = (92 - 60 * norm[valid]).astype(np.uint8)
+            rgba[valid, 3] = 175
+            legend = [
+                {"label": f"低值 ({vmin:.1f})", "color": "#22705c"},
+                {"label": f"中值 ({(vmin + vmax)/2:.1f})", "color": "#84c05c"},
+                {"label": f"高值 ({vmax:.1f})", "color": "#e67020"},
+            ]
+
+        Image.fromarray(rgba, mode="RGBA").save(out_png)
+        b = src.bounds
+        wgs = (
+            transform_bounds(src.crs, "EPSG:4326", b.left, b.bottom, b.right, b.top)
+            if src.crs
+            else (b.left, b.bottom, b.right, b.top)
+        )
+        bounds_wgs84 = [round(float(x), 6) for x in wgs]
+        meta = {
+            "name": out_png.stem,
+            "mode": mode,
+            "png_path": str(out_png),
+            "source_raster": str(raster_path),
+            "bounds_wgs84": bounds_wgs84,
+            "width": w,
+            "height": h,
+            "legend": legend,
+        }
+        out_png.with_suffix(".json").write_text(
+            json.dumps(meta, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return meta
+
+
+class RiskAssessmentWrapper:
+    """Module 3: Wraps existing src/landslide_ai_agent/ workflow and Word report generator."""
+
+    def __init__(self, store: ProjectStore) -> None:
+        self.store = store
+
+    def prepare_dataset(self, project_id: str | None = None) -> dict[str, Any]:
+        pdir = self.store.project_dir(project_id)
+        data_dir = pdir / "rasters"
+        if not data_dir.is_dir():
+            raise FileNotFoundError(f"项目栅格目录不存在：{data_dir}")
+        avail = discover_feature_availability(data_dir)
+        return {
+            "project_id": pdir.name,
+            "data_dir": str(data_dir),
+            "label_file": avail.get("label_file"),
+            "available_features": list(avail.get("available_features") or []),
+            "missing_features": list(avail.get("missing_features") or []),
+            "categorical_features": list(avail.get("categorical_features") or []),
+            "ready_for_modeling": bool(
+                avail.get("label_file")
+                and "elevation" in (avail.get("available_features") or [])
+                and "slope" in (avail.get("available_features") or [])
+            ),
+        }
+
+    def run_susceptibility(
+        self,
+        project_id: str | None = None,
+        *,
+        model_name: str = "random_forest",
+        n_estimators: int = 120,
+        block_rows: int = 5,
+        block_cols: int = 5,
+        n_folds: int = 5,
+        result_policy: str = "replace",
+    ) -> dict[str, Any]:
+        pdir = self.store.project_dir(project_id)
+        data_dir = pdir / "rasters"
+        output_root = pdir / "outputs" / "susceptibility_run"
+        params = (
+            {"n_estimators": int(n_estimators), "min_samples_leaf": 2}
+            if model_name == "random_forest"
+            else {}
+        )
+        cfg = WorkflowConfig(
+            output_root=output_root,
+            data_dir=data_dir,
+            model_name=model_name,
+            model_parameters=params,
+            block_rows=int(block_rows),
+            block_cols=int(block_cols),
+            n_folds=int(n_folds),
+            result_policy=result_policy,
+        )
+        result = run_analysis_workflow(cfg)
+
+        # Publish headless Web PNG overlay for susceptibility classification raster
+        class_tif_str = (
+            (result.get("prediction") or {}).get("outputs", {}).get("class_tif")
+            or (result.get("outputs") or {}).get("class_raster")
+        )
+        class_tif = Path(class_tif_str) if class_tif_str else (output_root / "prediction" / "susceptibility_class.tif")
+        overlay_meta = None
+        if class_tif.is_file():
+            overlay_png = pdir / "outputs" / "overlays" / "susceptibility_class.png"
+            overlay_meta = render_raster_to_overlay_png(
+                class_tif, overlay_png, mode="susceptibility"
+            )
+            self.store.push_map_event(
+                pdir.name,
+                event_type="layer_published",
+                bbox=overlay_meta["bounds_wgs84"],
+                active_layers=["overlay:susceptibility_class", "landslides"],
+                message=f"区域易发性评价完成（{model_name}），已发布五级区划图层",
+            )
+
+        # Extract concise key metrics for agent reporting
+        cal = result.get("calibration_summary") or {}
+        metrics_summary: dict[str, Any] = {
+            "oof_roc_auc": (cal.get("calibrated_oof_metrics") or cal.get("oof_metrics") or {}).get("roc_auc"),
+            "oof_pr_auc": (cal.get("calibrated_oof_metrics") or cal.get("oof_metrics") or {}).get("pr_auc"),
+            "oof_f1": (cal.get("calibrated_oof_metrics") or cal.get("oof_metrics") or {}).get("f1"),
+            "brier_score": (cal.get("calibrated_oof_metrics") or {}).get("brier_score"),
+        }
+
+        return {
+            "status": result.get("status", "success"),
+            "project_id": pdir.name,
+            "model_name": model_name,
+            "output_root": str(output_root),
+            "metrics": metrics_summary,
+            "overlay": overlay_meta,
+            "outputs": result.get("outputs", {}),
+        }
+
+    def publish_map_layer(
+        self,
+        project_id: str | None = None,
+        *,
+        raster_name: str = "susceptibility_class",
+        mode: str = "susceptibility",
+    ) -> dict[str, Any]:
+        pdir = self.store.project_dir(project_id)
+        candidates = [
+            pdir / "outputs" / "susceptibility_run" / "prediction" / f"{raster_name}.tif",
+            pdir / "outputs" / "susceptibility_run" / "rasters" / f"{raster_name}.tif",
+            pdir / "rasters" / f"{raster_name}.tif",
+        ]
+        src = next((c for c in candidates if c.is_file()), None)
+        if src is None:
+            raise FileNotFoundError(f"未找到栅格文件：{raster_name}.tif")
+        out_png = pdir / "outputs" / "overlays" / f"{raster_name}.png"
+        meta = render_raster_to_overlay_png(src, out_png, mode=mode)
+        self.store.push_map_event(
+            pdir.name,
+            event_type="layer_published",
+            bbox=meta["bounds_wgs84"],
+            active_layers=[f"overlay:{raster_name}"],
+            message=f"已发布图层 {raster_name}",
+        )
+        return meta
+
+    def generate_report(
+        self,
+        project_id: str | None = None,
+        *,
+        include_confirmed_insar: bool = True,
+    ) -> dict[str, Any]:
+        pdir = self.store.project_dir(project_id)
+        output_root = pdir / "outputs" / "susceptibility_run"
+        if not (output_root / "workflow_manifest.json").is_file():
+            raise FileNotFoundError(
+                "尚未完成区域易发性评价，请先调用 risk_run_susceptibility 生成评估结果。"
+            )
+        res = generate_docx_report(output_root)
+
+        # Optionally append confirmed InSAR landslide inventory summary into the generated DOCX
+        confirmed_count = 0
+        if include_confirmed_insar:
+            reviews_path = pdir / "outputs" / "landslide_reviews.json"
+            if reviews_path.is_file():
+                reviews = json.loads(reviews_path.read_text(encoding="utf-8"))
+                confirmed = [r for r in reviews.values() if r.get("decision") == "confirmed"]
+                confirmed_count = len(confirmed)
+                if confirmed:
+                    from docx import Document
+
+                    report_path = Path(res["report_path"])
+                    doc = Document(str(report_path))
+                    doc.add_heading("附：InSAR 形变与光学联合识别人工复核清单", level=1)
+                    doc.add_paragraph(
+                        f"本次基于 InSAR 形变异常聚类与光学影像判读，经专家地图复核确认活动性滑坡候选体共 {confirmed_count} 处："
+                    )
+                    tbl = doc.add_table(rows=1, cols=5)
+                    hdr = tbl.rows[0].cells
+                    for i, title in enumerate(["编号", "中心坐标", "峰值形变(mm/yr)", "面积(km²)", "专家复核备注"]):
+                        hdr[i].text = title
+                    for item in confirmed:
+                        row = tbl.add_row().cells
+                        row[0].text = str(item.get("candidate_id", ""))
+                        row[1].text = str(item.get("centroid_text", ""))
+                        row[2].text = str(item.get("peak_vel_mm_yr", ""))
+                        row[3].text = str(item.get("area_km2", ""))
+                        row[4].text = str(item.get("notes") or "专家地图复核确认")
+                    doc.save(report_path)
+
+        res["confirmed_insar_landslides_appended"] = confirmed_count
+        return res

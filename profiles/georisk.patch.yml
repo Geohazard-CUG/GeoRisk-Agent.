@@ -1,0 +1,48 @@
+# GeoRisk-Agent v0.1.0 overlay patch for DeepSeek Harness (dsh 0.2.1-rc.5)
+# Loaded via: dsh --profile georisk --patch ./profiles/georisk.patch.yml
+
+# 1. Customize Agent persona to GeoRisk-Agent
+- id: system-prompt
+  config:
+    personaPrefix: >-
+      你是 GeoRisk-Agent（地质灾害风险评估智能体），基于 {{model}} 模型运行。
+      你拥有四个核心地灾专业模块（M1 无向量库知识问答、M2 多 GIS 联合空间统计、
+      M3 区域滑坡易发性评价与 Word 报告生成、M4 InSAR+光学滑坡识别与人工复核），
+      全部通过 mcp__georisk__* 工具实算完成。严禁编造规范条款或估算空间统计/模型精度数值。
+
+# 2. Disable official DeepSeek brand slots so dsh-plugin-georisk white-labels the UI
+- id: ui-brand-official
+  disabled: true
+
+# 3. Mount custom GeoRisk-Agent domain skills into dsh-skill-filesystem
+- id: skill-filesystem
+  config:
+    customSkillDirs:
+      - /Users/z333d/projects/GeoRisk-Agent/dsh-plugin-georisk/skills
+
+# 4. Insert new GeoRisk MCP server and dual-face Cordis plugin rows
+- insert:
+    - id: mcp-georisk
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        transport: stdio
+        serverName: georisk
+        command: /Users/z333d/projects/GeoRisk-Agent/.venv/bin/python
+        args:
+          - -m
+          - georisk_core.mcp_server
+        cwd: /Users/z333d/projects/GeoRisk-Agent
+        env:
+          GEORISK_REPO_ROOT: /Users/z333d/projects/GeoRisk-Agent
+          GEORISK_DEFAULT_PROJECT: demo_zigui
+        toolCallTimeoutMs: 300000
+        failOnStartupError: false
+
+    - id: georisk-plugin
+      name: dsh-plugin-georisk
+      config:
+        repoRoot: /Users/z333d/projects/GeoRisk-Agent
+        pythonBin: /Users/z333d/projects/GeoRisk-Agent/.venv/bin/python
+        tileHost: 127.0.0.1
+        tilePort: 18765
+        autoSpawnTileServer: true

@@ -1,0 +1,257 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+try:
+    from mcp.server.mcpserver import MCPServer as _MCPServer
+except ImportError:
+    from mcp.server.fastmcp import FastMCP as _MCPServer
+
+from .config import GeoRiskSettings
+from .insar_detect import InSARLandslideEngine
+from .kb import KBService
+from .project_store import ProjectStore
+from .risk_wrapper import RiskAssessmentWrapper
+from .spatial_stats import SpatialStatsEngine
+
+_settings = GeoRiskSettings.from_env()
+_settings.ensure_dirs()
+_store = ProjectStore(_settings)
+_kb = KBService(_settings)
+_stats = SpatialStatsEngine(_store)
+_risk = RiskAssessmentWrapper(_store)
+_insar = InSARLandslideEngine(_settings, _store)
+
+mcp = _MCPServer(
+    "georisk",
+    instructions=(
+        "GeoRisk-Agent 地灾风险评估专业工具集（M1 知识问答、M2 多 GIS 联合空间统计、"
+        "M3 区域风险评价与 Word 报告生成、M4 InSAR+光学滑坡识别与人工复核）。"
+        "所有面积、统计指标、模型精度、形变速率均必须调用工具实算，严禁估算或编造。"
+        "查知识库时请按 kb_list → kb_ls → kb_search → kb_read 多轮查证，并附原文件名与页码。"
+    ),
+)
+
+
+def _dump(payload: Any) -> str:
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+# ---------- M1: Syfo-style No-RAG Knowledge Base ----------
+
+@mcp.tool()
+def kb_list() -> str:
+    """列出全部地灾知识库（standards 规范标准库 / projects 项目资料库 / general 通用知识库）及解析统计。"""
+    return _dump(_kb.kb_list())
+
+
+@mcp.tool()
+def kb_ls(kb_id: str, dir_path: str = "") -> str:
+    """查看指定知识库某一层的目录结构与各文件文字提取状态。"""
+    return _dump(_kb.kb_ls(kb_id, dir_path=dir_path))
+
+
+@mcp.tool()
+def kb_search(kb_id: str, query: str, limit: int = 10) -> str:
+    """在指定知识库中关键词搜索（中文分词 + 字面精确匹配，文件名命中优先，单文件去重返回页码与片段）。一次搜不到请换同义术语或标准代号再搜。"""
+    return _dump(_kb.kb_search(kb_id, query, limit=limit))
+
+
+@mcp.tool()
+def kb_read(
+    doc_id: str,
+    start_page: int | None = None,
+    offset: int = 0,
+    max_chars: int = 20000,
+) -> str:
+    """精读知识库文档原文（支持指定起始页码，单次 2 万~5 万字），回答专业问题前应先读完整章节与表格上下文。"""
+    return _dump(
+        _kb.kb_read(doc_id, start_page=start_page, offset=offset, max_chars=max_chars)
+    )
+
+
+@mcp.tool()
+def kb_ingest(kb_id: str, source_path: str, target_subdir: str = "") -> str:
+    """将本地文件或整个文件夹导入指定知识库（standards/projects/general）并立即建立全文索引。"""
+    return _dump(_kb.ingest_path(kb_id, source_path, target_subdir=target_subdir))
+
+
+# ---------- M2: Multi-GIS Joint Spatial Statistics ----------
+
+@mcp.tool()
+def gis_list_projects() -> str:
+    """列出当前工作区内所有地灾项目及示范区元数据。"""
+    return _dump({"default_project": _settings.default_project, "projects": _store.list_projects()})
+
+
+@mcp.tool()
+def gis_list_layers(project_id: str | None = None) -> str:
+    """列出指定地灾项目已注册的所有栅格图层、矢量图层及输出成果图层（含坐标系、范围与字段）。"""
+    return _dump(_stats.list_layers(project_id))
+
+
+@mcp.tool()
+def gis_joint_stats(
+    project_id: str | None = None,
+    admin_name: str | None = None,
+    roi_geojson_str: str | None = None,
+    use_saved_map_roi: bool = False,
+    slope_threshold_deg: float = 25.0,
+    fault_buffer_m: float = 500.0,
+) -> str:
+    """执行多 GIS 图层联合空间统计（坡度、高程、岩性、断层距离、InSAR 形变与历史滑坡点叠加），支持按行政区名、自定义 GeoJSON 或用户在 GIS 地图面板框选的 ROI 统计。"""
+    roi_obj = json.loads(roi_geojson_str) if roi_geojson_str else None
+    return _dump(
+        _stats.joint_stats(
+            project_id,
+            roi_geojson=roi_obj,
+            admin_name=admin_name,
+            use_saved_map_roi=use_saved_map_roi,
+            slope_threshold_deg=slope_threshold_deg,
+            fault_buffer_m=fault_buffer_m,
+        )
+    )
+
+
+# ---------- M3: Regional Geohazard Risk Assessment & Word Report ----------
+
+@mcp.tool()
+def risk_prepare_dataset(project_id: str | None = None) -> str:
+    """检查指定项目的易发性建模数据就绪度（滑坡标签、高程、坡度及各类环境因子）。"""
+    return _dump(_risk.prepare_dataset(project_id))
+
+
+@mcp.tool()
+def risk_run_susceptibility(
+    project_id: str | None = None,
+    model_name: str = "random_forest",
+    n_estimators: int = 120,
+    block_rows: int = 5,
+    block_cols: int = 5,
+    n_folds: int = 5,
+) -> str:
+    """运行区域滑坡易发性评价全流程（5×5 空间交叉验证 + Platt 概率校准 + 五级区划 + 地图叠加图发布），复用既有 landslide_ai_agent 内核。"""
+    return _dump(
+        _risk.run_susceptibility(
+            project_id,
+            model_name=model_name,
+            n_estimators=n_estimators,
+            block_rows=block_rows,
+            block_cols=block_cols,
+            n_folds=n_folds,
+        )
+    )
+
+
+@mcp.tool()
+def risk_publish_map_layer(
+    project_id: str | None = None,
+    raster_name: str = "susceptibility_class",
+    mode: str = "susceptibility",
+) -> str:
+    """将指定栅格（如 susceptibility_class / insar_los_vel / slope）渲染为带图例的 Web 透明叠加层并推送到 GIS 地图面板。"""
+    return _dump(
+        _risk.publish_map_layer(project_id, raster_name=raster_name, mode=mode)
+    )
+
+
+@mcp.tool()
+def risk_generate_report(
+    project_id: str | None = None,
+    include_confirmed_insar: bool = True,
+) -> str:
+    """基于区域易发性评价结果与模板自动生成 Word (.docx) 地灾评价报告，并可选附入已通过人工地图复核的 InSAR 滑坡清单。"""
+    return _dump(
+        _risk.generate_report(
+            project_id, include_confirmed_insar=include_confirmed_insar
+        )
+    )
+
+
+# ---------- M4: InSAR + Optical Landslide Identification & Human Review ----------
+
+@mcp.tool()
+def insar_detect_anomalies(
+    project_id: str | None = None,
+    vel_threshold_mm_yr: float = 15.0,
+    min_coherence: float = 0.35,
+    min_slope_deg: float = 10.0,
+    min_pixels: int = 8,
+) -> str:
+    """基于 InSAR LOS 形变速率、相干性与坡度物理掩膜聚类提取活动性滑坡候选靶区，并自动在地图面板叠加展示。"""
+    return _dump(
+        _insar.detect_anomalies(
+            project_id,
+            vel_threshold_mm_yr=vel_threshold_mm_yr,
+            min_coherence=min_coherence,
+            min_slope_deg=min_slope_deg,
+            min_pixels=min_pixels,
+        )
+    )
+
+
+@mcp.tool()
+def landslide_vlm_screen(
+    project_id: str | None = None,
+    candidate_ids: list[str] | None = None,
+    max_candidates: int = 8,
+) -> str:
+    """对 InSAR 候选靶区裁切光学+形变对比切片，调用视觉多模态模型（未配置 VLM Key 时自动显式声明退回物理启发式初筛）输出置信度与地貌判别摘要。"""
+    return _dump(
+        _insar.vlm_screen_candidates(
+            project_id, candidate_ids=candidate_ids, max_candidates=max_candidates
+        )
+    )
+
+
+@mcp.tool()
+def landslide_submit_review(
+    candidate_id: str,
+    decision: str,
+    notes: str = "",
+    project_id: str | None = None,
+) -> str:
+    """提交专家对单个 InSAR 候选滑坡的人工复核结论（decision: confirmed / rejected / pending），确认后的隐患体可直接写入正式评价报告。"""
+    return _dump(
+        _insar.submit_review(
+            project_id, candidate_id=candidate_id, decision=decision, notes=notes
+        )
+    )
+
+
+# ---------- Map Synchronization ----------
+
+@mcp.tool()
+def map_sync_viewport(
+    project_id: str | None = None,
+    bbox: list[float] | None = None,
+    active_layers: list[str] | None = None,
+    highlight_id: str | None = None,
+    message: str | None = None,
+) -> str:
+    """向右侧 GIS 空间地图面板发送视图同步指令（定位飞行 bbox、切换叠加图层显隐或高亮指定候选体）。"""
+    return _dump(
+        _store.push_map_event(
+            project_id,
+            event_type="viewport_sync",
+            bbox=bbox,
+            active_layers=active_layers,
+            highlight_id=highlight_id,
+            message=message,
+        )
+    )
+
+
+@mcp.tool()
+def map_get_roi(project_id: str | None = None) -> str:
+    """读取用户在右侧 GIS 地图面板中最新框选保存的 ROI 区域 GeoJSON。"""
+    return _dump(_store.get_roi(project_id) or {"saved_at": None, "geojson": None})
+
+
+def main() -> None:
+    mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()
