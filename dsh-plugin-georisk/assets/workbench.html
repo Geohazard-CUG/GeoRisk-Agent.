@@ -264,13 +264,27 @@ html[data-theme="dark"] .nav-btn.primary-new:hover{background:rgba(45,212,191,.1
 .thread-row:hover{background:var(--bg-hover);color:var(--ink)}
 .thread-row.active{background:var(--accent-bg);color:var(--accent-ink);font-weight:600}
 .thread-title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.thread-del{
-  appearance:none;border:0;background:transparent;color:var(--ink-4);
-  width:20px;height:20px;border-radius:5px;cursor:pointer;display:none;
-  align-items:center;justify-content:center;font-size:11px;flex-shrink:0;
+.thread-rename-in{
+  flex:1;min-width:0;height:24px;padding:0 6px;border-radius:6px;
+  border:1px solid var(--accent);background:var(--bg-elev);color:var(--ink);
+  font:550 12.2px var(--sans);outline:none;box-shadow:0 0 0 2px rgba(13,148,136,.16);
 }
-.thread-row:hover .thread-del{display:inline-flex}
-.thread-del:hover{background:var(--rose-bg);color:var(--rose)}
+.thread-more{
+  appearance:none;border:1px solid transparent;background:transparent;color:var(--ink-4);
+  width:22px;height:22px;border-radius:6px;cursor:pointer;display:none;
+  align-items:center;justify-content:center;font-size:13px;line-height:1;flex-shrink:0;
+  transition:background .12s,color .12s;
+}
+.thread-row:hover .thread-more,.thread-row.active .thread-more,.thread-more.open{display:inline-flex}
+.thread-more:hover,.thread-more.open{background:var(--bg-hover);color:var(--ink);border-color:var(--border-soft)}
+.tb-title-wrap{display:flex;align-items:center;gap:4px;min-width:0;max-width:460px}
+.tb-title.editable{cursor:pointer;padding:3px 7px;margin-left:-7px;border-radius:7px;transition:background .13s}
+.tb-title.editable:hover{background:var(--bg-hover)}
+.tb-title-edit-in{
+  height:28px;width:min(320px,46vw);padding:0 9px;border-radius:8px;
+  border:1px solid var(--accent);background:var(--bg-elev);color:var(--ink);
+  font:650 13.5px var(--sans);outline:none;box-shadow:0 0 0 3px rgba(13,148,136,.14);
+}
 
 .rail-foot{
   padding:8px 10px;border-top:1px solid var(--border-soft);
@@ -1518,7 +1532,9 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
             <button type="button" class="icon-btn mob-btn" onclick="toggleMobRail()" aria-label="打开菜单">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
             </button>
-            <span class="tb-title" id="chatTitle"></span>
+            <div class="tb-title-wrap">
+              <span class="tb-title" id="chatTitle" title="点击重命名对话"></span>
+            </div>
           </div>
           <div class="tb-r" id="chatTopActions"></div>
         </header>
@@ -4632,6 +4648,163 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
     return p;
   }
 
+  function makeSmartTitle(userText, attachments){
+    const raw = String(userText || "").replace(/\s+/g, " ").trim();
+    if(!raw || /^请分析我上传的附件[。！!]?$/.test(raw)){
+      const firstAtt = Array.isArray(attachments) && attachments[0];
+      const fn = String(firstAtt?.filename || "").trim();
+      if(fn){
+        const stem = fn.replace(/\.[^.]{1,8}$/, "");
+        return (stem.length >= 2 ? stem : fn).slice(0, 20);
+      }
+      return "新对话";
+    }
+    let s = raw
+      .replace(/^(?:请问|麻烦你?|请你?|帮我|帮忙|给我|可以直接|直接|能否|试着)+/g, "")
+      .replace(/^(?:给我|帮我|直接|简要|简单|快速)?(?:做一个|做个|生成一份|生成一个|列出|查询|检索|基于|针对)/g, "")
+      .replace(/^[，,：:、\s]+/, "")
+      .trim();
+    if(s.length < 4) s = raw;
+    const maxLen = 20;
+    if(s.length > maxLen){
+      const punctCut = s.slice(0, maxLen + 2).search(/[，,。！？；;：:]/);
+      if(punctCut >= 6 && punctCut <= maxLen){
+        s = s.slice(0, punctCut);
+      } else {
+        let cut = s.slice(0, maxLen);
+        if(/[A-Za-z0-9/_-]$/.test(cut) && /^[A-Za-z0-9/_-]/.test(s.slice(maxLen))){
+          const trimmed = cut.replace(/[A-Za-z0-9/_-]+$/, "").trim();
+          if(trimmed.length >= 5) cut = trimmed;
+        }
+        s = cut;
+      }
+    }
+    if((s.match(/《/g) || []).length > (s.match(/》/g) || []).length) s = s.replace(/《[^》]*$/, (m) => m.slice(1));
+    s = s.replace(/[，,。、：:；;！？!?\-_\s]+$/, "").trim();
+    return s || raw.slice(0, 18);
+  }
+
+  function setChatTitleDisplay(title){
+    const el = document.getElementById("chatTitle");
+    if(!el) return;
+    const clean = String(title || "").trim();
+    el.textContent = clean;
+    el.classList.toggle("editable", Boolean(clean && S.sessionId));
+    if(S.nav === "chat") syncDocumentTitle();
+  }
+
+  async function saveManualSessionTitle(sid, nextRaw){
+    const next = String(nextRaw || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    if(!sid || !next) return false;
+    const prev = S.sessionMeta[sid] || {};
+    if(next === prev.title && prev.titleLocked) return true;
+    S.sessionMeta[sid] = { ...prev, title: next, titleLocked: true, titleSource: "user", updatedAt: prev.updatedAt || Date.now() };
+    if(S.sessionId === sid) setChatTitleDisplay(next);
+    renderThreadList();
+    try{
+      const r = await fetch(`${DSH}/session-meta`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: sid, projectId: prev.projectId || S.projectId, title: next, titleLocked: true, titleSource: "user" }),
+      });
+      if(r.ok) showToast("对话标题已更新");
+      return r.ok;
+    }catch{
+      return false;
+    }
+  }
+
+  async function autoRefineSessionTitle(sid, { userText = "", assistantText = "", attachments = [], force = false } = {}){
+    if(!sid) return;
+    const cur = S.sessionMeta[sid] || {};
+    if(!force && (cur.titleLocked || cur.titleSource === "ai")) return;
+    try{
+      const r = await fetch(`${DSH}/sessions/${encodeURIComponent(sid)}/auto-title`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userText, assistantText, attachments, force }),
+      });
+      if(!r.ok) return;
+      const d = await r.json();
+      if(d.skipped || !d.title) return;
+      const latest = S.sessionMeta[sid] || {};
+      if(!force && latest.titleLocked) return;
+      S.sessionMeta[sid] = { ...latest, title: d.title, titleSource: d.source || "ai", titleLocked: false };
+      if(S.sessionId === sid && S.nav === "chat") setChatTitleDisplay(d.title);
+      renderThreadList();
+      if(force) showToast(`已重拟标题：${d.title}`);
+    }catch{}
+  }
+
+  function startInlineTopbarRename(){
+    if(!S.sessionId || S.nav !== "chat") return;
+    const el = document.getElementById("chatTitle");
+    if(!el || !el.textContent.trim()) return;
+    const orig = el.textContent.trim();
+    const wrap = el.parentElement;
+    if(wrap.querySelector(".tb-title-edit-in")) return;
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.className = "tb-title-edit-in";
+    inp.value = orig;
+    inp.maxLength = 60;
+    inp.setAttribute("aria-label", "编辑对话标题");
+    el.classList.add("hidden");
+    wrap.appendChild(inp);
+    inp.focus();
+    inp.select();
+    let done = false;
+    const finish = async (commit) => {
+      if(done) return;
+      done = true;
+      const val = inp.value.trim();
+      inp.remove();
+      el.classList.remove("hidden");
+      if(commit && val && val !== orig){
+        await saveManualSessionTitle(S.sessionId, val);
+      }
+    };
+    inp.addEventListener("keydown", (e) => {
+      if(e.key === "Enter"){ e.preventDefault(); finish(true); }
+      else if(e.key === "Escape"){ e.preventDefault(); finish(false); }
+    });
+    inp.addEventListener("blur", () => finish(true));
+  }
+  document.getElementById("chatTitle").addEventListener("click", startInlineTopbarRename);
+
+  function startInlineSidebarRename(sid){
+    const row = document.querySelector(`#threadList .thread-row[data-sid="${CSS.escape(sid)}"]`);
+    if(!row) return;
+    const span = row.querySelector(".thread-title");
+    if(!span || row.querySelector(".thread-rename-in")) return;
+    const orig = span.textContent.trim();
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.className = "thread-rename-in";
+    inp.value = orig;
+    inp.maxLength = 60;
+    inp.addEventListener("click", (e) => e.stopPropagation());
+    span.classList.add("hidden");
+    span.insertAdjacentElement("afterend", inp);
+    inp.focus();
+    inp.select();
+    let done = false;
+    const finish = async (commit) => {
+      if(done) return;
+      done = true;
+      const val = inp.value.trim();
+      inp.remove();
+      span.classList.remove("hidden");
+      if(commit && val && val !== orig){
+        await saveManualSessionTitle(sid, val);
+      }
+    };
+    inp.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if(e.key === "Enter"){ e.preventDefault(); finish(true); }
+      else if(e.key === "Escape"){ e.preventDefault(); finish(false); }
+    });
+    inp.addEventListener("blur", () => finish(true));
+  }
+
   async function persistSessionMeta(patch){
     if(!S.sessionId) return;
     const prev = S.sessionMeta[S.sessionId] || {};
@@ -4667,24 +4840,35 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
       if(!arr.length) continue;
       html += `<div class="hist-group">${grp}</div>` + arr.map(x => `
         <div class="thread-row ${S.nav === "chat" && S.sessionId === x.sid ? "active" : ""}" data-sid="${escHtml(x.sid)}">
-          <span class="thread-title">${escHtml(x.title)}</span>
+          <span class="thread-title" title="${escHtml(x.title)}">${escHtml(x.title)}</span>
           ${x.owner ? `<span class="thread-owner">${escHtml(x.owner)}</span>` : ""}
-          <button type="button" class="thread-del" data-del-sid="${escHtml(x.sid)}" title="从列表移除">✕</button>
+          <button type="button" class="thread-more row-more-btn" data-more-sid="${escHtml(x.sid)}" title="更多操作" aria-label="对话操作">⋯</button>
         </div>
       `).join("");
     }
     el.innerHTML = html || `<div class="hist-empty">暂无历史对话</div>`;
     el.querySelectorAll("[data-sid]").forEach(row => row.addEventListener("click", (e) => {
-      if(e.target.closest("[data-del-sid]")) return;
+      if(e.target.closest("[data-more-sid]") || e.target.closest(".thread-rename-in")) return;
       loadSession(row.dataset.sid);
     }));
-    el.querySelectorAll("[data-del-sid]").forEach(btn => btn.addEventListener("click", async (e) => {
+    el.querySelectorAll("[data-more-sid]").forEach(btn => btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const sid = btn.dataset.delSid;
-      S.sessionMeta[sid] = { ...(S.sessionMeta[sid] || {}), hidden: true };
-      await fetch(`${DSH}/session-meta`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: sid, hidden: true }) });
-      if(S.sessionId === sid) openNewChat();
-      refreshSessions();
+      const sid = btn.dataset.moreSid;
+      openRowActionMenu(btn, [
+        { label: "重命名", onClick: () => startInlineSidebarRename(sid) },
+        { label: "AI 重拟标题", onClick: () => autoRefineSessionTitle(sid, { force: true }) },
+        { sep: true },
+        {
+          label: "删除对话",
+          danger: true,
+          onClick: async () => {
+            S.sessionMeta[sid] = { ...(S.sessionMeta[sid] || {}), hidden: true };
+            await fetch(`${DSH}/session-meta`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: sid, hidden: true }) });
+            if(S.sessionId === sid) openNewChat();
+            refreshSessions();
+          },
+        },
+      ]);
     }));
   }
 
@@ -4761,7 +4945,7 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
   function renderEmptyHome(){
     document.getElementById("chatPane")?.classList.add("is-home");
     document.getElementById("chatTopbar").classList.add("clean");
-    document.getElementById("chatTitle").textContent = "";
+    setChatTitleDisplay("");
     renderChatHeaderActions();
     document.getElementById("chatInner").innerHTML = `
       <div class="home-empty">
@@ -4893,9 +5077,9 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
       inner.innerHTML = `<p style="color:var(--ink-3);text-align:center;padding:30px 0">该会话暂无历史消息，可以直接继续提问。</p>`;
     }
     if(firstUserText && !m.title){
-      const autoTitle = firstUserText.replace(/\s+/g, " ").slice(0, 22);
-      document.getElementById("chatTitle").textContent = autoTitle;
-      persistSessionMeta({ title: autoTitle });
+      const autoTitle = makeSmartTitle(firstUserText);
+      setChatTitleDisplay(autoTitle);
+      persistSessionMeta({ title: autoTitle, titleSource: "fallback" });
     }
   }
 
@@ -4909,7 +5093,7 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
     switchNav("chat", { keepPanel: Boolean(targetPanel) });
     document.getElementById("chatPane")?.classList.remove("is-home");
     document.getElementById("chatTopbar").classList.remove("clean");
-    document.getElementById("chatTitle").textContent = m.title || `会话 ${sid.replace(/^session-/, "").slice(0, 8)}`;
+    setChatTitleDisplay(m.title || `会话 ${sid.replace(/^session-/, "").slice(0, 8)}`);
     renderChatHeaderActions();
     syncUrl();
 
@@ -5483,6 +5667,8 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
         pollEvents();
       } else if(ev.type === "turn/end"){
         setBusy(false);
+        const completedText = S.streamingText || "";
+        const completedSid = S.sessionId;
         if(S.streamingBubble && S.streamingText) renderTurnBubble();
         pollEvents().then(() => {
           appendPostTurnActions();
@@ -5492,7 +5678,17 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
           } else if(S.turnGeneratedReport && S.reportInfo?.exists) openRightPanel("report");
           else if(S.turnUsedMap && S.panelTab !== "map") openRightPanel("map");
           S.streamingBubble = null; S.streamingText = ""; S.turnArtifacts = [];
-          if(S.sessionId){ S.sessionCache.delete(S.sessionId); S.sessionUsage.delete(S.sessionId); }
+          if(completedSid){
+            S.sessionCache.delete(completedSid); S.sessionUsage.delete(completedSid);
+            const curMeta = S.sessionMeta[completedSid] || {};
+            if(!curMeta.titleLocked && curMeta.titleSource !== "ai"){
+              autoRefineSessionTitle(completedSid, {
+                userText: S.turnUserPrompt || "",
+                assistantText: completedText,
+                attachments: S.turnUserAttachments || [],
+              });
+            }
+          }
           refreshSessions(); refreshDeliverables(); refreshCostBadge();
         });
       } else if(ev.type === "agent/error" || ev.type === "turn/error"){
@@ -5503,7 +5699,7 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
     }
   }
 
-  async function ensureSession(firstTitle){
+  async function ensureSession(firstTitle, firstAttachments = []){
     if(S.sessionId){
       ensureSse(S.sessionId);
       S.sessionCache.delete(S.sessionId);
@@ -5513,9 +5709,9 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
     if(!r.ok) throw new Error("创建会话失败");
     const d = await r.json();
     S.sessionId = d.sessionId;
-    const cleanTitle = String(firstTitle || "新对话").replace(/\s+/g, " ").slice(0, 22);
-    document.getElementById("chatTitle").textContent = cleanTitle;
-    await persistSessionMeta({ title: cleanTitle, projectId: S.projectId });
+    const cleanTitle = makeSmartTitle(firstTitle, firstAttachments);
+    setChatTitleDisplay(cleanTitle);
+    await persistSessionMeta({ title: cleanTitle, titleSource: "fallback", titleLocked: false, projectId: S.projectId });
     syncUrl();
     ensureSse(S.sessionId);
     refreshSessions();
@@ -5531,6 +5727,8 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
     const atts = (S.pendingAttachments || []).slice();
     if(!clean && !atts.length) return;
     const displayPrompt = clean || "请分析我上传的附件。";
+    S.turnUserPrompt = clean;
+    S.turnUserAttachments = atts;
     appendMsg("user", renderUserAttachmentsHtml(atts) + renderMd(displayPrompt));
     cmdInput.value = "";
     S.pendingAttachments = [];
@@ -5538,7 +5736,7 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
     autoResizeInput(); syncSendButton();
     setBusy(true);
     try{
-      const sid = await ensureSession(clean || atts[0]?.filename || "附件分析");
+      const sid = await ensureSession(clean, atts);
       renderChatHeaderActions();
       const r = await fetch(`${DSH}/sessions/${encodeURIComponent(sid)}/prompt`, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -6536,8 +6734,7 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
   refreshUserAndModelStatus();
   refreshSessions().then(() => {
     if(S.nav === "chat" && S.sessionId && S.sessionMeta[S.sessionId]?.title){
-      document.getElementById("chatTitle").textContent = S.sessionMeta[S.sessionId].title;
-      syncDocumentTitle();
+      setChatTitleDisplay(S.sessionMeta[S.sessionId].title);
     }
   });
   refreshKbDocs();

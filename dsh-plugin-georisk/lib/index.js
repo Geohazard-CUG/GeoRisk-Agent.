@@ -1052,6 +1052,125 @@ export async function apply(ctx, config = {}) {
     };
   }
 
+  function makeSmartFallbackTitle(userText, attachments) {
+    const raw = String(userText || "")
+      .replace(/^\[\[GEORISK_PROJECT:[^\]]+\]\]\s*/g, "")
+      .replace(/\[\[GEORISK_ATTS:\[[\s\S]*?\]\]\]\s*/g, "")
+      .replace(/\n?\[\[GEORISK_ATT_CTX_START\]\][\s\S]*?\[\[GEORISK_ATT_CTX_END\]\]\s*/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!raw || /^请分析我上传的附件[。！!]?$/.test(raw)) {
+      const firstAtt = Array.isArray(attachments) && attachments[0];
+      const fn = String(firstAtt?.filename || "").trim();
+      if (fn) {
+        const stem = fn.replace(/\.[^.]{1,8}$/, "");
+        return (stem.length >= 2 ? stem : fn).slice(0, 20);
+      }
+      return "新对话";
+    }
+    let s = raw
+      .replace(/^(?:请问|麻烦你?|请你?|帮我|帮忙|给我|可以直接|直接|能否|试着)+/g, "")
+      .replace(/^(?:给我|帮我|直接|简要|简单|快速)?(?:做一个|做个|生成一份|生成一个|列出|查询|检索|基于|针对)/g, "")
+      .replace(/^[，,：:、\s]+/, "")
+      .trim();
+    if (s.length < 4) s = raw;
+    // Prefer cutting cleanly at first sentence/clause boundary if long
+    const maxLen = 20;
+    if (s.length > maxLen) {
+      const punctCut = s.slice(0, maxLen + 2).search(/[，,。！？；;：:]/);
+      if (punctCut >= 6 && punctCut <= maxLen) {
+        s = s.slice(0, punctCut);
+      } else {
+        let cut = s.slice(0, maxLen);
+        // Avoid slicing an ASCII token (like T/CAGHP or DZ_T_0261) mid-word
+        if (/[A-Za-z0-9/_-]$/.test(cut) && /^[A-Za-z0-9/_-]/.test(s.slice(maxLen))) {
+          const trimmed = cut.replace(/[A-Za-z0-9/_-]+$/, "").trim();
+          if (trimmed.length >= 5) cut = trimmed;
+        }
+        s = cut;
+      }
+    }
+    // Balance dangling opening quotes/brackets
+    if ((s.match(/《/g) || []).length > (s.match(/》/g) || []).length) s = s.replace(/《[^》]*$/, (m) => m.slice(1));
+    s = s.replace(/[，,。、：:；;！？!?\-_\s]+$/, "").trim();
+    return s || raw.slice(0, 18);
+  }
+
+  function sanitizeAiTitle(raw) {
+    let t = String(raw || "")
+      .replace(/[\r\n]+/g, " ")
+      .replace(/^["'“”‘’《》【】\[\]\s*#-]+/, "")
+      .replace(/["'“”‘’《》【】\[\]\s。，,！？!?.：:；;]+$/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (t.length > 26) t = t.slice(0, 26).replace(/[，,。、：:\s]+$/, "").trim();
+    return t;
+  }
+
+  async function generateAiSessionTitle({ userText = "", assistantText = "", attachments = [] }) {
+    const fallback = makeSmartFallbackTitle(userText, attachments);
+    const apiKey = String(process.env.DEEPSEEK_API_KEY || "").trim();
+    if (!apiKey) return { title: fallback, source: "fallback" };
+    const cleanUser = String(userText || "")
+      .replace(/^\[\[GEORISK_PROJECT:[^\]]+\]\]\s*/g, "")
+      .replace(/\[\[GEORISK_ATTS:\[[\s\S]*?\]\]\]\s*/g, "")
+      .replace(/\n?\[\[GEORISK_ATT_CTX_START\]\][\s\S]*?\[\[GEORISK_ATT_CTX_END\]\]\s*/g, "")
+      .trim()
+      .slice(0, 400);
+    const cleanAsst = String(assistantText || "")
+      .replace(/```georisk-ui[\s\S]*?```/gi, "[交互卡片]")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 500);
+    const attNames = Array.isArray(attachments) ? attachments.map((a) => a?.filename).filter(Boolean).slice(0, 3) : [];
+    if (!cleanUser && !cleanAsst && !attNames.length) return { title: fallback, source: "fallback" };
+
+    const baseUrl = String(process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").replace(/\/+$/, "");
+    const endpoint = baseUrl.endsWith("/v1") ? `${baseUrl}/chat/completions` : `${baseUrl}/chat/completions`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const resp = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: "deepseek-chat",
+          temperature: 0.2,
+          max_tokens: 32,
+          messages: [
+            {
+              role: "system",
+              content:
+                "你是专业地质灾害平台 GeoRisk 的对话标题提炼器。请根据用户提问与助手回复，提炼一个简洁、准确、易扫读的中文短标题（6～16字）。要求：1) 保留关键专有名词（如 T/CAGHP、DZ/T 0261、InSAR、秭归等）；2) 去掉“请/帮我/给我/如何”等冗余口语；3) 严禁引号、书名号外框或句末标点；4) 只输出标题本身，不要任何解释。",
+            },
+            {
+              role: "user",
+              content: [
+                attNames.length ? `附件：${attNames.join("、")}` : "",
+                cleanUser ? `用户提问：${cleanUser}` : "",
+                cleanAsst ? `助手回复摘要：${cleanAsst}` : "",
+              ].filter(Boolean).join("\n"),
+            },
+          ],
+        }),
+        signal: ctrl.signal,
+      });
+      if (!resp.ok) return { title: fallback, source: "fallback" };
+      const data = await resp.json();
+      const rawTitle = data?.choices?.[0]?.message?.content || "";
+      const title = sanitizeAiTitle(rawTitle);
+      if (title.length >= 2) return { title, source: "ai" };
+      return { title: fallback, source: "fallback" };
+    } catch {
+      return { title: fallback, source: "fallback" };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function readSessionMeta() {
     try {
       if (!fs.existsSync(sessionMetaPath)) return {};
@@ -1480,7 +1599,9 @@ export async function apply(ctx, config = {}) {
               all[sid] = {
                 ...prev,
                 owner: prev.owner || actor.name,
-                ...(typeof body.title === "string" ? { title: body.title.slice(0, 80) } : {}),
+                ...(typeof body.title === "string" ? { title: body.title.trim().slice(0, 80) } : {}),
+                ...(typeof body.titleLocked === "boolean" ? { titleLocked: body.titleLocked } : {}),
+                ...(typeof body.titleSource === "string" ? { titleSource: body.titleSource } : {}),
                 ...(typeof body.projectId === "string" ? { projectId: body.projectId } : {}),
                 ...(typeof body.dot === "string" ? { dot: body.dot } : {}),
                 ...(body.lastPanel !== undefined ? { lastPanel: body.lastPanel } : {}),
@@ -1490,6 +1611,67 @@ export async function apply(ctx, config = {}) {
               };
               writeSessionMeta(all);
               sendJson(res, 200, { ok: true, entry: all[sid] });
+              return;
+            }
+
+            const autoTitleMatch = sub.match(/^\/sessions\/([^/]+)\/auto-title$/);
+            if (autoTitleMatch && req.method === "POST") {
+              const sid = decodeURIComponent(autoTitleMatch[1]);
+              const all = readSessionMeta();
+              const prev = all[sid] || {};
+              if (prev.owner && prev.owner !== actor.name && actor.role !== "admin") {
+                sendJson(res, 403, { error: "forbidden", message: "无权修改其他成员的会话" });
+                return;
+              }
+              const body = await readBodyJson(req);
+              const force = Boolean(body.force);
+              if (prev.titleLocked && !force) {
+                sendJson(res, 200, { ok: true, skipped: "locked", title: prev.title || "", source: prev.titleSource || "user" });
+                return;
+              }
+              let userText = typeof body.userText === "string" ? body.userText : "";
+              let assistantText = typeof body.assistantText === "string" ? body.assistantText : "";
+              const attachments = Array.isArray(body.attachments) ? body.attachments : [];
+
+              // When regenerating title from sidebar on an existing session, inspect first turn from session events
+              if (!userText && !assistantText) {
+                try {
+                  const evRes = await ctx.sessionController.getEvents({ sessionId: sid, limit: 40 }, ac.signal);
+                  const evs = evRes?.events || evRes?.items || [];
+                  const pickText = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((b) => (typeof b === "string" ? b : (b?.type === "text" ? (b.text || "") : ""))).join("") : "");
+                  for (const ev of evs) {
+                    const ed = ev.data || ev;
+                    if (!userText && (ev.type === "user/message" || ev.type === "prompt/received" || (ev.type === "turn/start" && ed.content))) {
+                      if (ed.synthetic || ed.internal || ed.source === "system") continue;
+                      const t = pickText(ed.content || ed.message?.content || ed.text).trim();
+                      if (t && !/^Current runtime context\./i.test(t)) userText = t;
+                    } else if (!assistantText && ev.type === "assistant/message") {
+                      const t = pickText(ed.content || ed.message?.content).trim();
+                      if (t) assistantText = t;
+                    }
+                    if (userText && assistantText) break;
+                  }
+                } catch {}
+              }
+              if (!userText && !assistantText && prev.title) userText = prev.title;
+
+              const gen = await generateAiSessionTitle({ userText, assistantText, attachments });
+              const freshAll = readSessionMeta();
+              const freshPrev = freshAll[sid] || prev;
+              if (freshPrev.titleLocked && !force) {
+                sendJson(res, 200, { ok: true, skipped: "locked", title: freshPrev.title || "", source: freshPrev.titleSource || "user" });
+                return;
+              }
+              freshAll[sid] = {
+                ...freshPrev,
+                owner: freshPrev.owner || actor.name,
+                title: gen.title,
+                titleSource: gen.source,
+                titleLocked: false,
+                updatedAt: freshPrev.updatedAt || Date.now(),
+              };
+              writeSessionMeta(freshAll);
+              sendJson(res, 200, { ok: true, title: gen.title, source: gen.source, entry: freshAll[sid] });
               return;
             }
 
