@@ -137,14 +137,22 @@ def render_raster_to_overlay_png(
             ]
 
         img = Image.fromarray(rgba, mode="RGBA")
-        # Smooth bicubic upsample for coarse visualization rasters (keeps source GeoTIFF exact)
+        # Upsample coarse visualization rasters (keeps source GeoTIFF exact)
+        # Use NEAREST for discrete categorical susceptibility classes (crisp boundaries & 10x smaller WebP/PNG)
         if max(w, h) < 480:
             scale = min(4, max(2, 560 // max(w, h)))
-            img = img.resize((w * scale, h * scale), resample=Image.Resampling.BICUBIC)
-        img.save(out_png, optimize=True)
+            resampler = Image.Resampling.NEAREST if mode == "susceptibility" else Image.Resampling.BICUBIC
+            img = img.resize((w * scale, h * scale), resample=resampler)
+        if mode == "susceptibility":
+            img.convert("P", palette=Image.Palette.ADAPTIVE, colors=16).save(out_png, optimize=True)
+        else:
+            img.save(out_png, optimize=True)
         out_webp = out_png.with_suffix(".webp")
         try:
-            img.save(out_webp, format="WEBP", quality=86, method=4)
+            if mode == "susceptibility":
+                img.save(out_webp, format="WEBP", lossless=True, method=6)
+            else:
+                img.save(out_webp, format="WEBP", quality=82, method=4)
         except Exception:
             out_webp = None
         b = src.bounds
@@ -244,7 +252,7 @@ class RiskAssessmentWrapper:
                 class_tif, overlay_png, mode="susceptibility"
             )
             overlay_meta["web_url"] = (
-                f"/georisk/api/projects/{pdir.name}/overlay/susceptibility_class.png?v={overlay_meta['version']}"
+                f"/georisk/api/projects/{pdir.name}/overlay/susceptibility_class.webp?v={overlay_meta['version']}"
             )
             self.store.push_map_event(
                 pdir.name,
@@ -325,7 +333,7 @@ class RiskAssessmentWrapper:
             raise FileNotFoundError(f"未找到栅格文件：{raster_name}.tif")
         out_png = pdir / "outputs" / "overlays" / f"{raster_name}.png"
         meta = render_raster_to_overlay_png(src, out_png, mode=mode)
-        meta["web_url"] = f"/georisk/api/projects/{pdir.name}/overlay/{raster_name}.png?v={meta['version']}"
+        meta["web_url"] = f"/georisk/api/projects/{pdir.name}/overlay/{raster_name}.webp?v={meta['version']}"
         self.store.push_map_event(
             pdir.name,
             event_type="layer_published",

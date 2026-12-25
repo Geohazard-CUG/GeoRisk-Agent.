@@ -604,7 +604,7 @@ export async function apply(ctx, config = {}) {
     const now = Date.now();
     if (!bypassCache) {
       const hit = actorCache.get(key);
-      if (hit && now - hit.ts < 4000) return hit.actor;
+      if (hit && now - hit.ts < 15000) return hit.actor;
     }
     const { status, data } = await fetchLocalAuthEndpoint(req, "/auth/status");
     const actor =

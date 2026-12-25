@@ -309,16 +309,23 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         return FileResponse(
             target,
             media_type=mt,
-            headers={"Cache-Control": "private, max-age=3600"},
+            headers={"Cache-Control": "private, max-age=86400"},
         )
 
     @app.get("/api/projects/{project_id}/overlay/{layer_id}.png")
-    def get_overlay_png(project_id: str, layer_id: str) -> FileResponse:
-        _, png_path, _ = _ensure_overlay(project_id, layer_id)
+    def get_overlay_png(project_id: str, layer_id: str, request: Request) -> FileResponse:
+        _, png_path, webp_path = _ensure_overlay(project_id, layer_id)
+        accept = (request.headers.get("accept") or "").lower()
+        if "image/webp" in accept and webp_path and webp_path.is_file():
+            return FileResponse(
+                webp_path,
+                media_type="image/webp",
+                headers={"Cache-Control": "private, max-age=86400", "Vary": "Accept"},
+            )
         return FileResponse(
             png_path,
             media_type="image/png",
-            headers={"Cache-Control": "private, max-age=3600"},
+            headers={"Cache-Control": "private, max-age=86400", "Vary": "Accept"},
         )
 
     @app.get("/api/projects/{project_id}/overlay/{layer_id}")
