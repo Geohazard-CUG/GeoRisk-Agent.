@@ -243,6 +243,9 @@ class RiskAssessmentWrapper:
             overlay_meta = render_raster_to_overlay_png(
                 class_tif, overlay_png, mode="susceptibility"
             )
+            overlay_meta["web_url"] = (
+                f"/georisk/api/projects/{pdir.name}/overlay/susceptibility_class.png?v={overlay_meta['version']}"
+            )
             self.store.push_map_event(
                 pdir.name,
                 event_type="layer_published",
@@ -251,14 +254,46 @@ class RiskAssessmentWrapper:
                 message=f"区域易发性评价完成（{model_name}），已发布五级区划图层",
             )
 
-        # Extract concise key metrics for agent reporting
+        # Extract real spatial-CV & calibration metrics from evaluation_summary.json
         cal = result.get("calibration_summary") or {}
+        eval_json = output_root / "reports" / "evaluation_summary.json"
+        eval_model: dict[str, Any] = {}
+        if eval_json.is_file():
+            try:
+                eval_data = json.loads(eval_json.read_text(encoding="utf-8"))
+                models_list = eval_data.get("models") or []
+                if models_list:
+                    eval_model = models_list[0] or {}
+            except Exception:
+                eval_model = {}
+
+        cal_oof = cal.get("calibrated_oof_metrics") or cal.get("oof_metrics") or {}
         metrics_summary: dict[str, Any] = {
-            "oof_roc_auc": (cal.get("calibrated_oof_metrics") or cal.get("oof_metrics") or {}).get("roc_auc"),
-            "oof_pr_auc": (cal.get("calibrated_oof_metrics") or cal.get("oof_metrics") or {}).get("pr_auc"),
-            "oof_f1": (cal.get("calibrated_oof_metrics") or cal.get("oof_metrics") or {}).get("f1"),
-            "brier_score": (cal.get("calibrated_oof_metrics") or {}).get("brier_score"),
+            "oof_roc_auc": eval_model.get("roc_auc_mean") if eval_model.get("roc_auc_mean") is not None else cal_oof.get("roc_auc"),
+            "oof_roc_auc_std": eval_model.get("roc_auc_std"),
+            "oof_pr_auc": eval_model.get("average_precision_mean") if eval_model.get("average_precision_mean") is not None else cal_oof.get("pr_auc"),
+            "brier_score": eval_model.get("calibrated_brier_mean") if eval_model.get("calibrated_brier_mean") is not None else cal_oof.get("brier_score"),
+            "ece": eval_model.get("calibrated_ece_mean"),
+            "log_loss": eval_model.get("calibrated_log_loss_mean"),
+            "class_fractions": [
+                {
+                    "level": r.get("等级编号"),
+                    "label": r.get("易发性等级"),
+                    "pct": r.get("面积占比_显示") or f"{r.get('面积占比_pct', 0):.2f}%",
+                    "pixels": r.get("像元数"),
+                }
+                for r in (eval_model.get("class_rows") or [])
+            ],
         }
+
+        fig_dir = output_root / "figures"
+        figure_urls = []
+        if fig_dir.is_dir():
+            for fp in sorted(fig_dir.glob("*.png")):
+                figure_urls.append({
+                    "filename": fp.name,
+                    "web_url": f"/georisk/api/projects/{pdir.name}/figures/{fp.name}?v={int(fp.stat().st_mtime)}",
+                })
 
         return {
             "status": result.get("status", "success"),
@@ -267,6 +302,8 @@ class RiskAssessmentWrapper:
             "output_root": str(output_root),
             "metrics": metrics_summary,
             "overlay": overlay_meta,
+            "overlay_web_url": overlay_meta.get("web_url") if overlay_meta else None,
+            "figures": figure_urls,
             "outputs": result.get("outputs", {}),
         }
 
@@ -288,6 +325,7 @@ class RiskAssessmentWrapper:
             raise FileNotFoundError(f"未找到栅格文件：{raster_name}.tif")
         out_png = pdir / "outputs" / "overlays" / f"{raster_name}.png"
         meta = render_raster_to_overlay_png(src, out_png, mode=mode)
+        meta["web_url"] = f"/georisk/api/projects/{pdir.name}/overlay/{raster_name}.png?v={meta['version']}"
         self.store.push_map_event(
             pdir.name,
             event_type="layer_published",
