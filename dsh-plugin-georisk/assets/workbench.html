@@ -804,7 +804,19 @@ input:-webkit-autofill,textarea:-webkit-autofill{
   font:600 11px/1 var(--mono);color:var(--ink-3);background:var(--bg-soft);border:1px solid var(--border-soft);
   height:28px;padding:0 9px;border-radius:999px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;
 }
-.cost-pill:hover{border-color:var(--border-hi);color:var(--accent-ink);background:var(--accent-bg)}
+.cost-pill:hover,.cost-pill.open{border-color:var(--border-hi);color:var(--accent-ink);background:var(--accent-bg)}
+.cost-pop{
+  position:fixed;z-index:85;width:276px;padding:12px 14px;border-radius:13px;
+  background:var(--bg-elev);border:1px solid var(--border);box-shadow:var(--shadow-md);
+  display:none;font-size:12px;color:var(--ink-2);
+}
+.cost-pop.open{display:block}
+.cost-pop-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--border-soft)}
+.cost-pop-hd b{font-size:12.6px;color:var(--ink)}
+.cost-pop-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3.5px 0}
+.cost-pop-row span{color:var(--ink-3)}
+.cost-pop-row strong{font-family:var(--mono);font-size:11.8px;color:var(--ink);font-weight:650}
+.cost-pop-foot{margin-top:9px;padding-top:8px;border-top:1px solid var(--border-soft);display:flex;justify-content:flex-end}
 .pwd-rules{
   display:grid;grid-template-columns:1fr 1fr;gap:5px 10px;
   padding:10px 12px;border-radius:10px;background:var(--bg-soft);border:1px solid var(--border-soft);
@@ -946,6 +958,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     </div>
   </aside>
   <div class="rail-tip" id="railTip" role="tooltip" aria-hidden="true"></div>
+  <div class="cost-pop" id="sessionCostPop" role="dialog" aria-label="本会话费用明细"></div>
 
   <!-- User Popover Menu -->
   <div class="user-pop" id="userPop" role="menu">
@@ -3720,7 +3733,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
     const su = S.sessionId ? S.sessionUsage.get(S.sessionId) : null;
     if(su && su.totalTokens > 0){
       const hitPct = Math.round((su.cacheHitRate || 0) * 100);
-      html += `<button type="button" class="cost-pill" title="点击查看成本与用量详情" onclick="switchNav('cost')">¥${Number(su.costCny || 0).toFixed(3)} · ${hitPct}%缓存</button>`;
+      html += `<button type="button" class="cost-pill" id="btnSessionCostPill" title="查看本会话用量与费用明细">¥${Number(su.costCny || 0).toFixed(3)} · ${hitPct}%缓存</button>`;
     }
     if(S.reportInfo?.exists && S.panelTab !== "report"){
       html += `<button type="button" class="ghost-btn" onclick="openRightPanel('report')">评估报告</button>`;
@@ -3729,7 +3742,56 @@ input:-webkit-autofill,textarea:-webkit-autofill{
       html += `<button type="button" class="ghost-btn" onclick="openRightPanel('map')">地图</button>`;
     }
     acts.innerHTML = html;
+    const cp = document.getElementById("btnSessionCostPill");
+    if(cp){
+      cp.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleSessionCostPop(cp, su);
+      });
+    }
   }
+
+  const sessionCostPop = document.getElementById("sessionCostPop");
+  function closeSessionCostPop(){
+    sessionCostPop.classList.remove("open");
+    document.getElementById("btnSessionCostPill")?.classList.remove("open");
+  }
+  function toggleSessionCostPop(anchorEl, su){
+    if(sessionCostPop.classList.contains("open")){ closeSessionCostPop(); return; }
+    if(!su) return;
+    const hitPct = Math.round((su.cacheHitRate || 0) * 100);
+    const fmtTok = (n) => Number(n || 0).toLocaleString("zh-CN");
+    sessionCostPop.innerHTML = `
+      <div class="cost-pop-hd">
+        <b>本会话用量明细</b>
+        <span class="chip-tag ct-teal" style="font-size:10.5px">${escHtml(su.model || "DeepSeek")}</span>
+      </div>
+      <div class="cost-pop-row"><span>预估费用</span><strong style="color:var(--accent-ink);font-size:13px">¥${Number(su.costCny || 0).toFixed(4)}</strong></div>
+      <div class="cost-pop-row"><span>输入（未命中缓存）</span><strong>${fmtTok(su.inputTokens)} tok</strong></div>
+      <div class="cost-pop-row"><span>缓存命中</span><strong>${fmtTok(su.cacheReadTokens)} tok (${hitPct}%)</strong></div>
+      <div class="cost-pop-row"><span>模型输出</span><strong>${fmtTok(su.outputTokens)} tok</strong></div>
+      <div class="cost-pop-row"><span>总计 / 推理步数</span><strong>${fmtTok(su.totalTokens)} · ${su.steps || 0} 步</strong></div>
+      <div class="cost-pop-foot">
+        <button type="button" class="art-sess-btn" style="max-width:none;font-size:11.5px;color:var(--accent-ink)" id="btnGotoCostView">查看全部成本与预算 →</button>
+      </div>
+    `;
+    sessionCostPop.querySelector("#btnGotoCostView")?.addEventListener("click", () => {
+      closeSessionCostPop();
+      switchNav("cost");
+    });
+    const rect = anchorEl.getBoundingClientRect();
+    const popW = 276;
+    const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.right - popW));
+    sessionCostPop.style.left = `${Math.round(left)}px`;
+    sessionCostPop.style.top = `${Math.round(rect.bottom + 8)}px`;
+    sessionCostPop.classList.add("open");
+    anchorEl.classList.add("open");
+  }
+  document.addEventListener("click", (e) => {
+    if(sessionCostPop.classList.contains("open") && !sessionCostPop.contains(e.target) && e.target.id !== "btnSessionCostPill"){
+      closeSessionCostPop();
+    }
+  });
 
   function renderEmptyHome(){
     document.getElementById("chatTopbar").classList.add("clean");
@@ -4901,7 +4963,7 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 
   window.addEventListener("keydown", (e) => {
     if(e.key === "Escape"){
-      layerPop.classList.remove("open"); userPop.classList.remove("open");
+      layerPop.classList.remove("open"); userPop.classList.remove("open"); closeSessionCostPop();
       settingsModal.classList.remove("open"); uploadModal.classList.remove("open");
       projectModal.classList.remove("open"); adminUsersModal.classList.remove("open");
       changePwdModal.classList.remove("open"); resetUserPwdModal.classList.remove("open");
