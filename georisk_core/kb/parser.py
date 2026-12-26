@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import os
 import re
 import shutil
 import subprocess
@@ -15,10 +16,12 @@ from pypdf import PdfReader
 
 MAX_DOCUMENT_CHARS = 5_000_000
 DEFAULT_CHUNK_CHARS = 2_000
+DEFAULT_OCR_MAX_PAGES = int(os.environ.get("GEORISK_OCR_MAX_PAGES", "40") or "40")
 
 DIRECT_TEXT_EXTS = {".txt", ".md", ".markdown", ".csv", ".json", ".yml", ".yaml", ".html", ".htm"}
 LAYOUT_DOC_EXTS = {".pdf", ".docx"}
 LEGACY_OFFICE_EXTS = {".doc", ".ppt"}
+IMAGE_OCR_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp"}
 
 
 @dataclass
@@ -130,17 +133,119 @@ def _try_docling_http(path: Path, docling_url: str) -> ParseResult | None:
         return None
 
 
+_TESSERACT_LANG_CACHE: str | None = None
+
+
+def _detect_tesseract_lang() -> str | None:
+    global _TESSERACT_LANG_CACHE
+    if _TESSERACT_LANG_CACHE is not None:
+        return _TESSERACT_LANG_CACHE or None
+    tess = shutil.which("tesseract")
+    if not tess:
+        _TESSERACT_LANG_CACHE = ""
+        return None
+    try:
+        res = subprocess.run([tess, "--list-langs"], capture_output=True, text=True, timeout=10)
+        langs = {ln.strip() for ln in (res.stdout + "\n" + res.stderr).splitlines() if ln.strip()}
+        if "chi_sim" in langs and "eng" in langs:
+            _TESSERACT_LANG_CACHE = "chi_sim+eng"
+        elif "chi_sim" in langs:
+            _TESSERACT_LANG_CACHE = "chi_sim"
+        elif "eng" in langs:
+            _TESSERACT_LANG_CACHE = "eng"
+        else:
+            _TESSERACT_LANG_CACHE = "eng"
+        return _TESSERACT_LANG_CACHE
+    except Exception:
+        _TESSERACT_LANG_CACHE = "eng"
+        return "eng"
+
+
+def _ocr_image_file(img_path: Path) -> str:
+    tess = shutil.which("tesseract")
+    lang = _detect_tesseract_lang()
+    if not tess or not lang:
+        return ""
+    try:
+        res = subprocess.run(
+            [tess, str(img_path), "stdout", "-l", lang, "--psm", "6"],
+            capture_output=True,
+            text=True,
+            timeout=45,
+        )
+        if res.returncode != 0:
+            return ""
+        lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
+        return "\n".join(lines)
+    except Exception:
+        return ""
+
+
+def _ocr_pdf_pages(path: Path, page_nums: list[int]) -> dict[int, str]:
+    """Rasterize selected PDF pages with pdftoppm and run local Tesseract OCR."""
+    pdftoppm = shutil.which("pdftoppm")
+    tess = shutil.which("tesseract")
+    if not pdftoppm or not tess or not page_nums:
+        return {}
+    results: dict[int, str] = {}
+    capped = page_nums[: max(1, DEFAULT_OCR_MAX_PAGES)]
+    with tempfile.TemporaryDirectory(prefix="georisk_ocr_") as tmp:
+        tmp_dir = Path(tmp)
+        for pno in capped:
+            prefix = tmp_dir / f"p_{pno}"
+            try:
+                conv = subprocess.run(
+                    [pdftoppm, "-png", "-r", "200", "-f", str(pno), "-l", str(pno), str(path), str(prefix)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if conv.returncode != 0:
+                    continue
+                imgs = sorted(tmp_dir.glob(f"p_{pno}*.png"))
+                if not imgs:
+                    continue
+                txt = _ocr_image_file(imgs[0])
+                if txt:
+                    results[pno] = txt
+            except Exception:
+                continue
+    return results
+
+
 def _parse_pdf_local(path: Path) -> ParseResult:
     reader = PdfReader(str(path))
-    chunks: list[ParsedChunk] = []
-    total_chars = 0
-    truncated = False
-    chunk_idx = 0
+    total_pages = len(reader.pages)
+    page_texts: dict[int, str] = {}
+    sparse_pages: list[int] = []
+
     for page_num, page in enumerate(reader.pages, start=1):
         try:
             text = (page.extract_text() or "").strip()
         except Exception:
             text = ""
+        non_ws = len(re.sub(r"\s+", "", text))
+        if non_ws >= 25:
+            page_texts[page_num] = text
+        else:
+            if text:
+                page_texts[page_num] = text
+            sparse_pages.append(page_num)
+
+    ocr_used_pages = 0
+    if sparse_pages:
+        ocr_map = _ocr_pdf_pages(path, sparse_pages)
+        for pno, otxt in ocr_map.items():
+            if len(re.sub(r"\s+", "", otxt)) > len(re.sub(r"\s+", "", page_texts.get(pno, ""))):
+                page_texts[pno] = otxt
+                ocr_used_pages += 1
+
+    chunks: list[ParsedChunk] = []
+    total_chars = 0
+    truncated = False
+    chunk_idx = 0
+    for page_num in range(1, total_pages + 1):
+        text = (page_texts.get(page_num) or "").strip()
         if not text:
             continue
         remaining = MAX_DOCUMENT_CHARS - total_chars
@@ -161,22 +266,35 @@ def _parse_pdf_local(path: Path) -> ParseResult:
         )
         chunk_idx += 1
         total_chars += len(text)
+
     if not chunks:
+        has_ocr = bool(shutil.which("tesseract") and shutil.which("pdftoppm"))
         return ParseResult(
             status="failed",
             chunks=[],
-            page_count=len(reader.pages),
+            page_count=total_pages,
             total_chars=0,
-            error_msg="未提取到文本（可能是纯扫描件 PDF；请配置 GEORISK_DOCLING_URL 开启 OCR 解析）",
-            parser_used="pypdf",
+            error_msg=(
+                "未提取到可读文本（已尝试本机 OCR，可能图片过模糊或空白）"
+                if has_ocr
+                else "未提取到文本（纯扫描件 PDF；请安装 tesseract + poppler 或配置 GEORISK_DOCLING_URL）"
+            ),
+            parser_used="pypdf+tesseract_ocr" if has_ocr else "pypdf",
         )
+    parser_used = (
+        "tesseract_ocr"
+        if ocr_used_pages > 0 and ocr_used_pages == len(chunks)
+        else "pypdf+tesseract_ocr"
+        if ocr_used_pages > 0
+        else "pypdf"
+    )
     return ParseResult(
         status="ready",
         chunks=chunks,
-        page_count=len(reader.pages),
+        page_count=total_pages,
         total_chars=total_chars,
         truncated=truncated,
-        parser_used="pypdf",
+        parser_used=parser_used,
     )
 
 
@@ -292,6 +410,27 @@ def parse_document(path: Path, *, docling_url: str | None = None) -> ParseResult
                 return _parse_pdf_local(converted)
             finally:
                 shutil.rmtree(converted.parent, ignore_errors=True)
+
+        if ext in IMAGE_OCR_EXTS:
+            text = _ocr_image_file(path)
+            if text:
+                chunks = _split_paragraphs_into_chunks(text, max_chars=DEFAULT_CHUNK_CHARS, page_no=1)
+                return ParseResult(
+                    status="ready",
+                    chunks=chunks,
+                    page_count=1,
+                    total_chars=len(text),
+                    truncated=False,
+                    parser_used="tesseract_ocr",
+                )
+            return ParseResult(
+                status="filename_only",
+                chunks=[],
+                page_count=1,
+                total_chars=0,
+                error_msg="图片中未识别到有效文字",
+                parser_used="tesseract_ocr",
+            )
 
         return ParseResult(
             status="filename_only",

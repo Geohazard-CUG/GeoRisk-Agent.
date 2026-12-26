@@ -1,0 +1,11 @@
+.git
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.dsh/logs
+.dsh/sessions
+.dsh/storages
+data/projects/*/outputs/.susceptibility_run.backup_*
+node_modules
+.env

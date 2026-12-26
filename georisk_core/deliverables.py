@@ -487,6 +487,44 @@ class DeliverablesService:
                 revise_artifact_id=revise_artifact_id,
             )
         pdir = self.store.project_dir(project_id)
+        if source_key == "risk_brief_docx":
+            src = pdir / "outputs" / "susceptibility_run" / "reports" / "地质灾害风险简报.docx"
+            if not src.is_file():
+                raise FileNotFoundError("当前研究区尚未生成乡镇风险简报，请先调用 risk_generate_brief")
+            extra: dict[str, Path] = {}
+            payload_p = pdir / "outputs" / "susceptibility_run" / "reports" / "risk_brief_payload.json"
+            if payload_p.is_file():
+                extra["risk_brief_payload.json"] = payload_p
+            map_p = pdir / "outputs" / "susceptibility_run" / "reports" / "risk_brief_map.png"
+            if map_p.is_file():
+                extra["figures/risk_brief_map.png"] = map_p
+            eff_title = (title or f"区域地质灾害乡镇风险简报（{time.strftime('%m-%d %H:%M')}）").strip()
+            if revise_artifact_id:
+                return self.revise_artifact(
+                    project_id,
+                    revise_artifact_id,
+                    filename=src.name,
+                    source_path=src,
+                    title=title,
+                    description=description or None,
+                    note=note,
+                    created_by=created_by,
+                    session_id=session_id,
+                    extra_sources=extra,
+                )
+            return self.declare_artifact(
+                project_id,
+                title=eff_title,
+                kind="report",
+                filename=src.name,
+                source_path=src,
+                description=description or "按乡镇/行政单元统计的地质灾害风险简报（Word，支持一键导出 PDF）",
+                note=note,
+                created_by=created_by,
+                session_id=session_id,
+                session_title=session_title,
+                extra_sources=extra,
+            )
         if source_key == "insar_candidates":
             src = pdir / "outputs" / "insar_candidates.geojson"
             if not src.is_file():

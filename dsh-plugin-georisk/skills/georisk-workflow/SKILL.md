@@ -7,21 +7,27 @@ description: GeoRisk 地灾空间统计、区域风险评价、InSAR+光学滑�
 
 所有面积、坡度、岩性比例、AUC/F1 精度、形变速率、隐患点数量以及**一切表格/监测数据分析统计，必须调用 `mcp__georisk__*` 工具实算**，严禁估算、心算或捏造数字。
 
-## 1. 模块 2 · 多 GIS 联合空间统计
-- 先调用 `mcp__georisk__gis_list_layers` 了解项目已有图层。
-- 若用户提到“我刚才在地图上框选的区域”，先调用 `mcp__georisk__gis_joint_stats(use_saved_map_roi=True)`；若指定乡镇（如归州镇、茅坪镇），传 `admin_name`。
+## 1. 模块 2 · 多 GIS 联合空间统计（支持自定义图层组合与缓冲区）
+- 先调用 `mcp__georisk__gis_list_layers` 了解项目已有栅格与矢量图层（已支持上传 GeoTIFF、GeoJSON、Shapefile `.zip` 与 KML/KMZ）。
+- 若用户提到“我刚才在地图上框选的区域”，调用 `mcp__georisk__gis_joint_stats(use_saved_map_roi=True)`；若指定乡镇，传 `admin_name`。
+- 若用户提出自定义多图层叠加或条件统计需求，灵活传参：
+  - `raster_layers` / `vector_layers`：指定任意已上传的栅格或矢量图层；
+  - `conditions_json`：任意多栅格复合条件（如 `'[{"layer":"slope","op":">=","value":25},{"layer":"land_use","op":"in","value":[2,3]}]'`）；
+  - `cross_tab_layers`：任意两个分类栅格的交叉面积矩阵（如 `["land_use","lithology"]`）；
+  - `buffer_vector_layer` + `buffer_m`：对任意线/点/面矢量（如 `faults`/`roads`）做缓冲带面积与隐患密度统计。
 - 提醒用户右侧「GIS 空间地图」已自动高亮该区域。
 
-## 2. 模块 3 · 区域地质灾害风险评价与 Word 报告
-1. 调用 `mcp__georisk__risk_prepare_dataset` 检查因子就绪度。
-2. 调用 `mcp__georisk__risk_run_susceptibility` 执行 5×5 空间交叉验证与五级易发性区划（默认 `random_forest`），自动发布透明着色区划图层到地图面板。
-3. 向用户汇报核心验证指标（OOF ROC-AUC、PR-AUC、F1、样本量），并提示在右侧地图面板查看五级区划叠加效果。
-4. 用户需要报告时，调用 `mcp__georisk__risk_generate_report`，返回 `.docx` 文件路径并引导在右侧栏文档预览或地图栏下载。
+## 2. 模块 3 · 区域地质灾害风险评价、乡镇简报与 Word/PDF 报告
+1. **易发性建模**：先调用 `mcp__georisk__risk_prepare_dataset` 检查因子，再调用 `mcp__georisk__risk_run_susceptibility`（5×5 空间交叉验证 + Platt 校准 + 五级易发性区划）。
+2. **区域风险评价（Hazard × Vulnerability）**：当用户要求做“风险评价 / 暴雨工况风险 / 承灾体暴露 / 各乡镇风险排序”时，调用 `mcp__georisk__risk_run_assessment(scenario=...)`（支持 `normal` / `rain_20yr` / `rain_50yr` / `rain_100yr` / `earthquake`），自动发布五级风险区划图层（`overlay:risk_class`）并输出乡镇高风险人口与面积排序。
+3. **按乡镇风险简报**：调用 `mcp__georisk__risk_generate_brief(export_pdf=...)` 生成《地质灾害风险简报.docx》（含专题图与乡镇分级表）并自动入库成果。
+4. **综合评价报告与 PDF 导出**：调用 `mcp__georisk__risk_generate_report(...)`（支持传入 `outline_sections` 按用户指定章节提纲定制生成、自动附入风险叠加表与已确认 InSAR 清单、传入 `export_pdf=True` 同步导出 PDF）；也可对任意已有 Word 成果调用 `mcp__georisk__artifact_export_pdf`。
 
-## 3. 模块 4 · InSAR 形变 + 光学影像滑坡识别
+## 3. 模块 4 · InSAR 形变 + 光学影像滑坡识别与时序曲线联动
 1. 调用 `mcp__georisk__insar_detect_anomalies` 基于 LOS 形变速率 + 相干性 + 坡度掩膜聚类提取候选靶区，并同步叠加至地图。
 2. 调用 `mcp__georisk__landslide_vlm_screen` 生成光学+形变对比切片并完成初筛。若返回 `mode: "heuristic_fallback"`，必须如实说明当前未配置外部 VLM 视觉模型 Key、结果为物理启发式初筛。
-3. **人工复核红线**：所有遥感识别候选体必须经用户在右侧地图面板（或通过 `mcp__georisk__landslide_submit_review`）确认后，才纳入正式评估报告。
+3. **时序形变与降雨联动**：分析具体候选靶区（如 `INSAR-001`）演变趋势时，调用 `mcp__georisk__insar_get_timeseries(candidate_id=...)` 获取多期累计形变、同期降雨、加速比与变形阶段（`加速变形 / 匀速蠕滑 / 趋于稳定`），并用 `georisk-ui` `combo` 双轴柱折图直观展示（若 `is_synthetic: true` 须如实注明为示范区反演样例时序）。
+4. **人工复核红线**：所有遥感识别候选体必须经用户在右侧地图面板（或通过 `mcp__georisk__landslide_submit_review`）确认后，才纳入正式评估报告。
 
 ## 4. 模块 5 · 通用表格与监测数据实算分析（Python pandas / scipy）
 当用户上传 CSV / Excel(`.xlsx`) / GeoJSON / JSON 监测或隐患台账，或要求对研究区内置台账（`project:landslides`、`project:insar_candidates`、`project:townships`、`project:model_comparison`）做统计、对比、相关性、回归、分布或异常检测时：

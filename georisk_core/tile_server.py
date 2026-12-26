@@ -134,12 +134,16 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
+        import shutil as _shutil
+
         return {
             "status": "ok",
             "version": "0.1.0",
             "default_project": cfg.default_project,
             "projects": [p["project_id"] for p in store.list_projects()],
             "docling_enabled": bool(cfg.docling_url),
+            "ocr_enabled": bool(_shutil.which("tesseract") and _shutil.which("pdftoppm")),
+            "pdf_export_enabled": bool(_shutil.which("soffice") or _shutil.which("libreoffice")),
             "vlm_enabled": bool(cfg.vlm_api_key and cfg.vlm_base_url),
         }
 
@@ -207,6 +211,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         request: Request,
         category: str = Query(...),
         layer_id: str = Query(...),
+        filename: str = Query(default=""),
     ) -> dict[str, Any]:
         raw_bytes = await request.body()
         try:
@@ -215,6 +220,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
                 category=category,
                 layer_id=layer_id,
                 raw_bytes=raw_bytes,
+                filename=filename,
             )
             store.push_map_event(
                 project_id,
@@ -387,6 +393,13 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         if not cand_path.is_file():
             return {"type": "FeatureCollection", "features": []}
         return json.loads(cand_path.read_text(encoding="utf-8"))
+
+    @app.get("/api/projects/{project_id}/candidates/{candidate_id}/timeseries")
+    def get_candidate_timeseries(project_id: str, candidate_id: str) -> dict[str, Any]:
+        try:
+            return insar.get_candidate_timeseries(project_id, candidate_id=candidate_id)
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/projects/{project_id}/review")
     def post_review(project_id: str, body: ReviewPayload, request: Request) -> dict[str, Any]:
@@ -823,12 +836,24 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/artifacts/{artifact_id}/v{version}/download")
-    def download_project_artifact(project_id: str, artifact_id: str, version: int) -> FileResponse:
+    def download_project_artifact(
+        project_id: str,
+        artifact_id: str,
+        version: int,
+        format: str = Query(default=""),
+    ) -> FileResponse:
+        from .risk_wrapper.engine import convert_docx_to_pdf
+
         try:
             fp, dl_name, mt = deliverables.get_version_file(project_id, artifact_id, version)
+            if format.strip().lower() == "pdf" and fp.suffix.lower() == ".docx":
+                pdf_fp = convert_docx_to_pdf(fp)
+                return FileResponse(pdf_fp, filename=f"{Path(dl_name).stem}.pdf", media_type="application/pdf")
             return FileResponse(fp, filename=dl_name, media_type=mt)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/artifacts/{artifact_id}/v{version}/raw")
     def raw_project_artifact(project_id: str, artifact_id: str, version: int) -> FileResponse:
@@ -875,10 +900,18 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         }
 
     @app.get("/api/projects/{project_id}/report-download")
-    def report_download(project_id: str) -> FileResponse:
+    def report_download(project_id: str, format: str = Query(default="")) -> FileResponse:
+        from .risk_wrapper.engine import convert_docx_to_pdf
+
         report_docx = _find_latest_report(project_id)
         if report_docx is None:
             raise HTTPException(status_code=404, detail="尚未生成评估报告")
+        if format.strip().lower() == "pdf":
+            try:
+                pdf_fp = convert_docx_to_pdf(report_docx)
+                return FileResponse(pdf_fp, filename=f"{report_docx.stem}.pdf", media_type="application/pdf")
+            except RuntimeError as exc:
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
         return FileResponse(
             report_docx,
             filename=report_docx.name,

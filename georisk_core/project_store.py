@@ -26,12 +26,15 @@ RASTER_LAYER_SPECS: list[dict[str, str]] = [
     {"id": "insar_los_vel", "label": "InSAR LOS 形变速率", "group": "形变监测", "required_for": "insar_detect"},
     {"id": "insar_coherence", "label": "InSAR 相干系数", "group": "形变监测", "required_for": "insar_detect"},
     {"id": "optical_rgb", "label": "高分光学影像 RGB", "group": "光学解译", "required_for": "insar_detect"},
+    {"id": "vulnerability", "label": "承灾体易损性/人口暴露", "group": "风险评价", "required_for": "risk_assessment"},
 ]
 
 VECTOR_LAYER_SPECS: list[dict[str, str]] = [
     {"id": "landslides", "label": "历史滑坡隐患点", "group": "隐患编目", "required_for": "spatial_stats,susceptibility"},
     {"id": "faults", "label": "活动断裂带", "group": "构造矢量", "required_for": "spatial_stats"},
-    {"id": "townships", "label": "乡镇行政区界", "group": "行政区划", "required_for": "spatial_stats"},
+    {"id": "townships", "label": "乡镇行政区界", "group": "行政区划", "required_for": "spatial_stats,risk_assessment"},
+    {"id": "buildings", "label": "居民点/建筑承灾体", "group": "承灾体", "required_for": "risk_assessment"},
+    {"id": "roads", "label": "交通干线/道路", "group": "承灾体", "required_for": "risk_assessment"},
 ]
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{1,62}$")
@@ -305,10 +308,12 @@ class ProjectStore:
         category: str,
         layer_id: str,
         raw_bytes: bytes,
+        filename: str = "",
     ) -> dict[str, Any]:
         import rasterio
         from rasterio.warp import transform_bounds
         from .risk_wrapper.engine import render_raster_to_overlay_png
+        from .vector_io import parse_uploaded_vector
 
         pdir = self.project_dir(project_id)
         if not pdir.is_dir():
@@ -366,8 +371,8 @@ class ProjectStore:
             ov_path = pdir / "outputs" / "overlays" / f"{clean_id}.png"
             for ext in (".png", ".webp", ".json"):
                 (pdir / "outputs" / "overlays" / f"{clean_id}{ext}").unlink(missing_ok=True)
-            if bands == 1 and clean_id in {"elevation", "slope", "insar_los_vel", "susceptibility_class", "rainfall", "twi", "ndvi"}:
-                mode = "susceptibility" if "susceptibility" in clean_id else "insar" if "insar" in clean_id else "terrain"
+            if bands == 1 and clean_id in {"elevation", "slope", "insar_los_vel", "susceptibility_class", "risk_class", "rainfall", "twi", "ndvi", "vulnerability", "exposure", "population"}:
+                mode = "risk" if "risk" in clean_id else "susceptibility" if "susceptibility" in clean_id else "insar" if "insar" in clean_id else "terrain"
                 try:
                     render_raster_to_overlay_png(dest_path, ov_path, mode=mode)
                 except Exception:
@@ -386,14 +391,7 @@ class ProjectStore:
             }
 
         if category == "vector":
-            try:
-                parsed = json.loads(raw_bytes.decode("utf-8"))
-            except Exception as exc:
-                raise ValueError(f"无效的 GeoJSON 文件：{exc}") from exc
-            if not isinstance(parsed, dict) or parsed.get("type") not in {"FeatureCollection", "Feature"}:
-                raise ValueError("GeoJSON 必须是 FeatureCollection 或 Feature")
-            if parsed.get("type") == "Feature":
-                parsed = {"type": "FeatureCollection", "features": [parsed]}
+            parsed, vmeta = parse_uploaded_vector(raw_bytes, filename=filename)
             vdir = pdir / "vectors"
             vdir.mkdir(parents=True, exist_ok=True)
             dest_path = vdir / f"{clean_id}.geojson"
@@ -410,6 +408,9 @@ class ProjectStore:
                 "filename": dest_path.name,
                 "feature_count": len(parsed.get("features", [])),
                 "bounds": vbounds,
+                "source_format": vmeta.get("source_format"),
+                "source_crs": vmeta.get("source_crs"),
+                "reprojected_to_wgs84": vmeta.get("reprojected_to_wgs84"),
             }
 
         raise ValueError("category 必须为 raster 或 vector")

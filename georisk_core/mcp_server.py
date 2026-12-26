@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 try:
@@ -15,6 +16,7 @@ from .insar_detect import InSARLandslideEngine
 from .kb import KBService
 from .project_store import ProjectStore
 from .risk_wrapper import RiskAssessmentWrapper
+from .risk_wrapper.engine import convert_docx_to_pdf
 from .spatial_stats import SpatialStatsEngine
 
 _settings = GeoRiskSettings.from_env()
@@ -106,9 +108,22 @@ def gis_joint_stats(
     use_saved_map_roi: bool = False,
     slope_threshold_deg: float = 25.0,
     fault_buffer_m: float = 500.0,
+    raster_layers: list[str] | None = None,
+    vector_layers: list[str] | None = None,
+    conditions_json: str | None = None,
+    cross_tab_layers: list[str] | None = None,
+    buffer_vector_layer: str | None = None,
+    buffer_m: float = 500.0,
+    categorical_layers: list[str] | None = None,
 ) -> str:
-    """执行多 GIS 图层联合空间统计（坡度、高程、岩性、断层距离、InSAR 形变与历史滑坡点叠加），支持按行政区名、自定义 GeoJSON 或用户在 GIS 地图面板框选的 ROI 统计。"""
+    """执行多 GIS 图层联合空间统计，支持：
+    - 标准 6 因子（坡度/高程/岩性/断层距离/降雨/InSAR）+ 任意自定义已上传栅格（raster_layers）与矢量（vector_layers）叠加；
+    - 任意多栅格复合条件筛选（conditions_json，如 '[{"layer":"slope","op":">=","value":25},{"layer":"land_use","op":"in","value":[2,3]}]'）；
+    - 任意双分类栅格交叉面积矩阵（cross_tab_layers，如 ["land_use","lithology"]）；
+    - 任意矢量图层缓冲区分析（buffer_vector_layer 如 "faults"/"roads" + buffer_m）；
+    - 按行政区名、自定义 GeoJSON 或用户在 GIS 地图面板框选的 ROI 统计。"""
     roi_obj = json.loads(roi_geojson_str) if roi_geojson_str else None
+    cond_obj = json.loads(conditions_json) if conditions_json else None
     return _dump(
         _stats.joint_stats(
             project_id,
@@ -117,6 +132,13 @@ def gis_joint_stats(
             use_saved_map_roi=use_saved_map_roi,
             slope_threshold_deg=slope_threshold_deg,
             fault_buffer_m=fault_buffer_m,
+            raster_layers=raster_layers,
+            vector_layers=vector_layers,
+            conditions=cond_obj,
+            cross_tab_layers=cross_tab_layers,
+            buffer_vector_layer=buffer_vector_layer,
+            buffer_m=buffer_m,
+            categorical_layers=categorical_layers,
         )
     )
 
@@ -164,28 +186,119 @@ def risk_publish_map_layer(
 
 
 @mcp.tool()
-def risk_generate_report(
+def risk_run_assessment(
     project_id: str | None = None,
-    include_confirmed_insar: bool = True,
+    scenario: str = "rain_50yr",
+    rainfall_weight: float = 0.28,
+    insar_weight: float = 0.15,
+    auto_run_susceptibility: bool = True,
+) -> str:
+    """开展区域地质灾害综合风险评价（Risk = 危险性 Hazard × 承灾体易损性 Vulnerability）：
+    - scenario 可选：normal（常规工况）/ rain_20yr（20年一遇强降雨）/ rain_50yr（50年一遇暴雨，默认）/ rain_100yr（100年一遇极端暴雨）/ earthquake（地震动叠加）；
+    - 自动融合校准易发性、诱发工况降雨、InSAR 活动形变以及土地利用/乡镇人口/建筑道路承灾体暴露，输出五级风险区划栅格、乡镇暴露人口统计并推送地图叠加层 overlay:risk_class。"""
+    return _dump(
+        _risk.run_risk_assessment(
+            project_id,
+            scenario=scenario,
+            rainfall_weight=rainfall_weight,
+            insar_weight=insar_weight,
+            auto_run_susceptibility=auto_run_susceptibility,
+        )
+    )
+
+
+@mcp.tool()
+def risk_generate_brief(
+    project_id: str | None = None,
+    area_name: str | None = None,
     title: str | None = None,
+    export_pdf: bool = False,
     revise_artifact_id: str | None = None,
 ) -> str:
-    """基于区域易发性评价结果与模板自动生成 Word (.docx) 地灾评价报告，并自动建档为可预览/可追溯的成果版本（传入 revise_artifact_id 可在同一成果上追加新版本）。"""
+    """基于既有 risk_brief.py 内核一键生成按乡镇/行政单元统计的 Word《地质灾害风险简报.docx》（可附工况风险暴露表并可选同步导出 PDF），并自动建档为可预览/下载的成果版本。"""
     pid = _store.project_dir(project_id).name
-    res = _risk.generate_report(
-        pid, include_confirmed_insar=include_confirmed_insar
-    )
+    res = _risk.generate_risk_brief(pid, area_name=area_name, export_pdf=export_pdf)
     try:
-        art_res = _deliverables.declare_from_susceptibility_report(
+        art_res = _deliverables.declare_from_output_snapshot(
             pid,
+            source_key="risk_brief_docx",
             title=title,
-            note="包含已确认 InSAR 隐患清单的评价报告" if include_confirmed_insar else "区域易发性评价报告",
+            note="按乡镇统计的地质灾害风险简报（Word" + (" + PDF" if export_pdf else "") + "）",
             revise_artifact_id=revise_artifact_id,
         )
         res["artifact"] = art_res["artifact"]
     except Exception as exc:
         res["artifact_warning"] = str(exc)
     return _dump(res)
+
+
+@mcp.tool()
+def risk_generate_report(
+    project_id: str | None = None,
+    include_confirmed_insar: bool = True,
+    include_risk_assessment: bool = True,
+    outline_sections: list[str] | None = None,
+    custom_notes: str = "",
+    title: str | None = None,
+    export_pdf: bool = False,
+    revise_artifact_id: str | None = None,
+) -> str:
+    """基于区域易发性评价与风险叠加结果自动生成 Word (.docx) 评价报告并建档为可追溯成果版本：
+    - outline_sections：可选自定义章节提纲列表（如 ["研究区概况","易发性与精度验证","50年一遇暴雨风险与乡镇排序","InSAR复核隐患清单","防治对策建议"]），不传则使用标准专业模板；
+    - include_risk_assessment：自动附入已计算的危险性×易损性五级风险区划与乡镇暴露人口表；
+    - export_pdf：设为 True 时同步经 LibreOffice 导出可下载 PDF；
+    - revise_artifact_id：传入已有成果 ID 时在同一成果对象上追加新版本。"""
+    pid = _store.project_dir(project_id).name
+    res = _risk.generate_report(
+        pid,
+        include_confirmed_insar=include_confirmed_insar,
+        include_risk_assessment=include_risk_assessment,
+        outline_sections=outline_sections,
+        custom_notes=custom_notes,
+        title=title,
+        export_pdf=export_pdf,
+    )
+    try:
+        art_res = _deliverables.declare_from_susceptibility_report(
+            pid,
+            title=title,
+            note=(
+                "定制提纲评价报告" if outline_sections else
+                "包含风险叠加与已确认 InSAR 隐患清单的评价报告" if include_confirmed_insar else "区域风险评价报告"
+            ),
+            revise_artifact_id=revise_artifact_id,
+        )
+        res["artifact"] = art_res["artifact"]
+        if export_pdf and art_res.get("artifact"):
+            aid = art_res["artifact"]["artifact_id"]
+            ver = art_res["artifact"]["current_version"]
+            res["pdf_download_url"] = f"/georisk/api/projects/{pid}/artifacts/{aid}/v{ver}/download?format=pdf"
+    except Exception as exc:
+        res["artifact_warning"] = str(exc)
+    return _dump(res)
+
+
+@mcp.tool()
+def artifact_export_pdf(
+    artifact_id: str,
+    version: int | None = None,
+    project_id: str | None = None,
+) -> str:
+    """将指定 Word (.docx) 成果转换为 PDF 并返回可直接下载的 PDF 链接（基于本机 LibreOffice 无头转换并缓存）。"""
+    pid = _store.project_dir(project_id).name
+    fp, dl_name, _ = _deliverables.get_version_file(pid, artifact_id, version)
+    if fp.suffix.lower() != ".docx":
+        return _dump({"ok": False, "error": f"当前成果文件为 {fp.suffix}，仅支持将 .docx 成果转换为 PDF"})
+    pdf_path = convert_docx_to_pdf(fp)
+    ver_num = version or _deliverables.get_artifact(pid, artifact_id)["current_version"]
+    return _dump({
+        "ok": True,
+        "artifact_id": artifact_id,
+        "version": ver_num,
+        "pdf_filename": f"{Path(dl_name).stem}.pdf",
+        "size_bytes": pdf_path.stat().st_size,
+        "pdf_download_url": f"/georisk/api/projects/{pid}/artifacts/{artifact_id}/v{ver_num}/download?format=pdf",
+    })
 
 
 # ---------- M4: InSAR + Optical Landslide Identification & Human Review ----------
@@ -222,6 +335,15 @@ def landslide_vlm_screen(
             project_id, candidate_ids=candidate_ids, max_candidates=max_candidates
         )
     )
+
+
+@mcp.tool()
+def insar_get_timeseries(
+    candidate_id: str,
+    project_id: str | None = None,
+) -> str:
+    """获取指定 InSAR 滑坡候选靶区（如 INSAR-001）的多期累计形变与同期降雨时序曲线、加速比、变形阶段判别（加速变形/匀速蠕滑/趋于稳定）与降雨相关性，可直接用于绘制双 Y 轴柱折图与复核研判。"""
+    return _dump(_insar.get_candidate_timeseries(project_id, candidate_id=candidate_id))
 
 
 @mcp.tool()
