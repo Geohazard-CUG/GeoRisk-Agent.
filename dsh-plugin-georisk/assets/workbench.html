@@ -3602,15 +3602,20 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   }
 
   window.closeRightPanel = function(){
+    const hadPanel = Boolean(S.panelTab);
     S.panelTab = null; S.panelFull = false; S.activeArtifactId = null; S.activeArtifactVersion = null;
     syncSplitLayout();
-    if(S.nav === "chat") persistSessionMeta({ lastPanel: null });
+    if(hadPanel && S.nav === "chat" && S.sessionId){
+      const curMeta = S.sessionMeta[S.sessionId] || {};
+      const isForeign = Boolean(curMeta.owner && S.userName && curMeta.owner !== S.userName);
+      if(!isForeign && curMeta.lastPanel !== null) persistSessionMeta({ lastPanel: null });
+    }
     if(S.nav === "kb") renderKbTable();
     if(S.nav === "deliverables") renderDelivTable();
     syncUrl();
   };
 
-  async function openRightPanel(tabId, { docId = null, artifactId = null, version = null } = {}){
+  async function openRightPanel(tabId, { docId = null, artifactId = null, version = null, persist = true } = {}){
     if(docId) S.activeDocId = docId;
     if(artifactId){
       S.activeArtifactId = artifactId;
@@ -3651,12 +3656,20 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     mapSlot.classList.toggle("hidden", tabId !== "map");
 
     syncSplitLayout();
-    if(S.nav === "chat"){
-      persistSessionMeta({
-        lastPanel: tabId,
-        ...(S.activeDocId ? { lastDocId: S.activeDocId } : {}),
-        ...(S.activeArtifactId ? { lastArtifactId: S.activeArtifactId } : {}),
-      });
+    if(persist && S.nav === "chat" && S.sessionId){
+      const curMeta = S.sessionMeta[S.sessionId] || {};
+      const isForeign = Boolean(curMeta.owner && S.userName && curMeta.owner !== S.userName);
+      if(!isForeign){
+        const nextPatch = {
+          lastPanel: tabId,
+          ...(S.activeDocId ? { lastDocId: S.activeDocId } : {}),
+          ...(S.activeArtifactId ? { lastArtifactId: S.activeArtifactId } : {}),
+        };
+        const changed = curMeta.lastPanel !== nextPatch.lastPanel
+          || (nextPatch.lastDocId !== undefined && curMeta.lastDocId !== nextPatch.lastDocId)
+          || (nextPatch.lastArtifactId !== undefined && curMeta.lastArtifactId !== nextPatch.lastArtifactId);
+        if(changed) persistSessionMeta(nextPatch);
+      }
     }
     if(S.nav === "kb") renderKbTable();
     if(S.nav === "deliverables") renderDelivTable();
@@ -4860,27 +4873,56 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   });
 
   S.sessionScope = "mine";
+  S.rawSessionsAll = null;
+  S.sessionMetaAll = {};
+  S.adminSessionsWarmed = false;
+  S.sessionsFetchSeq = 0;
+  S.sessionsLastFetchedAt = 0;
+
+  function applySessionScopeView(){
+    const raw = Array.isArray(S.rawSessionsAll) ? S.rawSessionsAll : [];
+    const allMeta = S.sessionMetaAll || {};
+    const scope = S.userRole === "admin" && S.sessionScope === "all" ? "all" : "mine";
+    const filtered = raw.filter(item => {
+      const sid = item.sessionId || item.id;
+      if(!sid) return false;
+      const m = allMeta[sid] || {};
+      if(m.hidden) return false;
+      if(scope !== "all"){
+        if(m.owner){
+          if(S.userName && m.owner !== S.userName) return false;
+        } else if(S.userRole !== "admin"){
+          return false;
+        }
+      }
+      return Boolean(m.title || item.title || item.preview);
+    }).sort((a, b) => {
+      const ta = (allMeta[a.sessionId || a.id]?.updatedAt) || new Date(a.updatedAt || a.createdAt || 0).getTime();
+      const tb = (allMeta[b.sessionId || b.id]?.updatedAt) || new Date(b.updatedAt || b.createdAt || 0).getTime();
+      return tb - ta;
+    });
+    S.sessionMeta = allMeta;
+    S.sessions = filtered;
+    renderThreadList();
+  }
 
   /* ---------- Multi-Session Management & Real DSH Chat ---------- */
   async function refreshSessions(){
+    const reqSeq = ++S.sessionsFetchSeq;
     try{
-      const r = await fetch(`${DSH}/sessions?scope=${encodeURIComponent(S.sessionScope)}`);
-      if(!r.ok) return;
+      // For admins, always fetch scope=all once so switching between 「我的」 and 「全部成员」 is 0ms instant in memory
+      const fetchScope = S.userRole === "admin" ? "all" : "mine";
+      const r = await fetch(`${DSH}/sessions?scope=${encodeURIComponent(fetchScope)}`);
+      if(!r.ok || reqSeq !== S.sessionsFetchSeq) return;
       const d = await r.json();
-      S.sessionMeta = d.meta || {};
-      const raw = d.sessions || d.items || (Array.isArray(d) ? d : []);
-      S.sessions = raw.filter(item => {
-        const sid = item.sessionId || item.id;
-        if(!sid || (S.sessionMeta[sid] && S.sessionMeta[sid].hidden)) return false;
-        // Show only named/real user sessions so legacy untitled system/QA stubs don't clutter the sidebar
-        const m = S.sessionMeta[sid] || {};
-        return Boolean(m.title || item.title || item.preview);
-      }).sort((a, b) => {
-        const ta = (S.sessionMeta[a.sessionId || a.id]?.updatedAt) || new Date(a.updatedAt || a.createdAt || 0).getTime();
-        const tb = (S.sessionMeta[b.sessionId || b.id]?.updatedAt) || new Date(b.updatedAt || b.createdAt || 0).getTime();
-        return tb - ta;
-      });
-      renderThreadList();
+      if(reqSeq !== S.sessionsFetchSeq) return;
+      if(d.actor?.name && !S.userName) S.userName = d.actor.name;
+      if(d.actor?.role === "admin") S.userRole = "admin";
+      S.sessionMetaAll = { ...S.sessionMetaAll, ...(d.meta || {}) };
+      S.rawSessionsAll = d.sessions || d.items || (Array.isArray(d) ? d : []);
+      S.sessionsLastFetchedAt = Date.now();
+      if(fetchScope === "all") S.adminSessionsWarmed = true;
+      applySessionScopeView();
       // Silently pre-warm top recent sessions so switching threads is 0ms instant
       setTimeout(() => {
         for(const item of S.sessions.slice(0, 6)){
@@ -4891,9 +4933,17 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }catch{}
   }
   document.querySelectorAll("#histScopeBar [data-scope]").forEach(btn => btn.addEventListener("click", () => {
-    S.sessionScope = btn.dataset.scope;
+    const nextScope = btn.dataset.scope;
+    if(nextScope === S.sessionScope) return;
+    S.sessionScope = nextScope;
     document.querySelectorAll("#histScopeBar [data-scope]").forEach(x => x.classList.toggle("active", x === btn));
-    refreshSessions();
+    if(S.adminSessionsWarmed && Array.isArray(S.rawSessionsAll)){
+      // 0ms instant switch from local admin cache, then quietly sync in background if stale
+      applySessionScopeView();
+      if(Date.now() - S.sessionsLastFetchedAt > 4000) refreshSessions();
+    } else {
+      refreshSessions();
+    }
   }));
 
   S.sessionCache = new Map();
@@ -5171,14 +5221,23 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     inp.addEventListener("blur", () => finish(true));
   }
 
-  async function persistSessionMeta(patch){
+  async function persistSessionMeta(patch, { touch = false } = {}){
     if(!S.sessionId) return;
     const prev = S.sessionMeta[S.sessionId] || {};
-    S.sessionMeta[S.sessionId] = { ...prev, ...patch, updatedAt: Date.now() };
-    renderThreadList();
+    const nextEntry = {
+      ...prev,
+      ...patch,
+      updatedAt: (touch || !prev.updatedAt) ? Date.now() : prev.updatedAt,
+    };
+    S.sessionMeta[S.sessionId] = nextEntry;
+    S.sessionMetaAll[S.sessionId] = nextEntry;
+    if(touch || "title" in patch || "hidden" in patch){
+      if(Array.isArray(S.rawSessionsAll)) applySessionScopeView();
+      else renderThreadList();
+    }
     fetch(`${DSH}/session-meta`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId: S.sessionId, projectId: S.projectId, ...patch }),
+      body: JSON.stringify({ sessionId: S.sessionId, projectId: S.projectId, ...patch, ...(touch ? { touch: true } : {}) }),
     }).catch(() => {});
   }
 
@@ -5491,6 +5550,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         docId: routeDocId || m.lastDocId || null,
         artifactId: routeArtifactId || m.lastArtifactId || null,
         version: routeVersion || null,
+        persist: false,
       });
     } else if(S.panelTab){ S.panelTab = null; S.panelFull = false; syncSplitLayout(); syncUrl({ replace: true }); }
   }
@@ -6208,7 +6268,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     S.sessionId = d.sessionId;
     const cleanTitle = makeSmartTitle(firstTitle, firstAttachments);
     setChatTitleDisplay(cleanTitle);
-    await persistSessionMeta({ title: cleanTitle, titleSource: "fallback", titleLocked: false, projectId: S.projectId });
+    await persistSessionMeta({ title: cleanTitle, titleSource: "fallback", titleLocked: false, projectId: S.projectId }, { touch: true });
     syncUrl();
     ensureSse(S.sessionId);
     refreshSessions();
@@ -6234,6 +6294,11 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     setBusy(true);
     try{
       const sid = await ensureSession(clean, atts);
+      const prevM = S.sessionMeta[sid] || {};
+      const bumped = { ...prevM, updatedAt: Date.now() };
+      S.sessionMeta[sid] = bumped;
+      S.sessionMetaAll[sid] = bumped;
+      if(Array.isArray(S.rawSessionsAll)) applySessionScopeView();
       renderChatHeaderActions();
       const r = await fetch(`${DSH}/sessions/${encodeURIComponent(sid)}/prompt`, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -6358,6 +6423,11 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         document.getElementById("btnOpenAdminUsers").classList.toggle("hidden", !isAdmin);
         document.getElementById("btnOpenSettings").classList.toggle("hidden", !isAdmin);
         document.getElementById("histScopeBar").classList.toggle("hidden", !isAdmin);
+        if(isAdmin && !S.adminSessionsWarmed){
+          refreshSessions();
+        } else if(Array.isArray(S.rawSessionsAll)){
+          applySessionScopeView();
+        }
       }
       if(modRes?.ok){
         const d = await modRes.json();

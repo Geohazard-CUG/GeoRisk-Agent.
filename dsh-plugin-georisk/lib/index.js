@@ -1198,6 +1198,27 @@ export async function apply(ctx, config = {}) {
     }
   }
 
+  let sessionListCache = { ts: 0, list: null, inflight: null };
+  function invalidateSessionListCache() {
+    sessionListCache = { ts: 0, list: null, inflight: null };
+  }
+  async function listSessionsCached(signal) {
+    const now = Date.now();
+    if (sessionListCache.list && now - sessionListCache.ts < 5000) {
+      return sessionListCache.list;
+    }
+    if (sessionListCache.inflight) return sessionListCache.inflight;
+    const p = ctx.sessionController.list({}, signal).then((res) => {
+      sessionListCache = { ts: Date.now(), list: res, inflight: null };
+      return res;
+    }).catch((err) => {
+      sessionListCache.inflight = null;
+      throw err;
+    });
+    sessionListCache.inflight = p;
+    return p;
+  }
+
   // 1. Register clean SPA entry routes for the GeoRisk-Agent Spatial Workbench
   //    (dsh-auth-gate wraps webServer.register, so every route stays 100% password-gated
   //     and supports deep-link ?next=... return after sign-in!)
@@ -1596,6 +1617,7 @@ export async function apply(ctx, config = {}) {
                 sendJson(res, 403, { error: "forbidden", message: "无权修改其他成员的会话" });
                 return;
               }
+              const shouldTouch = body.touch === true || !prev.updatedAt;
               all[sid] = {
                 ...prev,
                 owner: prev.owner || actor.name,
@@ -1606,10 +1628,12 @@ export async function apply(ctx, config = {}) {
                 ...(typeof body.dot === "string" ? { dot: body.dot } : {}),
                 ...(body.lastPanel !== undefined ? { lastPanel: body.lastPanel } : {}),
                 ...(body.lastDocId !== undefined ? { lastDocId: body.lastDocId } : {}),
+                ...(body.lastArtifactId !== undefined ? { lastArtifactId: body.lastArtifactId } : {}),
                 ...(typeof body.hidden === "boolean" ? { hidden: body.hidden } : {}),
-                updatedAt: Date.now(),
+                updatedAt: shouldTouch ? Date.now() : prev.updatedAt,
               };
               writeSessionMeta(all);
+              if (shouldTouch || typeof body.hidden === "boolean") invalidateSessionListCache();
               sendJson(res, 200, { ok: true, entry: all[sid] });
               return;
             }
@@ -1677,7 +1701,7 @@ export async function apply(ctx, config = {}) {
 
             if (sub === "/sessions" && req.method === "GET") {
               const scope = parsed.searchParams.get("scope") === "all" && actor.role === "admin" ? "all" : "mine";
-              const list = await ctx.sessionController.list({}, ac.signal);
+              const list = await listSessionsCached(ac.signal);
               const allMeta = readSessionMeta();
               const rawItems = list.sessions || list.items || [];
               const filtered = rawItems.filter((item) => {
@@ -1771,6 +1795,7 @@ export async function apply(ctx, config = {}) {
                   updatedAt: Date.now(),
                 };
                 writeSessionMeta(all);
+                invalidateSessionListCache();
               }
               sendJson(res, 200, created);
               return;
@@ -1894,6 +1919,15 @@ export async function apply(ctx, config = {}) {
                 },
                 ac.signal
               );
+              const freshMeta = readSessionMeta();
+              freshMeta[sessionId] = {
+                ...(freshMeta[sessionId] || {}),
+                owner: freshMeta[sessionId]?.owner || actor.name,
+                ...(projectId ? { projectId } : {}),
+                updatedAt: Date.now(),
+              };
+              writeSessionMeta(freshMeta);
+              invalidateSessionListCache();
               sendJson(res, 200, { ...receipt, requestId: reqId });
               return;
             }
