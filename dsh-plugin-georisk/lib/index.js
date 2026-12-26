@@ -1872,6 +1872,8 @@ export async function apply(ctx, config = {}) {
                     } else {
                       ctxLines.push(`  说明：这是视频文件（未能提取关键帧）。`);
                     }
+                  } else if (a.local_path && /\.(csv|tsv|xlsx|xls|geojson|json)$/i.test(String(a.filename || a.local_path))) {
+                    ctxLines.push(`  说明：这是结构化数据文件，严禁凭文本摘录心算统计！请先调用 mcp__georisk__data_profile(file_path="${a.local_path}") 查看完整字段与统计概览，再使用 mcp__georisk__data_analyze 完成聚合、时序/双轴、相关性、回归、分布或异常检测实算。`);
                   } else if (a.extracted_text) {
                     ctxLines.push(`  文档内容摘录：\n${String(a.extracted_text).slice(0, 8000)}`);
                   }

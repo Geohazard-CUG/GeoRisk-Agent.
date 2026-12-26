@@ -9,7 +9,7 @@
 <script defer src="/georisk/vendor/marked.min.js"></script>
 <script defer src="/georisk/vendor/katex/katex.min.js"></script>
 <script defer src="/georisk/vendor/katex/auto-render.min.js"></script>
-<script defer src="/georisk/vendor/georisk-iui.js?v=2"></script>
+<script defer src="/georisk/vendor/georisk-iui.js?v=4"></script>
 <script>
 (function(){
   try{
@@ -1347,24 +1347,136 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
 .iui-act-btn.is-confirm:hover{border-color:var(--accent);background:var(--accent-bg);color:var(--accent-ink)}
 .iui-act-btn.is-reject:hover{border-color:rgba(225,29,72,.35);background:var(--rose-bg);color:var(--rose)}
 
-/* Interactive Table & Actions */
-.iui-tbl-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:11.4px;color:var(--ink-3)}
+/* Analysis Chart Toolbars, Legends, Crosshairs, Zoom, Heatmap, Scatter, Boxplot */
+.iui-chart-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:7px;font-size:11.6px;color:var(--ink-3)}
+.iui-chart-tools{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+.iui-tool-btn{
+  appearance:none;border:1px solid var(--border);background:var(--bg-elev);color:var(--ink-3);
+  height:23px;padding:0 8px;border-radius:6px;font:580 10.8px var(--sans);cursor:pointer;transition:all .13s;
+}
+.iui-tool-btn:hover,.iui-tool-btn.is-on{border-color:var(--border-hi);color:var(--accent-ink);background:var(--accent-bg)}
+.iui-tool-btn.is-accent{border-color:var(--accent);background:var(--accent-bg);color:var(--accent-ink);font-weight:640}
+html[data-theme="dark"] .iui-tool-btn{background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.11);color:var(--ink-2)}
+html[data-theme="dark"] .iui-tool-btn:hover,html[data-theme="dark"] .iui-tool-btn.is-on{background:var(--accent-bg);border-color:var(--border-hi);color:var(--accent-ink)}
+.iui-sub-hd{font-size:12.4px;font-weight:680;color:var(--ink);margin-bottom:-4px}
+.iui-sub-hd.has-div{padding-top:12px;margin-top:4px;border-top:1px solid var(--border-soft)}
+.iui-legend-pills{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px}
+.iui-leg-pill{
+  appearance:none;border:1px solid var(--border-soft);background:var(--bg-soft);color:var(--ink-2);
+  height:24px;padding:0 8px;border-radius:999px;font:560 11px var(--sans);cursor:pointer;
+  display:inline-flex;align-items:center;gap:5px;transition:all .13s;
+}
+html[data-theme="dark"] .iui-leg-pill{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.11);color:var(--ink-2)}
+.iui-leg-pill:hover{border-color:var(--border-hi);color:var(--ink)}
+.iui-leg-pill.is-off{opacity:.4;text-decoration:line-through}
+.iui-leg-pill i{width:8px;height:3px;border-radius:2px;display:inline-block}
+.iui-leg-pill i.is-bar{width:8px;height:8px;border-radius:2px;opacity:.75}
+.iui-leg-pill small{font-size:9.6px;color:var(--ink-4);margin-left:1px}
+.iui-rd-item{display:inline-flex;align-items:center;gap:4px;margin-left:8px;font-size:11.5px;color:var(--ink-2)}
+.iui-rd-item i{width:7px;height:7px;border-radius:2px;display:inline-block}
+.iui-rd-item strong{font-variant-numeric:tabular-nums;color:var(--ink)}
+.iui-zoom-bar{
+  margin-top:8px;padding:7px 10px;border-radius:9px;background:var(--bg-soft);border:1px solid var(--border-soft);
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+}
+.iui-zoom-lbl{font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.iui-zoom-lbl b{color:var(--ink-2);font-weight:620}
+.iui-zoom-sliders{display:flex;align-items:center;gap:8px;flex:1;min-width:160px;max-width:260px}
+.iui-zoom-rng{flex:1;accent-color:var(--accent);height:4px;cursor:pointer}
+.iui-svg-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.iui-hm-svg{width:100%;height:auto;display:block;margin:0 auto}
+.iui-hm-lbl{font:600 10.2px var(--sans);fill:var(--ink-3);transition:fill .12s}
+.iui-hm-lbl.is-hi{fill:var(--accent-ink);font-weight:750}
+.iui-hm-cell{cursor:pointer}
+.iui-hm-cell rect{transition:stroke .12s,stroke-width .12s}
+.iui-hm-cell.is-hi rect{stroke:var(--ink);stroke-width:1.8}
+.iui-hm-val{font:680 10.2px var(--sans);font-variant-numeric:tabular-nums;pointer-events:none}
+.iui-hm-scale{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:7px;font:560 10.4px var(--sans);color:var(--ink-3);font-variant-numeric:tabular-nums}
+.iui-hm-bar{width:110px;height:6px;border-radius:99px;display:inline-block}
+.iui-hm-bar.is-div{background:linear-gradient(90deg,rgba(225,29,72,.82),rgba(148,163,184,.14),rgba(13,148,136,.82))}
+.iui-hm-bar.is-seq{background:linear-gradient(90deg,rgba(13,148,136,.12),rgba(13,148,136,.88))}
+.iui-sc-pt{cursor:pointer}
+.iui-sc-pt.is-hi .iui-sc-dot{r:6.2;stroke:var(--ink);stroke-width:2}
+.iui-box-grp{cursor:pointer}
+.iui-box-grp.is-hi .iui-box-rect{fill-opacity:.38;stroke-width:2.4}
+.iui-hist-bin{cursor:pointer}
+.iui-hist-bin.is-hi rect{fill-opacity:.96}
+
+/* Interactive Table (3.0 Filters, Numeric Bars, Live Summary Footer) & Actions */
+.iui-tbl-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:11.4px;color:var(--ink-3)}
+.iui-tbl-bar-l{display:flex;align-items:center;gap:8px;flex:1;min-width:150px}
 .iui-tbl-search{
-  height:28px;width:190px;max-width:60%;padding:0 9px;border-radius:8px;border:1px solid var(--border);
-  background:var(--bg-elev);font-size:12px;outline:none;
+  height:28px;width:180px;max-width:65%;padding:0 9px;border-radius:8px;border:1px solid var(--border);
+  background:var(--bg-elev);color:var(--ink);font-size:12px;outline:none;
 }
 .iui-tbl-search:focus{border-color:var(--accent)}
+.iui-tbl-chips{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.iui-chip-grp{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.iui-chip-lbl{font-size:10.8px;font-weight:620;color:var(--ink-3);margin-right:2px;flex-shrink:0}
+.iui-chip{
+  appearance:none;border:1px solid var(--border);background:var(--bg-elev);color:var(--ink-2);
+  height:23px;padding:0 9px;border-radius:999px;font:560 11px var(--sans);cursor:pointer;transition:all .13s;
+}
+.iui-chip:hover{border-color:var(--border-hi);color:var(--accent-ink)}
+.iui-chip.active{background:var(--accent-bg);border-color:var(--accent);color:var(--accent-ink);font-weight:650}
+.iui-num-bar{
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px;
+  padding:6px 8px;border-radius:9px;background:var(--bg-soft);border:1px solid var(--border-soft);
+}
+.iui-num-sel,.iui-num-val{
+  height:26px;padding:0 7px;border-radius:7px;border:1px solid var(--border);
+  background:var(--bg-elev);color:var(--ink);font:550 11.5px var(--sans);outline:none;
+}
+.iui-num-sel.is-op{width:58px}
+.iui-num-val{width:108px;font-variant-numeric:tabular-nums}
+.iui-num-val:focus,.iui-num-sel:focus{border-color:var(--accent)}
 .iui-tbl-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .iui-tbl{width:100%!important;display:table!important;border-collapse:collapse;margin:0!important;font-size:12.2px}
 .iui-tbl th{cursor:pointer;user-select:none;white-space:nowrap}
 .iui-tbl th:hover{color:var(--accent-ink)}
+.iui-tbl th.is-num,.iui-tbl td.is-num{text-align:right;font-variant-numeric:tabular-nums}
+.iui-tbl tfoot td{
+  border-top:1.5px solid var(--border);background:var(--bg-soft);font-weight:650;font-size:11.6px;color:var(--ink-2);padding:7px 10px;
+}
+.iui-tbl tfoot td small{font-weight:500;color:var(--ink-4);margin-right:2px}
+.iui-cell-bar{position:relative;display:inline-flex;align-items:center;justify-content:flex-end;min-width:58px;padding:1px 5px;border-radius:4px;overflow:hidden}
+.iui-cell-bar i{position:absolute;top:0;bottom:0;right:0;border-radius:3px;pointer-events:none}
+.iui-cell-bar i.is-pos{background:rgba(13,148,136,.13)}
+.iui-cell-bar i.is-neg{background:rgba(225,29,72,.13)}
+.iui-cell-bar span{position:relative;z-index:1}
+
+/* Cross-Filtering Interactive Dashboard */
+.iui-dash{display:flex;flex-direction:column;gap:12px}
+.iui-dash-bar{
+  background:var(--bg-soft);border:1px solid var(--border-soft);border-radius:11px;padding:10px 12px;
+  display:flex;flex-direction:column;gap:9px;
+}
+html[data-theme="dark"] .iui-dash-bar{background:rgba(16,19,27,.68)}
+.iui-dash-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.iui-dash-cnt{font-size:11.6px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.iui-dash-cnt b{color:var(--accent-ink);font-weight:720}
+.iui-dash-filters{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.iui-dash-flt{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:160px}
+.iui-dash-flt-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;font-size:11.2px;color:var(--ink-3)}
+.iui-dash-flt-hd strong{color:var(--accent-ink);font-variant-numeric:tabular-nums}
+.iui-dash-chips{display:flex;flex-wrap:wrap;gap:4px}
+.iui-dash-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.iui-dash-grid.is-single{grid-template-columns:1fr}
+.iui-dash-panel{
+  background:var(--bg-soft);border:1px solid var(--border-soft);border-radius:11px;padding:10px 12px;min-width:0;
+}
+html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
+.iui-dash-panel-hd{font-size:12px;font-weight:660;color:var(--ink);margin-bottom:8px}
+
 .iui-actions{display:flex;flex-wrap:wrap;gap:7px}
 .iui-empty{font-size:12px;color:var(--ink-4);text-align:center;padding:12px 0}
 
 @media(max-width:640px){
-  .iui-calc-grid,.iui-cmp-cols{grid-template-columns:1fr}
+  .iui-calc-grid,.iui-cmp-cols,.iui-dash-grid{grid-template-columns:1fr}
   .iui-metrics{grid-template-columns:1fr 1fr!important}
   .iui-donut-wrap{flex-direction:column;align-items:stretch}
+  .iui-zoom-bar{flex-direction:column;align-items:stretch}
+  .iui-zoom-sliders{max-width:none}
 }
 .msg-foot-actions{
   display:flex;align-items:center;gap:4px;margin-top:8px;opacity:.68;transition:opacity .15s;
@@ -2361,6 +2473,9 @@ html[data-theme="dark"] .iui-cand-card{background:rgba(16,19,27,.7)}
     artifact_revise: "修订成果版本",
     artifact_list: "查询已有成果",
     artifact_read: "读取成果原文",
+    data_list_sources: "发现可用数据源",
+    data_profile: "执行数据画像与质检",
+    data_analyze: "Python 数据统计与建模实算",
     media_analyze_attachment: "视觉多模态看图分析",
     skill: "加载地灾专业规范流程",
   };

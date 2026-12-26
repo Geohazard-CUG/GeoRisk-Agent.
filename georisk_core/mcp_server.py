@@ -9,6 +9,7 @@ except ImportError:
     from mcp.server.fastmcp import FastMCP as _MCPServer
 
 from .config import GeoRiskSettings
+from .data_analysis import DataAnalysisService
 from .deliverables import DeliverablesService
 from .insar_detect import InSARLandslideEngine
 from .kb import KBService
@@ -24,13 +25,15 @@ _stats = SpatialStatsEngine(_store)
 _risk = RiskAssessmentWrapper(_store)
 _insar = InSARLandslideEngine(_settings, _store)
 _deliverables = DeliverablesService(_store)
+_data_analysis = DataAnalysisService(_settings, _store)
 
 mcp = _MCPServer(
     "georisk",
     instructions=(
-        "GeoRisk-Agent 地灾风险评估专业工具集（M1 知识问答、M2 多 GIS 联合空间统计、"
-        "M3 区域风险评价与 Word 报告生成、M4 InSAR+光学滑坡识别与人工复核、以及对齐 Syfo Artifact 的对话成果声明与版本修订）。"
-        "所有面积、统计指标、模型精度、形变速率均必须调用工具实算，严禁估算或编造。"
+        "GeoRisk 地灾风险评估与数据分析专业工具集（M1 知识问答、M2 多 GIS 联合空间统计、"
+        "M3 区域风险评价与 Word 报告生成、M4 InSAR+光学滑坡识别与人工复核、通用表格/监测数据实算分析、以及对齐 Syfo Artifact 的对话成果声明与版本修订）。"
+        "所有面积、统计指标、模型精度、形变速率与表格数据分析均必须调用工具实算，严禁心算、估算或编造。"
+        "用户上传 CSV/Excel/GeoJSON/JSON 或分析项目属性表时，必须先用 data_profile 查看字段结构，再用 data_analyze 完成分组透视、时序/双轴、相关性矩阵、回归拟合、分布或异常值实算。"
         "查知识库时请按 kb_list → kb_ls → kb_search → kb_read 多轮查证，并附原文件名与页码。"
         "当用户要求产出分析文档、简报、排查方案、治理建议书、汇总表或正式报告时，调用 artifact_declare 声明为成果（v1）；"
         "当用户要求修改已有成果时，先用 artifact_list/artifact_read 定位原 artifact_id，再调用 artifact_revise 在同一成果对象上追加新版本（v2/v3）。"
@@ -472,6 +475,105 @@ def media_analyze_attachment(
         return _dump({"ok": True, "mode": "vlm", "model": vlm_model, "media": dim_info, "analysis": ans})
     except Exception as exc:
         return _dump({"ok": False, "mode": "vlm_error", "media": dim_info, "error": str(exc)})
+
+
+# ---------- M5: General Tabular & Monitoring Data Analysis (Python Real-Compute) ----------
+
+@mcp.tool()
+def data_list_sources(project_id: str | None = None) -> str:
+    """列出当前研究区可直接实算分析的数据源：包括内置项目台账（project:landslides / project:insar_candidates / project:townships / project:model_comparison）以及对话中上传的 CSV/Excel/GeoJSON 文件。"""
+    return _dump(_data_analysis.list_sources(project_id=project_id))
+
+
+@mcp.tool()
+def data_profile(
+    file_path: str,
+    sheet_name: str | None = None,
+    project_id: str | None = None,
+) -> str:
+    """对 CSV/TSV/Excel(xlsx)/GeoJSON/JSON 或项目数据集别名（如 project:landslides）执行完整数据画像：返回行列数、各字段类型（数值/时间/分类）、缺失率、分位数统计、高频分类、前 5 行示例与推荐分析视角。任何表格数据分析前必须先调用本工具。"""
+    try:
+        return _dump(_data_analysis.profile(file_path, sheet_name=sheet_name, project_id=project_id))
+    except Exception as exc:
+        return _dump({"ok": False, "error": str(exc)})
+
+
+@mcp.tool()
+def data_analyze(
+    file_path: str,
+    operation: str,
+    project_id: str | None = None,
+    sheet_name: str | None = None,
+    filters_json: str | None = None,
+    group_by: str | None = None,
+    metrics: str | None = None,
+    time_col: str | None = None,
+    value_cols: str | None = None,
+    secondary_cols: str | None = None,
+    freq: str | None = None,
+    agg: str = "mean",
+    rolling_window: int | None = None,
+    x_col: str | None = None,
+    y_col: str | None = None,
+    group_col: str | None = None,
+    degree: int = 1,
+    cols: str | None = None,
+    method: str = "pearson",
+    value_col: str | None = None,
+    bins: int = 12,
+    threshold: float | None = None,
+    id_col: str | None = None,
+    select_cols: str | None = None,
+    sort_by: str | None = None,
+    descending: bool = True,
+    limit: int = 100,
+    max_points: int = 120,
+) -> str:
+    """受控 Python（pandas/numpy/scipy）表格与监测数据实算工具，确保图表和统计零编造。
+    operation 支持：
+    - group_by：按 1~2 个列分组聚合（metrics 如 "slope_deg:mean,area_km2:sum"），双列分组自动返回透视多系列数据；
+    - timeseries：时间序列多曲线与双 Y 轴分析（value_cols 主轴 + secondary_cols 副轴如降雨量，支持 freq 重采样、rolling_window 滑动平均、趋势斜率与极值）；
+    - correlation：数值列 Pearson/Spearman 相关性矩阵与显著性 p 值（可直接画 heatmap）；
+    - regression：线性/二次回归拟合（x_col, y_col, 可选 group_col 分组），返回 R²/r/p 值、方程、散点与拟合线（可直接画 scatter）；
+    - distribution：直方图分箱统计，或传 group_col 输出分组箱线图四分位数（可直接画 boxplot）；
+    - anomalies：IQR / MAD / Z-score 异常值检测（可选 group_col 组内检测），返回边界与异常清单；
+    - query：结构化条件筛选、排序、切片与列汇总统计（filters_json 如 '[{"col":"slope_deg","op":">=","value":25}]'）。
+    """
+    try:
+        return _dump(
+            _data_analysis.analyze(
+                file_path,
+                operation,
+                project_id=project_id,
+                sheet_name=sheet_name,
+                filters_json=filters_json,
+                group_by=group_by,
+                metrics=metrics,
+                time_col=time_col,
+                value_cols=value_cols,
+                secondary_cols=secondary_cols,
+                freq=freq,
+                agg=agg,
+                rolling_window=rolling_window,
+                x_col=x_col,
+                y_col=y_col,
+                group_col=group_col,
+                degree=degree,
+                cols=cols,
+                method=method,
+                value_col=value_col,
+                bins=bins,
+                threshold=threshold,
+                id_col=id_col,
+                select_cols=select_cols,
+                sort_by=sort_by,
+                descending=descending,
+                limit=limit,
+                max_points=max_points,
+            )
+        )
+    except Exception as exc:
+        return _dump({"ok": False, "error": str(exc)})
 
 
 def main() -> None:

@@ -59,4 +59,44 @@ const p2 = IUI.preprocessMarkdown("正文\n```georisk-ui\n{not valid json\n```\n
 assert.equal(p2.slots.length, 0);
 assert.ok(p2.markdown.includes("正文") && p2.markdown.includes("后续"));
 
-console.log("ALL GEORISK-IUI TESTS PASSED (6/6)");
+// 7. Client-side OLS regression helper
+const ols = IUI.computeOls([
+  { x: 10, y: 21 },
+  { x: 20, y: 41 },
+  { x: 30, y: 61 },
+  { x: 40, y: 81 },
+]);
+assert.ok(ols && Math.abs(ols.slope - 2) < 1e-9 && Math.abs(ols.intercept - 1) < 1e-9 && Math.abs(ols.r2 - 1) < 1e-9);
+
+// 8. Aggregation helper (count/sum/mean/median/min/max)
+assert.equal(IUI.aggNumbers([10, 20, 30, 100], "count"), 4);
+assert.equal(IUI.aggNumbers([10, 20, 30, 100], "sum"), 160);
+assert.equal(IUI.aggNumbers([10, 20, 30, 100], "mean"), 40);
+assert.equal(IUI.aggNumbers([10, 20, 30, 100], "median"), 25);
+assert.equal(IUI.aggNumbers([10, 20, 30, 100], "min"), 10);
+assert.equal(IUI.aggNumbers([10, 20, 30, 100], "max"), 100);
+
+// 9. Dashboard streaming skeleton hint + new analysis chart specs parse cleanly
+const mdDashStream = '```georisk-ui\n{"type":"dashboard","rows":[{"township":"归州镇"';
+const pDash = IUI.preprocessMarkdown(mdDashStream, { streaming: true });
+assert.equal(pDash.slots.length, 1);
+assert.equal(pDash.slots[0].hint, "多维联动看板");
+
+const mdCharts = [
+  '```georisk-ui',
+  '{"type":"chart","chartType":"combo","title":"降雨与位移双轴","labels":["05-01","05-02"],"series":[{"name":"位移","data":[-2,-5]}],"secondarySeries":[{"name":"降雨","type":"bar","data":[12,85]}]}',
+  '```',
+  '```georisk-ui',
+  '{"type":"chart","chartType":"heatmap","title":"相关性矩阵","labels":["坡度","速率"],"matrix":[[1,-0.92],[-0.92,1]]}',
+  '```',
+  '```georisk-ui',
+  '{"type":"chart","chartType":"boxplot","title":"岩性形变分布","groups":[{"label":"泥岩","n":8,"min":-60,"q1":-50,"median":-42,"q3":-30,"max":-18,"mean":-41}]}',
+  '```',
+].join("\n");
+const pCharts = IUI.preprocessMarkdown(mdCharts, { streaming: false });
+assert.equal(pCharts.slots.length, 3);
+assert.equal(pCharts.slots[0].spec.chartType, "combo");
+assert.equal(pCharts.slots[1].spec.chartType, "heatmap");
+assert.equal(pCharts.slots[2].spec.chartType, "boxplot");
+
+console.log("ALL GEORISK-IUI TESTS PASSED (9/9)");
