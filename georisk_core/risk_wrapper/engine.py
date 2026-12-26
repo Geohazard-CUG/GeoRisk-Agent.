@@ -48,11 +48,11 @@ RISK_RGBA = {
 }
 
 RISK_SCENARIOS: dict[str, dict[str, Any]] = {
-    "normal": {"label": "常规工况（多年平均降雨）", "factor": 1.00, "desc": "基于多年平均降雨与常态地下水位条件"},
-    "rain_20yr": {"label": "20年一遇强降雨工况", "factor": 1.14, "desc": "对应日降雨强度显著抬升的较强诱发情景"},
-    "rain_50yr": {"label": "50年一遇暴雨工况", "factor": 1.28, "desc": "对应区域强暴雨诱发群发性滑坡的典型设防情景"},
-    "rain_100yr": {"label": "100年一遇极端暴雨工况", "factor": 1.42, "desc": "对应极端特大暴雨与库水位耦合的不利工况"},
-    "earthquake": {"label": "地震动叠加工况（VII–VIII度）", "factor": 1.32, "desc": "对应强震动加速度触发高陡斜坡失稳情景"},
+    "normal": {"label": "常规工况（多年平均降雨）", "factor": 0.80, "desc": "基于多年平均降雨与常态地下水位条件"},
+    "rain_20yr": {"label": "20年一遇强降雨工况", "factor": 0.94, "desc": "对应日降雨强度显著抬升的较强诱发情景"},
+    "rain_50yr": {"label": "50年一遇暴雨工况", "factor": 1.08, "desc": "对应区域强暴雨诱发群发性滑坡的典型设防情景"},
+    "rain_100yr": {"label": "100年一遇极端暴雨工况", "factor": 1.24, "desc": "对应极端特大暴雨与库水位耦合的不利工况"},
+    "earthquake": {"label": "地震动叠加工况（VII–VIII度）", "factor": 1.15, "desc": "对应强震动加速度触发高陡斜坡失稳情景"},
 }
 
 RISK_CLASS_LABELS = {
@@ -481,12 +481,15 @@ class RiskAssessmentWrapper:
         if not np.any(valid):
             raise ValueError("易发性栅格中无有效像元")
 
-        # Normalize susceptibility to [0, 1] if loaded from discrete 1..5 classes
+        # Normalize susceptibility to [0, 1] relative to regional p98 so calibrated low-base-rate probabilities
+        # preserve full spatial contrast while keeping scenario & exposure effects physically comparable
         s_max = float(np.nanmax(susc[valid]))
         if s_max > 1.05:
             susc = np.clip((susc - 1.0) / max(s_max - 1.0, 1.0), 0.0, 1.0)
         else:
-            susc = np.clip(susc, 0.0, 1.0)
+            s_p98 = float(np.nanpercentile(susc[valid], 98))
+            scale_ref = max(s_p98, 0.15)
+            susc = np.clip(susc / scale_ref, 0.0, 1.0)
 
         rdir = pdir / "rasters"
         hazard_sources = ["calibrated_susceptibility"]
@@ -587,8 +590,7 @@ class RiskAssessmentWrapper:
         risk_idx = np.where(valid, np.clip(hazard * (0.30 + 0.70 * vuln), 0.0, 1.0), np.nan)
         risk_cls = np.zeros((h, w), dtype=np.int16)
         r_valid = risk_idx[valid]
-        # Blend fixed engineering thresholds with quantile guard so map always shows meaningful gradation
-        bins = [0.16, 0.32, 0.48, 0.65]
+        bins = [0.15, 0.28, 0.42, 0.58]
         cls_vals = np.digitize(r_valid, bins) + 1
         risk_cls[valid] = cls_vals.astype(np.int16)
 
