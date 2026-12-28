@@ -449,7 +449,7 @@ def predict_susceptibility_raster(
     probabilities = np.concatenate(probabilities_for_stats)
     class_breaks = np.quantile(
         probabilities,
-        [0.15, 0.55, 0.80, 0.95],
+        [0.45, 0.70, 0.85, 0.95],
     )
     class_breaks_sorted = [
         float(value)

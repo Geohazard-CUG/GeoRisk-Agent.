@@ -289,6 +289,11 @@ def _load_or_compute_analytics(
     if analytics_path.is_file():
         loaded = _read_json(analytics_path)
         if loaded.get("status") == "success":
+            rfr_path = output_root / "reports" / "susceptibility_raster_fr.json"
+            if rfr_path.is_file():
+                fresh_rfr = _read_json(rfr_path)
+                if fresh_rfr.get("status") == "success" and fresh_rfr.get("rows"):
+                    loaded["susceptibility_raster_fr"] = fresh_rfr
             tmap = (loaded.get("thematic_map") or {}).get("figure_path")
             smap = (loaded.get("study_area_map") or {}).get("figure_path")
             if tmap and Path(tmap).is_file() and (not (data_dir and (data_dir / "elevation.tif").is_file()) or (smap and Path(smap).is_file())):

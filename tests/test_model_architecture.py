@@ -151,17 +151,17 @@ class ModelArchitectureTests(unittest.TestCase):
         self.assertEqual(counts[2], 400)
         self.assertEqual(counts[1], 150)
 
-    def test_default_quantile_uses_original_area_fractions(self):
+    def test_default_quantile_uses_threshold_area_fractions(self):
         scores = np.linspace(0.01, 0.99, 1000)
         classes, metadata = classify_scores(
             scores,
             method="quantile",
             fractions={
+                "very_low": 0.45,
+                "low": 0.25,
+                "moderate": 0.15,
+                "high": 0.10,
                 "very_high": 0.05,
-                "high": 0.15,
-                "moderate": 0.25,
-                "low": 0.40,
-                "very_low": 0.15,
             },
         )
         fractions = np.asarray(
@@ -173,8 +173,35 @@ class ModelArchitectureTests(unittest.TestCase):
         self.assertTrue(np.isclose(fractions.sum(), 1.0))
         np.testing.assert_allclose(
             fractions,
-            [0.15, 0.40, 0.25, 0.15, 0.05],
+            [0.45, 0.25, 0.15, 0.10, 0.05],
+            atol=0.005,
         )
+        self.assertEqual(len(metadata["thresholds"]), 4)
+
+    def test_quantile_ties_stay_in_lower_class_next_starts_strictly_greater(self):
+        # 400 values below 0.065, 100 identical values equal to 0.065 (spans 40%..50%),
+        # remaining 500 values strictly above 0.065 up to 0.99.
+        scores = np.concatenate([
+            np.linspace(0.001, 0.064, 400),
+            np.full(100, 0.065),
+            np.linspace(0.066, 0.99, 500),
+        ])
+        classes, metadata = classify_scores(
+            scores,
+            method="quantile",
+            fractions={
+                "very_low": 0.45,
+                "low": 0.25,
+                "moderate": 0.15,
+                "high": 0.10,
+                "very_high": 0.05,
+            },
+        )
+        # All 0.065 pixels must stay in class 1 (very_low); class 2 starts strictly > 0.065.
+        self.assertAlmostEqual(metadata["thresholds"][0], 0.065, places=3)
+        self.assertTrue(np.all(classes[scores == 0.065] == 1))
+        self.assertGreater(scores[classes == 2].min(), 0.065)
+        self.assertEqual(metadata["actual_counts"]["1"], 500)
 
     def test_adaptive_breaks_are_no_longer_supported(self):
         with self.assertRaises(ValueError):

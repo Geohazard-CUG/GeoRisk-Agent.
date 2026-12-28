@@ -48,15 +48,36 @@ def classify_scores(
         if fractions is None:
             raise ValueError("quantile 分类需要 class_fractions")
         class_counts = _quantile_class_counts(total, fractions)
-        order = np.argsort(-scores, kind="stable")
-        classes = np.empty(total, dtype=np.uint8)
-        start = 0
-        for class_value in (5, 4, 3, 2, 1):
-            count = class_counts[class_value]
-            end = start + count
-            classes[order[start:end]] = class_value
-            start = end
-        tie_policy = "stable row-major assignment for equal scores"
+        c1 = float(fractions["very_low"])
+        c2 = c1 + float(fractions["low"])
+        c3 = c2 + float(fractions["moderate"])
+        c4 = c3 + float(fractions["high"])
+        raw_thresholds = np.quantile(scores, [c1, c2, c3, c4])
+        thresholds = raw_thresholds
+        s_min = float(scores.min())
+        s_max = float(scores.max())
+        # Use clean 3-decimal probability cutoffs when strictly increasing and
+        # strictly inside (min, max) so boundary ties stay together in the lower
+        # class and actual area fractions naturally approximate target ratios
+        # (matching standard ArcGIS Reclassify & academic Table 6 conventions).
+        for decimals in (3, 4, 5):
+            cand = np.round(raw_thresholds, decimals)
+            if (
+                np.all(np.diff(cand) > 0)
+                and float(cand[0]) > s_min
+                and float(cand[-1]) < s_max
+            ):
+                thresholds = cand
+                break
+        classes = np.full(total, 5, dtype=np.uint8)
+        classes[scores <= thresholds[3]] = 4
+        classes[scores <= thresholds[2]] = 3
+        classes[scores <= thresholds[1]] = 2
+        classes[scores <= thresholds[0]] = 1
+        tie_policy = (
+            "probability-threshold cutoff: scores <= threshold remain in "
+            "the lower class; next class starts strictly at > threshold"
+        )
     elif method == "fixed":
         thresholds = np.asarray(fixed_boundaries, dtype=np.float64)
         if thresholds.size != 4 or not np.isfinite(thresholds).all():

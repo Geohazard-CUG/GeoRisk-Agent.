@@ -29,11 +29,11 @@ class ResultPolicyTests(unittest.TestCase):
         self.assertEqual(
             config.class_fractions,
             {
+                "very_low": 0.45,
+                "low": 0.25,
+                "moderate": 0.15,
+                "high": 0.10,
                 "very_high": 0.05,
-                "high": 0.15,
-                "moderate": 0.25,
-                "low": 0.40,
-                "very_low": 0.15,
             },
         )
 

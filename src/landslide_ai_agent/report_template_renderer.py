@@ -1242,7 +1242,12 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
             ["模型核心参数", json.dumps(model["parameters"], ensure_ascii=False) if model["parameters"] else "默认参数"],
             ["空间交叉验证", f"{cv.get('folds') or 5} 折空间分块交叉验证（分块 {cv.get('block_rows') or 5} × {cv.get('block_cols') or 5}）"],
             ["概率校准方法", str(cv.get("calibration_method") or "sigmoid_prior_weighted")],
-            ["易发性分级方式", str(payload["susceptibility"].get("classification_method") or "quantile")],
+            [
+                "易发性分级方式",
+                "累计概率分位阈值法（目标占比 45%/25%/15%/10%/5%，同概率归入前级，下一级严格 > 阈值）"
+                if str(payload["susceptibility"].get("classification_method") or "quantile") == "quantile"
+                else str(payload["susceptibility"].get("classification_method")),
+            ],
             ["随机种子", str(model.get("seed") or 42)],
         ],
         [4.8, 10.6],

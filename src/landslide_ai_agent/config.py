@@ -67,13 +67,15 @@ DEFAULT_EXCLUDED_FEATURES = (
     "surface_roughness",
 )
 
-# Default area percentages for the quantile classification method.
+# Default area percentages for the quantile threshold classification method
+# (ascending predicted probability: <=45% very_low, next 25% low, 15% moderate,
+# 10% high, top 5% very_high; equal probabilities at cutoff stay in lower class).
 CLASS_FRACTIONS = {
+    "very_low": 0.45,
+    "low": 0.25,
+    "moderate": 0.15,
+    "high": 0.10,
     "very_high": 0.05,
-    "high": 0.15,
-    "moderate": 0.25,
-    "low": 0.40,
-    "very_low": 0.15,
 }
 
 
