@@ -13,6 +13,7 @@ MODEL_LABELS = {
     "random_forest": "随机森林",
     "logistic_regression": "逻辑回归",
     "xgboost": "XGBoost",
+    "mlp": "多层感知机 (MLP)",
 }
 
 CLASS_LABELS = {

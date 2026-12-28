@@ -98,6 +98,45 @@ def _xgboost_factory(
     )
 
 
+def _mlp_factory(
+    seed: int,
+    parameters: dict,
+    categorical_features: tuple[str, ...] | None = None,
+) -> Any:
+    from sklearn.neural_network import MLPClassifier
+    from sklearn.pipeline import Pipeline
+
+    from .preprocessing import MixedFeaturePreprocessor
+
+    hidden = parameters.get("hidden_layer_sizes", (64, 32))
+    if isinstance(hidden, list):
+        hidden = tuple(int(x) for x in hidden)
+    return Pipeline(
+        [
+            (
+                "preprocess",
+                MixedFeaturePreprocessor(
+                    categorical_features=(
+                        tuple(categorical_features)
+                        if categorical_features is not None
+                        else ("land_use", "lithology")
+                    )
+                ),
+            ),
+            (
+                "classifier",
+                MLPClassifier(
+                    hidden_layer_sizes=hidden,
+                    alpha=float(parameters.get("alpha", 1e-3)),
+                    max_iter=int(parameters.get("max_iter", 400)),
+                    early_stopping=bool(parameters.get("early_stopping", False)),
+                    random_state=seed,
+                ),
+            ),
+        ]
+    )
+
+
 _MODELS = {
     "random_forest": ModelDefinition(
         model_id="random_forest",
@@ -137,6 +176,21 @@ _MODELS = {
         supports_probability=True,
         supports_feature_importance=True,
         calibration_supported=True,
+    ),
+    "mlp": ModelDefinition(
+        model_id="mlp",
+        display_name="多层感知机 (MLP)",
+        task_type=TASK_TABULAR_CLASSIFICATION,
+        input_kind="tabular_features",
+        output_kind="pixel_probability",
+        factory=_mlp_factory,
+        supports_probability=True,
+        supports_feature_importance=True,
+        calibration_supported=True,
+        metadata={
+            "categorical_features": ["land_use", "lithology"],
+            "categorical_encoding": "one_hot",
+        },
     ),
     "instance_segmentation": ModelDefinition(
         model_id="instance_segmentation",
@@ -246,10 +300,16 @@ def feature_importance(model: Any, feature_names: list[str]) -> np.ndarray | Non
         return np.asarray(model.feature_importances_, dtype=np.float64)
 
     classifier = getattr(model, "named_steps", {}).get("classifier")
-    if classifier is not None and hasattr(classifier, "coef_"):
-        coefficients = np.abs(
-            np.asarray(classifier.coef_, dtype=np.float64)[0]
-        )
+    if classifier is not None and (
+        hasattr(classifier, "coef_") or hasattr(classifier, "coefs_")
+    ):
+        if hasattr(classifier, "coef_"):
+            coefficients = np.abs(
+                np.asarray(classifier.coef_, dtype=np.float64)[0]
+            )
+        else:
+            first_layer = np.asarray(classifier.coefs_[0], dtype=np.float64)
+            coefficients = np.abs(first_layer).sum(axis=1)
         preprocessor = getattr(model, "named_steps", {}).get("preprocess")
         if preprocessor is None or not hasattr(
             preprocessor,

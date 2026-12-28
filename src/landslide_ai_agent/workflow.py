@@ -585,6 +585,23 @@ def run_analysis_workflow(config: WorkflowConfig) -> dict:
         figures = generate_workflow_figures(output_root)
         manifest["stages"]["figures"] = "completed"
 
+    analytics_summary_path = (
+        output_root / "reports" / "enhanced_analytics.json"
+    )
+    if analytics_summary_path.exists():
+        analytics = json.loads(
+            analytics_summary_path.read_text(encoding="utf-8")
+        )
+        manifest["stages"]["analytics"] = "reused"
+    else:
+        from .analytics import generate_enhanced_analytics
+
+        analytics = generate_enhanced_analytics(
+            output_root,
+            data_dir=config.data_dir,
+        )
+        manifest["stages"]["analytics"] = "completed"
+
     report_summary_path = (
         output_root / "reports" / "evaluation_summary.json"
     )
@@ -610,6 +627,10 @@ def run_analysis_workflow(config: WorkflowConfig) -> dict:
         ],
         "class_raster": prediction["outputs"]["class_tif"],
         "figures": figures["generated_figures"],
+        "enhanced_analytics": analytics.get("summary_json")
+        or str(analytics_summary_path),
+        "pearson_heatmap": (analytics.get("pearson") or {}).get("figure_path"),
+        "shap_summary_figure": (analytics.get("shap") or {}).get("figure_path"),
         "evaluation_report": report.get("summary_json")
         or str(report_summary_path),
         "model_comparison_csv": report.get("comparison_csv"),
