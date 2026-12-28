@@ -233,6 +233,7 @@ def discover_feature_availability(
             "feature_roles": feature_roles,
             "feature_labels": feature_labels,
             "label_file": label_file,
+            "aspect_representation": aspect_representation,
             "has_manifest": True,
         }
 

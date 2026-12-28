@@ -656,9 +656,31 @@ class ProjectStore:
             role_types[role] = rtype
             role_sources[role] = source
 
+        aspect_representation = "angles"
+        aspect_tif = rdir / "aspect.tif"
+        if aspect_tif.is_file():
+            try:
+                import numpy as np
+                import rasterio
+
+                with rasterio.open(aspect_tif) as asrc:
+                    step = max(1, max(asrc.height, asrc.width) // 512)
+                    arr = asrc.read(
+                        1,
+                        out_shape=(max(1, asrc.height // step), max(1, asrc.width // step)),
+                    ).astype(np.float64)
+                    if asrc.nodata is not None and not np.isnan(asrc.nodata):
+                        arr[arr == asrc.nodata] = np.nan
+                    fin = arr[np.isfinite(arr)]
+                    if fin.size > 0 and (float(fin.max()) <= 10.0 or float(fin.min()) < -1.5):
+                        aspect_representation = "continuous"
+            except Exception:
+                aspect_representation = "angles"
+
         manifest = {
             "schema_version": "1.0",
             "generated_at": datetime.now(timezone.utc).isoformat(),
+            "aspect_representation": aspect_representation,
             "canonical_files": canonical_files,
             "available_roles": available_roles,
             "role_labels": role_labels,

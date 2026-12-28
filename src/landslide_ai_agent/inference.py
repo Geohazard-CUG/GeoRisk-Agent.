@@ -171,13 +171,14 @@ def _write_probability_raster(
                 )
                 sources.pop(filename)
 
-        aspect_representation = (
-            sources[aspect_filename].tags().get(
-                "aspect_representation", "angles"
+        if aspect_filename in sources:
+            aspect_representation = (
+                sources[aspect_filename].tags().get("aspect_representation")
+                or availability.get("aspect_representation")
+                or ("continuous" if "aspect_value" in features else "angles")
             )
-            if aspect_filename in sources
-            else None
-        )
+        else:
+            aspect_representation = None
 
         def feature_is_available(feature: str) -> bool:
             filename = feature_source_files.get(feature)

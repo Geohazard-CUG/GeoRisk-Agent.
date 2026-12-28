@@ -321,7 +321,69 @@ def _add_omml_equation(doc: Document, omath_inner_xml: str, eq_num: str) -> None
 # Semantic Document Blocks (Headings, Body, Callouts, Tables, Figures)
 # ---------------------------------------------------------------------------
 
-def _add_h1(doc: Document, text: str, *, page_break_before: bool = False) -> None:
+def _add_bookmark(paragraph, bm_id: int, bm_name: str) -> None:
+    """Attach a Word bookmark around paragraph content for live PAGEREF TOC entries."""
+    start = OxmlElement("w:bookmarkStart")
+    start.set(qn("w:id"), str(bm_id))
+    start.set(qn("w:name"), bm_name)
+    end = OxmlElement("w:bookmarkEnd")
+    end.set(qn("w:id"), str(bm_id))
+    p_el = paragraph._p
+    pPr = p_el.find(qn("w:pPr"))
+    if pPr is not None:
+        pPr.addnext(start)
+    else:
+        p_el.insert(0, start)
+    p_el.append(end)
+
+
+def _add_toc_entry(
+    doc: Document,
+    title: str,
+    bm_name: str,
+    *,
+    level: int = 1,
+) -> None:
+    """Add a conventional academic TOC line with dot leaders and auto-resolved page number."""
+    p = doc.add_paragraph()
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    p.paragraph_format.line_spacing = 1.35
+    if level == 1:
+        p.paragraph_format.space_before = Pt(5.5)
+        p.paragraph_format.space_after = Pt(2.5)
+        p.paragraph_format.left_indent = Pt(0)
+    elif level == 2:
+        p.paragraph_format.space_before = Pt(1.5)
+        p.paragraph_format.space_after = Pt(1.5)
+        p.paragraph_format.left_indent = Pt(20)
+    else:
+        p.paragraph_format.space_before = Pt(1.0)
+        p.paragraph_format.space_after = Pt(1.0)
+        p.paragraph_format.left_indent = Pt(38)
+
+    # Right-aligned dot-leader tab stop at 15.4 cm (8732 twips)
+    pPr = p._p.get_or_add_pPr()
+    tabs = OxmlElement("w:tabs")
+    tab = OxmlElement("w:tab")
+    tab.set(qn("w:val"), "right")
+    tab.set(qn("w:leader"), "dot")
+    tab.set(qn("w:pos"), "8732")
+    tabs.append(tab)
+    pPr.append(tabs)
+
+    rt = p.add_run(title)
+    if level == 1:
+        _set_run_font(rt, cn_font=FONT_CN_HEAD, size_pt=11.0, bold=True, color=TEXT_DARK)
+    else:
+        _set_run_font(rt, cn_font=FONT_CN_BODY, size_pt=10.5, bold=False, color=TEXT_DARK)
+
+    r_tab = p.add_run("\t")
+    _set_run_font(r_tab, size_pt=10.5, color=TEXT_SUB)
+
+    _add_field(p, f"PAGEREF {bm_name} \\h", size_pt=10.5, color=TEXT_DARK, placeholder="—")
+
+
+def _add_h1(doc: Document, text: str, *, page_break_before: bool = False, bookmark: tuple[int, str] | None = None) -> None:
     p = doc.add_paragraph(style="Heading 1")
     p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     p.paragraph_format.space_before = Pt(4 if page_break_before else 14)
@@ -332,9 +394,11 @@ def _add_h1(doc: Document, text: str, *, page_break_before: bool = False) -> Non
     r = p.add_run(text)
     _set_run_font(r, cn_font=FONT_CN_HEAD, size_pt=15.5, bold=True, color=NAVY)
     _add_p_bottom_border(p, "1B365D", 8)
+    if bookmark is not None:
+        _add_bookmark(p, bookmark[0], bookmark[1])
 
 
-def _add_h2(doc: Document, text: str) -> None:
+def _add_h2(doc: Document, text: str, *, bookmark: tuple[int, str] | None = None) -> None:
     p = doc.add_paragraph(style="Heading 2")
     p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     p.paragraph_format.space_before = Pt(11)
@@ -343,9 +407,11 @@ def _add_h2(doc: Document, text: str) -> None:
     p.paragraph_format.keep_with_next = True
     r = p.add_run(text)
     _set_run_font(r, cn_font=FONT_CN_HEAD, size_pt=13.5, bold=True, color=NAVY_MID)
+    if bookmark is not None:
+        _add_bookmark(p, bookmark[0], bookmark[1])
 
 
-def _add_h3(doc: Document, text: str) -> None:
+def _add_h3(doc: Document, text: str, *, bookmark: tuple[int, str] | None = None) -> None:
     p = doc.add_paragraph(style="Heading 3")
     p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     p.paragraph_format.space_before = Pt(8)
@@ -354,6 +420,8 @@ def _add_h3(doc: Document, text: str) -> None:
     p.paragraph_format.keep_with_next = True
     r = p.add_run(text)
     _set_run_font(r, cn_font=FONT_CN_HEAD, size_pt=11.8, bold=True, color=TEXT_DARK)
+    if bookmark is not None:
+        _add_bookmark(p, bookmark[0], bookmark[1])
 
 
 def _add_body(
@@ -908,43 +976,66 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
     _set_run_font(ra, cn_font=FONT_CN_BODY, size_pt=10.0, color=TEXT_SUB)
 
     # =========================================================================
-    # DIRECTORY (TOC) PAGE
+    # DIRECTORY (CONVENTIONAL ACADEMIC TOC — NO TABLE)
     # =========================================================================
-    _add_h1(doc, "目  录", page_break_before=True)
-    p_toc = doc.add_paragraph()
-    p_toc.paragraph_format.space_before = Pt(2)
-    p_toc.paragraph_format.space_after = Pt(6)
-    _add_field(p_toc, 'TOC \\o "1-3" \\h \\z \\u', size_pt=10.0, color=TEXT_MUTED, placeholder="（在 Word / WPS 中右键本区域选择“更新域”可自动刷新精确页码）")
+    fr_factors = ((analytics.get("factor_fr") or {}).get("factors") or [])
+    has_multi = bool(multi.get("models") and len(multi["models"]) >= 2)
 
-    toc_entries = [
-        ("摘  要", "研究背景、方法路线、核心验证指标与主导因子结论"),
-        ("1  引言", "滑坡防灾背景、评价目标与技术路线"),
-        ("2  研究区概况与数据源", "研究区地理地形概况（图 1）、评价因子表、样本质控与动态双栏频率比（FR）表"),
-        ("3  样本构建与方法原理", "负采样/过采样策略、模型公式、Pearson/SHAP/空间交叉验证与 DeLong 原理"),
-        ("4  评价结果与分析", "4.1 因子相关性与 SHAP 归因；4.2 模型空间验证与多模型检验；4.3 栅格 FR 与专题图"),
-        (
-            "5  地质灾害风险评价与管控",
-            "50 年一遇暴雨工况 Risk=H×V 实测分区、分乡镇受威胁人口、四级叠加矩阵与分级管控"
-            if is_dual
-            else "一般调查区风险评价技术规范、四级叠加矩阵与初步管控建议（工程扩展接口）",
-        ),
-        ("6  结论与防灾建议", "核心发现归纳、局限性说明与差异化防灾减灾建议"),
-        ("参考文献 & 附录 A–C", "GB/T 7714 参考文献与运行参数、数据质量、成果文件全链路溯源清单"),
+    p_toc_title = doc.add_paragraph()
+    p_toc_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_toc_title.paragraph_format.page_break_before = True
+    p_toc_title.paragraph_format.space_before = Pt(6)
+    p_toc_title.paragraph_format.space_after = Pt(14)
+    p_toc_title.paragraph_format.keep_with_next = True
+    r_toc_t = p_toc_title.add_run("目  录")
+    _set_run_font(r_toc_t, cn_font=FONT_CN_HEAD, size_pt=16.5, bold=True, color=NAVY)
+    _add_p_bottom_border(p_toc_title, "1B365D", 8)
+
+    toc_plan: list[tuple[int, str, str]] = [
+        (1, "摘  要", "_Toc_abs"),
+        (1, "1  引言", "_Toc_ch1"),
+        (1, "2  研究区概况与数据源", "_Toc_ch2"),
+        (2, "2.1  研究区概况", "_Toc_2_1"),
+        (2, "2.2  数据源与滑坡影响因子体系", "_Toc_2_2"),
     ]
-    _add_three_line_table(
-        doc,
-        ["章节标题", "核心内容导览"],
-        [[a, b] for a, b in toc_entries],
-        [5.2, 10.2],
-        aligns=[WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.LEFT],
-        font_size=9.5,
-        row_pad_v=48,
-    )
+    if fr_factors:
+        toc_plan.append((2, "2.3  评价因子频率比（FR）分析", "_Toc_2_3"))
+    toc_plan.extend([
+        (1, "3  样本构建与方法原理", "_Toc_ch3"),
+        (2, "3.1  样本构建与平衡策略", "_Toc_3_1"),
+        (2, "3.2  滑坡易发性预测模型原理", "_Toc_3_2"),
+        (2, "3.3  相关性检验、SHAP 可解释性与显著性检验原理", "_Toc_3_3"),
+        (1, "4  评价结果与分析", "_Toc_ch4"),
+        (2, "4.1  评价因子相关性检验与重要性评价", "_Toc_4_1"),
+        (3, "4.1.1  评价因子 Pearson 相关性检验", "_Toc_4_1_1"),
+        (3, "4.1.2  评价因子重要性与 SHAP 可解释性分析", "_Toc_4_1_2"),
+        (2, "4.2  模型精度验证与概率校准", "_Toc_4_2"),
+    ])
+    if has_multi:
+        toc_plan.append((3, "4.2.1  多模型对比与 DeLong 显著性检验", "_Toc_4_2_1"))
+    toc_plan.extend([
+        (2, "4.3  易发性分区栅格统计与专题制图", "_Toc_4_3"),
+        (1, "5  地质灾害风险评价与管控（工程扩展章）", "_Toc_ch5"),
+    ])
+    if is_dual:
+        toc_plan.append((2, "5.1  区域综合风险评价实测结果（Risk = H × V）", "_Toc_5_1"))
+        toc_plan.append((2, "5.2  危险性与易损性叠加矩阵及分级管控", "_Toc_5_2"))
+    else:
+        toc_plan.append((2, "5.1  工程风险评价扩展接口说明", "_Toc_5_1"))
+    toc_plan.extend([
+        (1, "6  结论与防灾建议", "_Toc_ch6"),
+        (1, "参考文献", "_Toc_ref"),
+        (1, "附  录  运行参数与成果文件溯源", "_Toc_app"),
+    ])
+
+    bm_ids = {bm_name: idx for idx, (_, _, bm_name) in enumerate(toc_plan, start=101)}
+    for lvl, lbl, bm_name in toc_plan:
+        _add_toc_entry(doc, lbl, bm_name, level=lvl)
 
     # =========================================================================
     # ABSTRACT & KEYWORDS
     # =========================================================================
-    _add_h1(doc, "摘  要", page_break_before=True)
+    _add_h1(doc, "摘  要", page_break_before=True, bookmark=(bm_ids["_Toc_abs"], "_Toc_abs"))
     _add_body(doc, str(narrative.get("abstract") or ""))
 
     keywords = narrative.get("keywords") or ["滑坡易发性评价", payload["model"]["name"], "空间交叉验证", "频率比", "SHAP 可解释性"]
@@ -972,7 +1063,7 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
     # =========================================================================
     # CHAPTER 1: INTRODUCTION
     # =========================================================================
-    _add_h1(doc, "1  引言", page_break_before=True)
+    _add_h1(doc, "1  引言", page_break_before=True, bookmark=(bm_ids["_Toc_ch1"], "_Toc_ch1"))
     _add_body(
         doc,
         "我国是世界上地质灾害较严重、受威胁人口较多的国家之一，而滑坡是最常见且突发性强的地质灾害类型，严重威胁山区城镇、库区岸坡与交通生命线工程安全。开展高精度、空间稳健且具备物理可解释性的滑坡易发性与风险评价，对科学预测滑坡空间分布格局、指导监测预警布设与防灾减灾规划具有重要意义。",
@@ -1011,22 +1102,23 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
     # =========================================================================
     # CHAPTER 2: STUDY AREA, DATA SOURCES & FACTOR FR
     # =========================================================================
-    _add_h1(doc, "2  研究区概况与数据源", page_break_before=True)
-    _add_h2(doc, "2.1  研究区概况")
+    _add_h1(doc, "2  研究区概况与数据源", page_break_before=True, bookmark=(bm_ids["_Toc_ch2"], "_Toc_ch2"))
+    _add_h2(doc, "2.1  研究区概况", bookmark=(bm_ids["_Toc_2_1"], "_Toc_2_1"))
     _add_body(doc, str(narrative.get("study_area_overview") or ""))
 
+    sa_name = str(payload["project"].get("study_area_name") or "研究区")
     sa_map = (analytics.get("study_area_map") or {}).get("figure_path")
     if sa_map and Path(sa_map).is_file():
         f1 = next_fig()
         _add_embedded_figure(
             doc,
             sa_map,
-            f"图 {f1}  研究区高程地貌与历史滑坡分布概况",
+            f"图 {f1}  {sa_name}高程地貌与历史滑坡分布概况",
             f"Fig. {f1} Topography and Historical Landslide Distribution of the Study Area",
             width_cm=14.6,
         )
 
-    _add_h2(doc, "2.2  数据源与滑坡影响因子体系")
+    _add_h2(doc, "2.2  数据源与滑坡影响因子体系", bookmark=(bm_ids["_Toc_2_2"], "_Toc_2_2"))
     _add_body(
         doc,
         f"影响因子的科学选取直接决定滑坡易发性评价精度。结合研究区地形地貌、地质构造、水文气象与地表覆盖特征，本次建模共采用 {len(payload['data']['features'])} 项对齐至统一网格的评价因子，详细清单与样本统计见下表。",
@@ -1066,9 +1158,8 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
     )
 
     # 2.3 Dynamic Dual-Column Factor Frequency Ratio (FR)
-    fr_factors = ((analytics.get("factor_fr") or {}).get("factors") or [])
     if fr_factors:
-        _add_h2(doc, "2.3  评价因子频率比（FR）分析")
+        _add_h2(doc, "2.3  评价因子频率比（FR）分析", bookmark=(bm_ids["_Toc_2_3"], "_Toc_2_3"))
         _add_body(
             doc,
             "频率比（Frequency Ratio，FR）定量反映各影响因子属性分级区间与滑坡发生的空间相关性。FR > 1 表示该区间滑坡发育密度高于全区平均水平，有利于滑坡发生；FR < 1 表示不利于滑坡发生。连续因子采用 Fisher-Jenks 自然断点法划分为 5 级，坡向按 9 方位划分，分类因子按原始类别统计，计算公式如式(1)所示：",
@@ -1100,14 +1191,14 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
     # =========================================================================
     # CHAPTER 3: METHODOLOGY & VALIDATION PRINCIPLES
     # =========================================================================
-    _add_h1(doc, "3  样本构建与方法原理", page_break_before=True)
-    _add_h2(doc, "3.1  样本构建与平衡策略")
+    _add_h1(doc, "3  样本构建与方法原理", page_break_before=True, bookmark=(bm_ids["_Toc_ch3"], "_Toc_ch3"))
+    _add_h2(doc, "3.1  样本构建与平衡策略", bookmark=(bm_ids["_Toc_3_1"], "_Toc_3_1"))
     _add_body(
         doc,
         "以历史滑坡编录栅格中滑坡像元为正样本（label=1），在全区非滑坡有效域（或设定缓冲区之外）按既定比例抽取非滑坡负样本（label=0），并结合规则空间网格进行分块编号。当样本类别显著失衡时，系统支持按需启用 SMOTE、Borderline-SMOTE 或 ADASYN 过采样方法合成少数类边界样本，以提升模型对高风险滑坡特征的识别灵敏度。",
     )
 
-    _add_h2(doc, "3.2  滑坡易发性预测模型原理")
+    _add_h2(doc, "3.2  滑坡易发性预测模型原理", bookmark=(bm_ids["_Toc_3_2"], "_Toc_3_2"))
     model = payload["model"]
     model_id = str(model.get("id") or "random_forest")
     if model_id == "logistic_regression":
@@ -1159,7 +1250,7 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
         font_size=9.2,
     )
 
-    _add_h2(doc, "3.3  相关性检验、SHAP 可解释性与显著性检验原理")
+    _add_h2(doc, "3.3  相关性检验、SHAP 可解释性与显著性检验原理", bookmark=(bm_ids["_Toc_3_3"], "_Toc_3_3"))
     _add_body(
         doc,
         "为诊断因子间多重共线性、揭示黑箱模型的工程地质决策机理并科学比较模型精度差异，分别引入 Pearson 相关系数 r（式(3)）、基于博弈论 Shapley 值的 SHAP 归因算法（式(4)）以及非参数 DeLong 显著性检验（式(5)），并全程采用空间分块交叉验证避免空间自相关引发的精度虚高。",
@@ -1191,9 +1282,9 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
     # =========================================================================
     # CHAPTER 4: EVALUATION RESULTS & ANALYSIS
     # =========================================================================
-    _add_h1(doc, "4  评价结果与分析", page_break_before=True)
-    _add_h2(doc, "4.1  评价因子相关性检验与重要性评价")
-    _add_h3(doc, "4.1.1  评价因子 Pearson 相关性检验")
+    _add_h1(doc, "4  评价结果与分析", page_break_before=True, bookmark=(bm_ids["_Toc_ch4"], "_Toc_ch4"))
+    _add_h2(doc, "4.1  评价因子相关性检验与重要性评价", bookmark=(bm_ids["_Toc_4_1"], "_Toc_4_1"))
+    _add_h3(doc, "4.1.1  评价因子 Pearson 相关性检验", bookmark=(bm_ids["_Toc_4_1_1"], "_Toc_4_1_1"))
     _add_body(doc, str(narrative.get("correlation_analysis") or ""))
     pearson_fig = (analytics.get("pearson") or {}).get("figure_path")
     if pearson_fig and Path(pearson_fig).is_file():
@@ -1206,7 +1297,7 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
             width_cm=13.8,
         )
 
-    _add_h3(doc, "4.1.2  评价因子重要性与 SHAP 可解释性分析")
+    _add_h3(doc, "4.1.2  评价因子重要性与 SHAP 可解释性分析", bookmark=(bm_ids["_Toc_4_1_2"], "_Toc_4_1_2"))
     _add_body(doc, str(narrative.get("shap_analysis") or ""))
     shap_fig = (analytics.get("shap") or {}).get("figure_path")
     if shap_fig and Path(shap_fig).is_file():
@@ -1219,7 +1310,7 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
             width_cm=15.0,
         )
 
-    _add_h2(doc, "4.2  模型精度验证与概率校准")
+    _add_h2(doc, "4.2  模型精度验证与概率校准", bookmark=(bm_ids["_Toc_4_2"], "_Toc_4_2"))
     _add_body(doc, str(narrative.get("validation_analysis") or ""))
 
     metrics = payload["model"]["metrics"]
@@ -1253,8 +1344,8 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
             _add_embedded_figure(doc, fpath, f"图 {fr_fig}  受试者工作特征（ROC）曲线与 PR 曲线", f"Fig. {fr_fig} Receiver Operating Characteristic (ROC) and Precision-Recall Curves", width_cm=14.6)
 
     # Optional multi-model comparison & DeLong test
-    if multi.get("models") and len(multi["models"]) >= 2:
-        _add_h3(doc, "4.2.1  多模型对比与 DeLong 显著性检验")
+    if has_multi:
+        _add_h3(doc, "4.2.1  多模型对比与 DeLong 显著性检验", bookmark=(bm_ids["_Toc_4_2_1"], "_Toc_4_2_1"))
         t_mm = next_tbl()
         _add_table_caption(doc, f"表 {t_mm}  多模型空间交叉验证精度对比", f"Table {t_mm} Multi-Model Spatial Cross-Validation Accuracy Comparison")
         _add_three_line_table(
@@ -1285,7 +1376,7 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
                 [4.6, 2.4, 2.6, 2.4, 3.4],
             )
 
-    _add_h2(doc, "4.3  易发性分区栅格统计与专题制图")
+    _add_h2(doc, "4.3  易发性分区栅格统计与专题制图", bookmark=(bm_ids["_Toc_4_3"], "_Toc_4_3"))
     _add_body(doc, str(narrative.get("susceptibility_analysis") or ""))
 
     rfr_rows = rfr.get("rows") or []
@@ -1330,7 +1421,7 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
         _add_embedded_figure(
             doc,
             payload["map_image"],
-            f"图 {ft}  研究区滑坡易发性分区专题图",
+            f"图 {ft}  {sa_name}滑坡易发性分区专题图",
             f"Fig. {ft} Landslide Susceptibility Zoning Thematic Map",
             width_cm=15.0,
         )
@@ -1343,9 +1434,9 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
     # =========================================================================
     # CHAPTER 5: DUAL-MODE RISK ASSESSMENT & GOVERNANCE
     # =========================================================================
-    _add_h1(doc, "5  地质灾害风险评价与管控（工程扩展章）", page_break_before=True)
+    _add_h1(doc, "5  地质灾害风险评价与管控（工程扩展章）", page_break_before=True, bookmark=(bm_ids["_Toc_ch5"], "_Toc_ch5"))
     if is_dual:
-        _add_h2(doc, "5.1  区域综合风险评价实测结果（Risk = H × V）")
+        _add_h2(doc, "5.1  区域综合风险评价实测结果（Risk = H × V）", bookmark=(bm_ids["_Toc_5_1"], "_Toc_5_1"))
         scenario_lbl = risk_real.get("scenario_label") or risk_real.get("scenario") or "典型降雨设防工况"
         formula = risk_real.get("formula") or "Risk = Hazard × Vulnerability"
         _add_body(
@@ -1377,7 +1468,7 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
                 [4.6, 2.5, 2.7, 2.9, 2.7],
                 aligns=[WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.RIGHT],
             )
-        _add_h2(doc, "5.2  危险性与易损性叠加矩阵及分级管控")
+        _add_h2(doc, "5.2  危险性与易损性叠加矩阵及分级管控", bookmark=(bm_ids["_Toc_5_2"], "_Toc_5_2"))
         tr3 = next_tbl()
         _add_table_caption(doc, f"表 {tr3}  危险性与易损性四级风险叠加矩阵", f"Table {tr3} Four-Level Hazard-Vulnerability Risk Matrix")
         _add_risk_matrix(doc, payload["risk"]["matrix"])
@@ -1395,7 +1486,7 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
             aligns=[WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.LEFT],
         )
     else:
-        _add_h2(doc, "5.1  工程风险评价扩展接口说明")
+        _add_h2(doc, "5.1  工程风险评价扩展接口说明", bookmark=(bm_ids["_Toc_5_1"], "_Toc_5_1"))
         _add_body(
             doc,
             "依据《地质灾害风险调查评价技术要求（1:50000）》，综合风险评价需在易发性成果基础上进一步接入连续降雨重现期或地震工况数据（危险性评价 H）及受威胁人员、房屋与基础设施调查数据（易损性评价 V），在统一空间网格上按四级矩阵叠加形成综合风险区划。当前数据仅覆盖易发性评价，后续导入承灾体图层后本章节将自动展开实测风险统计。",
@@ -1407,7 +1498,7 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
     # =========================================================================
     # CHAPTER 6: CONCLUSIONS, RECOMMENDATIONS & REFERENCES
     # =========================================================================
-    _add_h1(doc, "6  结论与防灾建议", page_break_before=True)
+    _add_h1(doc, "6  结论与防灾建议", page_break_before=True, bookmark=(bm_ids["_Toc_ch6"], "_Toc_ch6"))
     for item in (narrative.get("conclusions") or []):
         _add_body(doc, str(item).replace("**", ""))
 
@@ -1417,7 +1508,7 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
             "局限性说明：当前阶段结果反映观测条件下的相对滑坡易发性，不等同于多年年均发生频率；后续补充多年降雨工况与承灾体调查数据后，可在本双模式引擎中无缝升级为区域综合风险区划。",
         )
 
-    _add_h1(doc, "参考文献")
+    _add_h1(doc, "参考文献", bookmark=(bm_ids["_Toc_ref"], "_Toc_ref"))
     refs = [
         "[1] Breiman L. Random forests[J]. Machine Learning, 2001, 45(1): 5-32.",
         "[2] Lundberg S M, Lee S I. A unified approach to interpreting model predictions[C]//Advances in Neural Information Processing Systems (NeurIPS), 2017, 30: 4765-4774.",
@@ -1438,7 +1529,7 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
     # =========================================================================
     # APPENDIX: TRACEABILITY
     # =========================================================================
-    _add_h1(doc, "附  录  运行参数与成果文件溯源", page_break_before=True)
+    _add_h1(doc, "附  录  运行参数与成果文件溯源", page_break_before=True, bookmark=(bm_ids["_Toc_app"], "_Toc_app"))
     _add_table_caption(doc, "表 A.1  数据来源、质量记录与评价状态", "Table A.1 Data Provenance, Quality Warnings, and Evaluation Status")
     _add_three_line_table(
         doc,

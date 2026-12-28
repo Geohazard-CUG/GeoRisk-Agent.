@@ -189,9 +189,19 @@ def build_samples(
         None,
     )
     if aspect_filename is not None:
-        aspect_representation = source_metadata[aspect_filename][
-            "tags"
-        ].get("aspect_representation", "angles")
+        aspect_representation = (
+            source_metadata[aspect_filename]["tags"].get("aspect_representation")
+            or availability.get("aspect_representation")
+        )
+        if not aspect_representation:
+            raw_aspect = source_arrays[aspect_filename]
+            fin_aspect = raw_aspect[np.isfinite(raw_aspect)]
+            if fin_aspect.size > 0 and (
+                float(fin_aspect.max()) <= 10.0 or float(fin_aspect.min()) < -1.5
+            ):
+                aspect_representation = "continuous"
+            else:
+                aspect_representation = "angles"
         if aspect_representation == "continuous":
             arrays["aspect_value"] = source_arrays[aspect_filename]
         else:

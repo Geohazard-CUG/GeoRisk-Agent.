@@ -228,10 +228,15 @@ def _fr_levels_from_arrays(
         return []
 
     unit = FEATURE_UNITS.get(factor_name, "")
+    is_degree_aspect = bool(
+        is_aspect and float(np.nanmax(vals)) > 10.0 and float(np.nanmin(vals)) >= -1.5
+    )
+    if is_aspect and not is_degree_aspect:
+        unit = ""
     unit_suffix = f" {unit}" if unit else ""
     levels: list[dict[str, Any]] = []
 
-    if is_aspect:
+    if is_degree_aspect:
         binned = _bin_aspect_values(vals)
         for code, name, _, _ in ASPECT_CLASSES:
             mask = binned == code
@@ -1265,16 +1270,325 @@ def compute_delong_matrix(
 # 6. Study Area Overview Map (Fig. 1) & High-Res Susceptibility Thematic Map
 # ---------------------------------------------------------------------------
 
+def _format_dms(deg: float, is_lon: bool) -> str:
+    """Format decimal degree as ArcGIS-style DMS label e.g. 110°20'0\"E."""
+    hemi = ("E" if deg >= 0 else "W") if is_lon else ("N" if deg >= 0 else "S")
+    val = abs(float(deg))
+    d = int(val)
+    m_float = (val - d) * 60.0
+    m = int(m_float)
+    s = int(round((m_float - m) * 60.0))
+    if s >= 60:
+        s = 0
+        m += 1
+    if m >= 60:
+        m = 0
+        d += 1
+    return f"{d}°{m}'{s}\"{hemi}"
+
+
+def _compute_dms_ticks(
+    left: float,
+    right: float,
+    bottom: float,
+    top: float,
+    crs: Any,
+    *,
+    target_x: int = 5,
+    target_y: int = 4,
+) -> tuple[list[float], list[str], list[float], list[str]]:
+    """Compute clean DMS geographic tick positions along top and left borders."""
+    from rasterio.warp import transform as warp_transform
+
+    is_geo = bool(crs is None or getattr(crs, "is_geographic", False))
+    try:
+        if is_geo:
+            lon_min, lon_max = left, right
+            lat_min, lat_max = bottom, top
+        else:
+            xs = [left, right, left, right, 0.5 * (left + right)]
+            ys = [bottom, bottom, top, top, 0.5 * (bottom + top)]
+            lons, lats = warp_transform(crs, "EPSG:4326", xs, ys)
+            lon_min, lon_max = min(lons), max(lons)
+            lat_min, lat_max = min(lats), max(lats)
+
+        cand_steps = [
+            1 / 60, 2 / 60, 5 / 60, 10 / 60, 15 / 60,
+            20 / 60, 30 / 60, 1.0, 2.0, 5.0,
+        ]
+        span_lon = max(1e-6, lon_max - lon_min)
+        span_lat = max(1e-6, lat_max - lat_min)
+        step_lon = min(cand_steps, key=lambda s: abs(span_lon / s - target_x))
+        step_lat = min(cand_steps, key=lambda s: abs(span_lat / s - target_y))
+
+        first_lon = math.ceil(lon_min / step_lon) * step_lon
+        lon_vals = []
+        v = first_lon
+        while v <= lon_max + 1e-9:
+            lon_vals.append(v)
+            v += step_lon
+
+        first_lat = math.ceil(lat_min / step_lat) * step_lat
+        lat_vals = []
+        v = first_lat
+        while v <= lat_max + 1e-9:
+            lat_vals.append(v)
+            v += step_lat
+
+        span_x = right - left
+        span_y = top - bottom
+        xticks, xlabels = [], []
+        if lon_vals:
+            if is_geo:
+                tx = lon_vals
+            else:
+                tx, _ = warp_transform("EPSG:4326", crs, lon_vals, [lat_max] * len(lon_vals))
+            for x_pos, lon_v in zip(tx, lon_vals):
+                if left + 0.03 * span_x <= x_pos <= right - 0.03 * span_x:
+                    xticks.append(float(x_pos))
+                    xlabels.append(_format_dms(lon_v, True))
+
+        yticks, ylabels = [], []
+        if lat_vals:
+            if is_geo:
+                ty = lat_vals
+            else:
+                _, ty = warp_transform("EPSG:4326", crs, [lon_min] * len(lat_vals), lat_vals)
+            for y_pos, lat_v in zip(ty, lat_vals):
+                if bottom + 0.04 * span_y <= y_pos <= top - 0.04 * span_y:
+                    yticks.append(float(y_pos))
+                    ylabels.append(_format_dms(lat_v, False))
+
+        return xticks, xlabels, yticks, ylabels
+    except Exception:
+        return [], [], [], []
+
+
+def _draw_compass_rose(
+    ax: Any,
+    x0: float = 0.025,
+    y0: float = 0.75,
+    size: float = 0.20,
+) -> None:
+    """Draw a classic publication-grade ArcGIS 4-point compass rose (N/S/E/W)."""
+    from matplotlib.patches import Circle, Polygon, Wedge
+
+    iax = ax.inset_axes([x0, y0, size, size])
+    iax.set_xlim(-1.55, 1.55)
+    iax.set_ylim(-1.55, 1.55)
+    iax.set_aspect("equal")
+    iax.patch.set_alpha(0.0)
+    iax.axis("off")
+
+    r_tip = 0.96
+    r_mid = 0.22
+    arms = [
+        ((0.0, r_tip), (-r_mid, r_mid), (r_mid, r_mid)),      # N
+        ((r_tip, 0.0), (r_mid, r_mid), (r_mid, -r_mid)),      # E
+        ((0.0, -r_tip), (r_mid, -r_mid), (-r_mid, -r_mid)),   # S
+        ((-r_tip, 0.0), (-r_mid, -r_mid), (-r_mid, r_mid)),   # W
+    ]
+    for tip, left_s, right_s in arms:
+        iax.add_patch(Polygon([(0, 0), tip, right_s], closed=True, facecolor="#111111", edgecolor="#111111", linewidth=0.75, zorder=3))
+        iax.add_patch(Polygon([(0, 0), tip, left_s], closed=True, facecolor="white", edgecolor="#111111", linewidth=0.75, zorder=3))
+
+    r_c = 0.34
+    iax.add_patch(Circle((0, 0), r_c, facecolor="white", edgecolor="#111111", linewidth=0.9, zorder=4))
+    iax.add_patch(Wedge((0, 0), r_c, 0, 90, facecolor="#111111", edgecolor="#111111", linewidth=0.5, zorder=5))
+    iax.add_patch(Wedge((0, 0), r_c, 180, 270, facecolor="#111111", edgecolor="#111111", linewidth=0.5, zorder=5))
+    iax.add_patch(Circle((0, 0), r_c, facecolor="none", edgecolor="#111111", linewidth=0.95, zorder=6))
+
+    font_kw = dict(fontsize=9.2, fontweight="bold", color="#111111", family="serif", ha="center", va="center", zorder=7)
+    iax.text(0.0, 1.24, "N", **font_kw)
+    iax.text(0.0, -1.26, "S", **font_kw)
+    iax.text(1.26, 0.0, "E", **font_kw)
+    iax.text(-1.26, 0.0, "W", **font_kw)
+
+
+def _draw_arcgis_scalebar(
+    ax: Any,
+    left: float,
+    right: float,
+    bottom: float,
+    top: float,
+    crs: Any,
+    *,
+    x_frac: float = 0.05,
+    y_frac: float = 0.045,
+) -> None:
+    """Draw a clean ArcGIS-style U-bracket metric scale bar (0 — N Km)."""
+    is_geo = bool(crs is None or getattr(crs, "is_geographic", False))
+    span_x = right - left
+    if is_geo:
+        mid_lat = 0.5 * (bottom + top)
+        span_m = span_x * 111_320.0 * max(0.2, math.cos(math.radians(mid_lat)))
+    else:
+        span_m = span_x
+
+    nice_steps = [200, 500, 1000, 2000, 5000, 10000, 15000, 20000, 30000, 50000]
+    bar_m = min(nice_steps, key=lambda s: abs(s - span_m * 0.22))
+    bar_frac = max(0.08, min(0.32, bar_m / max(1.0, span_m)))
+    right_lbl = f"{bar_m // 1000} Km" if bar_m >= 1000 else f"{bar_m} m"
+
+    x0 = x_frac
+    x1 = x_frac + bar_frac
+    xm = 0.5 * (x0 + x1)
+    th = 0.015
+    line_kw = dict(transform=ax.transAxes, color="#111111", lw=1.25, solid_capstyle="butt", zorder=7)
+    ax.plot([x0, x1], [y_frac, y_frac], **line_kw)
+    ax.plot([x0, x0], [y_frac, y_frac + th], **line_kw)
+    ax.plot([xm, xm], [y_frac, y_frac + th * 0.65], **line_kw)
+    ax.plot([x1, x1], [y_frac, y_frac + th], **line_kw)
+
+    txt_kw = dict(transform=ax.transAxes, fontsize=9.2, fontweight="bold", color="#111111", family="serif", va="bottom", zorder=7)
+    ax.text(x0, y_frac + th + 0.008, "0", ha="center", **txt_kw)
+    ax.text(x1, y_frac + th + 0.008, right_lbl, ha="center", **txt_kw)
+
+
+def _detect_water_mask(
+    data_dir: Path | None,
+    target_shape: tuple[int, int],
+    valid_mask: np.ndarray,
+    dem: np.ndarray | None,
+) -> np.ndarray | None:
+    """Detect river/reservoir water class (e.g. Yangtze/Three Gorges in land_use==1)."""
+    if data_dir is None:
+        return None
+    lu_tif = data_dir / "land_use.tif"
+    if not lu_tif.is_file():
+        return None
+    try:
+        import rasterio
+
+        with rasterio.open(lu_tif) as lsrc:
+            if lsrc.shape != target_shape:
+                return None
+            lu = lsrc.read(1)
+        water = valid_mask & (lu == 1)
+        n_valid = int(valid_mask.sum())
+        n_water = int(water.sum())
+        if n_valid == 0:
+            return None
+        frac = n_water / n_valid
+        if not (0.003 <= frac <= 0.14):
+            return None
+        if dem is not None:
+            fin_dem = dem[valid_mask & np.isfinite(dem)]
+            w_dem = dem[water & np.isfinite(dem)]
+            if fin_dem.size > 0 and w_dem.size > 0:
+                if float(np.median(w_dem)) > float(np.percentile(fin_dem, 25)):
+                    return None
+        return water
+    except Exception:
+        return None
+
+
+def _tight_padded_window(
+    valid_mask: np.ndarray,
+    bounds: Any,
+    pad_x: float = 0.07,
+    pad_y: float = 0.08,
+    extra_bottom: float = 0.05,
+) -> tuple[float, float, float, float]:
+    """Compute tight padded map view around valid study pixels."""
+    h, w = valid_mask.shape
+    rows, cols = np.nonzero(valid_mask)
+    if rows.size == 0:
+        return float(bounds.left), float(bounds.right), float(bounds.bottom), float(bounds.top)
+    r0, r1 = int(rows.min()), int(rows.max())
+    c0, c1 = int(cols.min()), int(cols.max())
+    dx = (bounds.right - bounds.left) / max(1, w)
+    dy = (bounds.top - bounds.bottom) / max(1, h)
+    x_min = bounds.left + c0 * dx
+    x_max = bounds.left + (c1 + 1) * dx
+    y_max = bounds.top - r0 * dy
+    y_min = bounds.top - (r1 + 1) * dy
+    sx = max(1e-6, x_max - x_min)
+    sy = max(1e-6, y_max - y_min)
+    return (
+        x_min - pad_x * sx,
+        x_max + pad_x * sx,
+        y_min - (pad_y + extra_bottom) * sy,
+        y_max + pad_y * sy,
+    )
+
+
+def _draw_study_boundary(
+    ax: Any,
+    valid_mask: np.ndarray,
+    extent: list[float],
+) -> None:
+    """Draw a crisp black outer boundary around the study area mask."""
+    from scipy.ndimage import binary_closing, binary_fill_holes
+
+    h, w = valid_mask.shape
+    step = max(1, max(h, w) // 650)
+    sub = valid_mask[::step, ::step]
+    filled = binary_fill_holes(binary_closing(sub, iterations=1))
+    sh, sw = filled.shape
+    xs = np.linspace(extent[0], extent[1], sw)
+    ys = np.linspace(extent[3], extent[2], sh)
+    ax.contour(xs, ys, filled.astype(np.float32), levels=[0.5], colors="#111111", linewidths=1.35, zorder=5)
+
+
+def _apply_arcgis_frame(
+    ax: Any,
+    vleft: float,
+    vright: float,
+    vbottom: float,
+    vtop: float,
+    crs: Any,
+) -> None:
+    """Style axes with ArcGIS publication black border and top/left DMS labels."""
+    ax.set_xlim(vleft, vright)
+    ax.set_ylim(vbottom, vtop)
+    ax.set_facecolor("white")
+    for side in ("top", "bottom", "left", "right"):
+        ax.spines[side].set_visible(True)
+        ax.spines[side].set_color("#111111")
+        ax.spines[side].set_linewidth(1.2)
+
+    xticks, xlabels, yticks, ylabels = _compute_dms_ticks(vleft, vright, vbottom, vtop, crs)
+    if xticks:
+        ax.set_xticks(xticks)
+        ax.set_xticklabels(xlabels, fontsize=8.8, fontweight="bold", family="serif", color="#111111")
+    if yticks:
+        ax.set_yticks(yticks)
+        ax.set_yticklabels(ylabels, fontsize=8.8, fontweight="bold", family="serif", color="#111111", rotation=90, va="center")
+
+    ax.xaxis.tick_top()
+    ax.yaxis.tick_left()
+    ax.tick_params(
+        axis="both",
+        which="major",
+        direction="in",
+        length=4.2,
+        width=1.05,
+        color="#111111",
+        top=True,
+        left=True,
+        bottom=False,
+        right=False,
+        labeltop=True,
+        labelleft=True,
+        labelbottom=False,
+        labelright=False,
+        pad=4.5,
+    )
+    ax.grid(False)
+
+
 def plot_study_area_overview_map(
     output_root: str | Path,
     *,
     data_dir: str | Path | None = None,
     output_figure: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Render Fig. 1: Study Area DEM Topography + Landslide Inventory Distribution."""
+    """Render Fig. 1 study area topography & landslide distribution in ArcGIS publication style."""
     import rasterio
     from matplotlib.colors import LightSource
     from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
 
     output_root = Path(output_root)
     manifest = _read_json(output_root / "workflow_manifest.json")
@@ -1298,132 +1612,119 @@ def plot_study_area_overview_map(
         crs = src.crs
         tf = src.transform
         height, width = dem.shape
-        is_geographic = bool(crs and crs.is_geographic)
 
-    extent = [bounds.left, bounds.right, bounds.bottom, bounds.top]
-    finite = dem[np.isfinite(dem)]
+    valid_mask = np.isfinite(dem)
+    finite = dem[valid_mask]
     if finite.size == 0:
         return {"status": "skipped", "reason": "empty elevation raster"}
+
+    extent = [bounds.left, bounds.right, bounds.bottom, bounds.top]
     med = float(np.nanmedian(dem))
-    dem_filled = np.where(np.isfinite(dem), dem, med)
+    dem_filled = np.where(valid_mask, dem, med)
     ls = LightSource(azdeg=315, altdeg=45)
     hillshade = ls.hillshade(dem_filled, vert_exag=1.6)
 
+    vmin, vmax = float(np.percentile(finite, 1)), float(np.percentile(finite, 99))
+    norm_dem = np.clip((dem_filled - vmin) / max(1e-6, vmax - vmin), 0.0, 1.0)
+    cmap_terrain = plt.get_cmap("terrain")
+    rgba = cmap_terrain(norm_dem)
+    shade = 0.78 + 0.28 * hillshade
+    rgba[..., :3] = np.clip(rgba[..., :3] * shade[..., None], 0.0, 1.0)
+    rgba[..., 3] = np.where(valid_mask, 1.0, 0.0)
+
+    water_mask = _detect_water_mask(resolved_data_dir, (height, width), valid_mask, dem)
+    if water_mask is not None:
+        rgba[water_mask, 0] = 0.16
+        rgba[water_mask, 1] = 0.71
+        rgba[water_mask, 2] = 0.96
+        rgba[water_mask, 3] = 1.0
+
+    ls_mask = None
     ls_xs, ls_ys = np.array([]), np.array([])
     if label_tif is not None and label_tif.is_file():
         try:
             with rasterio.open(label_tif) as lsrc:
                 if lsrc.shape == (height, width):
                     lab = lsrc.read(1)
-                    rows, cols = np.nonzero(lab == 1)
+                    rows, cols = np.nonzero((lab == 1) & valid_mask)
                     if rows.size > 0:
-                        if rows.size > 1000:
-                            rng = np.random.default_rng(42)
-                            pick = rng.choice(rows.size, size=1000, replace=False)
-                            rows, cols = rows[pick], cols[pick]
-                        xs, ys = rasterio.transform.xy(tf, rows, cols, offset="center")
-                        ls_xs, ls_ys = np.asarray(xs), np.asarray(ys)
+                        if rows.size > 2500:
+                            ls_mask = (lab == 1) & valid_mask
+                        else:
+                            xs, ys = rasterio.transform.xy(tf, rows, cols, offset="center")
+                            ls_xs, ls_ys = np.asarray(xs), np.asarray(ys)
         except Exception:
             pass
 
-    aspect_ratio = (bounds.right - bounds.left) / max(1e-9, bounds.top - bounds.bottom)
-    fig_w = 8.4
-    fig_h = max(5.4, min(7.8, fig_w / max(0.8, min(1.8, aspect_ratio)) + 0.8))
-    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
-    ax.set_facecolor("#f8fafc")
+    if ls_mask is not None:
+        rgba[ls_mask, 0] = 0.89
+        rgba[ls_mask, 1] = 0.14
+        rgba[ls_mask, 2] = 0.14
+        rgba[ls_mask, 3] = 0.95
 
-    ax.imshow(hillshade, cmap="gray", extent=extent, origin="upper", alpha=0.42, zorder=1)
-    im = ax.imshow(
-        np.ma.masked_invalid(dem),
-        cmap="terrain",
-        extent=extent,
-        origin="upper",
-        alpha=0.78,
-        zorder=2,
-    )
-    cbar = fig.colorbar(im, ax=ax, fraction=0.036, pad=0.025)
-    cbar.set_label("高程 Elevation (m)", fontsize=9.5)
-    cbar.ax.tick_params(labelsize=8.5)
+    vleft, vright, vbottom, vtop = _tight_padded_window(valid_mask, bounds, pad_x=0.07, pad_y=0.06, extra_bottom=0.11)
+    aspect_ratio = (vright - vleft) / max(1e-9, vtop - vbottom)
+    fig_w = 8.4
+    fig_h = max(5.2, min(7.6, fig_w / max(0.85, min(1.8, aspect_ratio))))
+    fig, ax = plt.subplots(figsize=(fig_w, fig_h), facecolor="white")
+
+    ax.imshow(rgba, extent=extent, origin="upper", interpolation="bilinear", zorder=2)
+    _draw_study_boundary(ax, valid_mask, extent)
 
     if ls_xs.size > 0:
         ax.scatter(
             ls_xs,
             ls_ys,
-            s=11,
-            c="#dc2626",
+            s=12,
+            c="#e11d1d",
             marker="o",
-            alpha=0.82,
+            alpha=0.88,
             edgecolors="white",
             linewidths=0.35,
-            zorder=4,
-        )
-        ax.legend(
-            handles=[
-                Line2D([0], [0], marker="o", color="w", markerfacecolor="#dc2626", markeredgecolor="white", markersize=6.5, label="历史滑坡编录点/像元")
-            ],
-            loc="upper left",
-            frameon=True,
-            facecolor="white",
-            edgecolor="#cbd5e1",
-            fontsize=8.8,
+            zorder=6,
         )
 
-    ax.set_title("研究区高程地貌与历史滑坡空间分布概况", fontsize=12.5, pad=10)
-    ax.set_xlabel("经度 (°E)" if is_geographic else "东坐标 X (m)", fontsize=9.5)
-    ax.set_ylabel("纬度 (°N)" if is_geographic else "北坐标 Y (m)", fontsize=9.5)
-    ax.tick_params(labelsize=8.5)
-    ax.grid(True, linestyle=":", linewidth=0.6, color="#64748b", alpha=0.45, zorder=3)
+    _apply_arcgis_frame(ax, vleft, vright, vbottom, vtop, crs)
+    _draw_compass_rose(ax, x0=0.02, y0=0.73, size=0.22)
+    _draw_arcgis_scalebar(ax, vleft, vright, vbottom, vtop, crs, x_frac=0.05, y_frac=0.042)
 
-    # North arrow
-    ax.annotate(
-        "N",
-        xy=(0.945, 0.94),
-        xytext=(0.945, 0.84),
-        xycoords="axes fraction",
-        textcoords="axes fraction",
-        ha="center",
-        va="center",
-        fontsize=11,
-        fontweight="bold",
-        color="#0f172a",
-        arrowprops=dict(arrowstyle="-|>", color="#0f172a", lw=1.6, mutation_scale=14),
-        bbox=dict(boxstyle="round,pad=0.22", fc="white", ec="#cbd5e1", alpha=0.88),
-        zorder=6,
+    sm = plt.cm.ScalarMappable(cmap=cmap_terrain, norm=plt.Normalize(vmin=float(finite.min()), vmax=float(finite.max())))
+    sm.set_array([])
+    cax = ax.inset_axes([0.75, 0.89, 0.21, 0.026])
+    cbar = fig.colorbar(sm, cax=cax, orientation="horizontal")
+    cbar.set_ticks([float(finite.min()), float(finite.max())])
+    cbar.set_ticklabels([f"{finite.min():.0f} m", f"{finite.max():.0f} m"])
+    cbar.ax.tick_params(labelsize=7.8, length=2.5, pad=2, color="#111111")
+    cbar.outline.set_edgecolor("#111111")
+    cbar.outline.set_linewidth(0.7)
+    cax.set_title("高程 (m)", fontsize=8.5, fontweight="bold", color="#111111", pad=3)
+
+    handles = [Patch(facecolor="white", edgecolor="#111111", linewidth=1.1, label="研究区范围")]
+    if water_mask is not None:
+        handles.append(Patch(facecolor="#29b6f6", edgecolor="#0284c7", linewidth=0.6, label="水系"))
+    if ls_mask is not None or ls_xs.size > 0:
+        handles.append(
+            Patch(facecolor="#e32424", edgecolor="#991b1b", linewidth=0.6, label="历史滑坡")
+            if ls_mask is not None
+            else Line2D([0], [0], marker="o", color="w", markerfacecolor="#e11d1d", markeredgecolor="white", markersize=6.5, label="历史滑坡")
+        )
+    ax.legend(
+        handles=handles,
+        loc="lower right",
+        bbox_to_anchor=(0.985, 0.018),
+        ncol=1 if len(handles) <= 2 else 2,
+        frameon=False,
+        fontsize=8.8,
+        handlelength=1.6,
+        handleheight=0.95,
+        columnspacing=0.9,
+        labelspacing=0.35,
     )
-
-    # Scale bar
-    span_x = bounds.right - bounds.left
-    if is_geographic:
-        mid_lat = 0.5 * (bounds.bottom + bounds.top)
-        span_m = span_x * 111_320.0 * max(0.2, math.cos(math.radians(mid_lat)))
-    else:
-        span_m = span_x
-    nice_steps = [100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000]
-    bar_m = min(nice_steps, key=lambda s: abs(s - span_m * 0.22))
-    bar_frac = max(0.06, min(0.35, bar_m / max(1.0, span_m)))
-    bar_label = f"{bar_m // 1000} km" if bar_m >= 1000 else f"{bar_m} m"
-    bx0, by0 = 0.04, 0.055
-    ax.add_patch(
-        plt.Rectangle(
-            (bx0 - 0.012, by0 - 0.025),
-            bar_frac + 0.024,
-            0.075,
-            transform=ax.transAxes,
-            fc="white",
-            ec="#cbd5e1",
-            alpha=0.88,
-            zorder=5,
-        )
-    )
-    ax.plot([bx0, bx0 + bar_frac], [by0, by0], transform=ax.transAxes, color="#0f172a", lw=2.8, solid_capstyle="butt", zorder=6)
-    ax.plot([bx0, bx0], [by0 - 0.008, by0 + 0.01], transform=ax.transAxes, color="#0f172a", lw=1.3, zorder=6)
-    ax.plot([bx0 + bar_frac, bx0 + bar_frac], [by0 - 0.008, by0 + 0.01], transform=ax.transAxes, color="#0f172a", lw=1.3, zorder=6)
-    ax.text(bx0 + bar_frac / 2.0, by0 + 0.015, bar_label, transform=ax.transAxes, ha="center", va="bottom", fontsize=8.5, fontweight="bold", color="#0f172a", zorder=6)
 
     figures_dir = output_root / "figures"
     figures_dir.mkdir(parents=True, exist_ok=True)
     fig_path = Path(output_figure) if output_figure else (figures_dir / "00_study_area_overview.png")
-    fig.savefig(fig_path, dpi=220, bbox_inches="tight")
+    fig.savefig(fig_path, dpi=240, bbox_inches="tight", facecolor="white")
     plt.close(fig)
     return {"status": "success", "figure_path": str(fig_path)}
 
@@ -1435,11 +1736,10 @@ def plot_susceptibility_thematic_map(
     output_figure: str | Path | None = None,
     title: str | None = None,
 ) -> dict[str, Any]:
-    """Render a publication-grade 5-level landslide susceptibility thematic map."""
+    """Render a publication-grade ArcGIS-style 5-level landslide susceptibility thematic map."""
     import rasterio
-    from matplotlib.colors import BoundaryNorm, LightSource, ListedColormap
+    from matplotlib.colors import LightSource, to_rgb
     from matplotlib.patches import Patch
-    from matplotlib.lines import Line2D
 
     output_root = Path(output_root)
     manifest = _read_json(output_root / "workflow_manifest.json")
@@ -1454,7 +1754,6 @@ def plot_susceptibility_thematic_map(
         Path(cfg["data_dir"]) if cfg.get("data_dir") else None
     )
     elev_tif = (resolved_data_dir / "elevation.tif") if resolved_data_dir else None
-    label_tif = (resolved_data_dir / LABEL_FILE) if resolved_data_dir else None
 
     _configure_rasterio_proj()
     _set_plot_style()
@@ -1463,14 +1762,12 @@ def plot_susceptibility_thematic_map(
         cls = src.read(1).astype(np.float32)
         bounds = src.bounds
         crs = src.crs
-        tf = src.transform
         height, width = cls.shape
-        is_geographic = bool(crs and crs.is_geographic)
 
+    valid_mask = np.isfinite(cls) & (cls >= 1) & (cls <= 5)
     extent = [bounds.left, bounds.right, bounds.bottom, bounds.top]
-    cls_masked = np.ma.masked_where((cls < 1) | (cls > 5) | ~np.isfinite(cls), cls)
 
-    # Optional DEM hillshade underlay
+    dem = None
     hillshade = None
     if elev_tif is not None and elev_tif.is_file():
         try:
@@ -1480,139 +1777,73 @@ def plot_susceptibility_thematic_map(
                     if esrc.nodata is not None:
                         dem[dem == esrc.nodata] = np.nan
                     med = float(np.nanmedian(dem)) if np.isfinite(dem).any() else 0.0
-                    dem = np.where(np.isfinite(dem), dem, med)
+                    dem_filled = np.where(np.isfinite(dem), dem, med)
                     ls = LightSource(azdeg=315, altdeg=45)
-                    hillshade = ls.hillshade(dem, vert_exag=1.5)
+                    hillshade = ls.hillshade(dem_filled, vert_exag=1.6)
         except Exception:
             hillshade = None
 
-    # Optional landslide points overlay (subsampled if dense)
-    ls_xs, ls_ys = np.array([]), np.array([])
-    if label_tif is not None and label_tif.is_file():
-        try:
-            with rasterio.open(label_tif) as lsrc:
-                if lsrc.shape == (height, width):
-                    lab = lsrc.read(1)
-                    rows, cols = np.nonzero(lab == 1)
-                    if rows.size > 0:
-                        if rows.size > 800:
-                            rng = np.random.default_rng(42)
-                            pick = rng.choice(rows.size, size=800, replace=False)
-                            rows, cols = rows[pick], cols[pick]
-                        xs, ys = rasterio.transform.xy(tf, rows, cols, offset="center")
-                        ls_xs, ls_ys = np.asarray(xs), np.asarray(ys)
-        except Exception:
-            pass
+    palette = ["#5CB346", "#A6D953", "#FFF24D", "#FA9B3D", "#F24438"]
+    short_labels = ["极低易发区", "低易发区", "中易发区", "高易发区", "极高易发区"]
 
-    aspect_ratio = (bounds.right - bounds.left) / max(1e-9, bounds.top - bounds.bottom)
-    fig_w = 8.4
-    fig_h = max(5.6, min(8.2, fig_w / max(0.75, min(1.8, aspect_ratio)) + 0.9))
-    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
-    ax.set_facecolor("#f1f5f9")
+    rgba = np.zeros((height, width, 4), dtype=np.float32)
+    cls_int = np.round(np.where(valid_mask, cls, 0)).astype(np.int32)
+    for k, hex_col in enumerate(palette, start=1):
+        r_c, g_c, b_c = to_rgb(hex_col)
+        m = cls_int == k
+        rgba[m, 0] = r_c
+        rgba[m, 1] = g_c
+        rgba[m, 2] = b_c
+        rgba[m, 3] = 1.0
 
     if hillshade is not None:
-        ax.imshow(hillshade, cmap="gray", extent=extent, origin="upper", alpha=0.38, zorder=1)
+        shade = (0.78 + 0.28 * hillshade).astype(np.float32)
+        rgba[..., :3] = np.clip(rgba[..., :3] * shade[..., None], 0.0, 1.0)
 
-    palette = ["#1a9641", "#a6d96a", "#ffffbf", "#fdae61", "#d7191c"]
-    cmap = ListedColormap(palette)
-    norm = BoundaryNorm([0.5, 1.5, 2.5, 3.5, 4.5, 5.5], cmap.N)
-    ax.imshow(cls_masked, cmap=cmap, norm=norm, extent=extent, origin="upper", alpha=0.86, interpolation="nearest", zorder=2)
+    water_mask = _detect_water_mask(resolved_data_dir, (height, width), valid_mask, dem)
+    if water_mask is not None:
+        rgba[water_mask, 0] = 0.16
+        rgba[water_mask, 1] = 0.72
+        rgba[water_mask, 2] = 0.96
+        rgba[water_mask, 3] = 1.0
 
-    if ls_xs.size > 0:
-        ax.scatter(
-            ls_xs,
-            ls_ys,
-            s=8,
-            c="#0f172a",
-            marker="o",
-            alpha=0.55,
-            edgecolors="white",
-            linewidths=0.3,
-            zorder=4,
-            label="历史滑坡像元",
-        )
+    vleft, vright, vbottom, vtop = _tight_padded_window(valid_mask, bounds, pad_x=0.07, pad_y=0.06, extra_bottom=0.14)
+    aspect_ratio = (vright - vleft) / max(1e-9, vtop - vbottom)
+    fig_w = 8.4
+    fig_h = max(5.2, min(7.6, fig_w / max(0.85, min(1.8, aspect_ratio))))
+    fig, ax = plt.subplots(figsize=(fig_w, fig_h), facecolor="white")
 
-    model_id = str(pred_meta.get("model_id") or cfg.get("model_name") or "random_forest")
-    model_name = MODEL_LABELS.get(model_id, model_id)
-    ax.set_title(title or f"研究区滑坡易发性分区专题图（{model_name}）", fontsize=12.5, pad=10)
-    ax.set_xlabel("经度 (°E)" if is_geographic else "东坐标 X (m)", fontsize=9.5)
-    ax.set_ylabel("纬度 (°N)" if is_geographic else "北坐标 Y (m)", fontsize=9.5)
-    ax.tick_params(labelsize=8.5)
-    ax.grid(True, linestyle=":", linewidth=0.6, color="#64748b", alpha=0.45, zorder=3)
+    ax.imshow(rgba, extent=extent, origin="upper", interpolation="nearest", zorder=2)
+    _draw_study_boundary(ax, valid_mask, extent)
+    _apply_arcgis_frame(ax, vleft, vright, vbottom, vtop, crs)
+    _draw_compass_rose(ax, x0=0.02, y0=0.73, size=0.22)
+    _draw_arcgis_scalebar(ax, vleft, vright, vbottom, vtop, crs, x_frac=0.05, y_frac=0.042)
 
-    # North arrow in top-right corner (axes fraction)
-    ax.annotate(
-        "N",
-        xy=(0.945, 0.94),
-        xytext=(0.945, 0.84),
-        xycoords="axes fraction",
-        textcoords="axes fraction",
-        ha="center",
-        va="center",
-        fontsize=11,
-        fontweight="bold",
-        color="#0f172a",
-        arrowprops=dict(arrowstyle="-|>", color="#0f172a", lw=1.6, mutation_scale=14),
-        bbox=dict(boxstyle="round,pad=0.22", fc="white", ec="#cbd5e1", alpha=0.88),
-        zorder=6,
-    )
-
-    # Metric scale bar in bottom-left corner
-    span_x = bounds.right - bounds.left
-    if is_geographic:
-        mid_lat = 0.5 * (bounds.bottom + bounds.top)
-        span_m = span_x * 111_320.0 * max(0.2, math.cos(math.radians(mid_lat)))
-    else:
-        span_m = span_x
-    target_m = span_m * 0.22
-    nice_steps = [100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000]
-    bar_m = min(nice_steps, key=lambda s: abs(s - target_m))
-    bar_frac = max(0.06, min(0.35, bar_m / max(1.0, span_m)))
-    bar_label = f"{bar_m // 1000} km" if bar_m >= 1000 else f"{bar_m} m"
-
-    bx0, by0 = 0.04, 0.055
-    ax.add_patch(
-        plt.Rectangle(
-            (bx0 - 0.012, by0 - 0.025),
-            bar_frac + 0.024,
-            0.075,
-            transform=ax.transAxes,
-            fc="white",
-            ec="#cbd5e1",
-            alpha=0.88,
-            zorder=5,
-        )
-    )
-    ax.plot([bx0, bx0 + bar_frac], [by0, by0], transform=ax.transAxes, color="#0f172a", lw=2.8, solid_capstyle="butt", zorder=6)
-    ax.plot([bx0, bx0], [by0 - 0.008, by0 + 0.01], transform=ax.transAxes, color="#0f172a", lw=1.3, zorder=6)
-    ax.plot([bx0 + bar_frac, bx0 + bar_frac], [by0 - 0.008, by0 + 0.01], transform=ax.transAxes, color="#0f172a", lw=1.3, zorder=6)
-    ax.text(bx0 + bar_frac / 2.0, by0 + 0.015, bar_label, transform=ax.transAxes, ha="center", va="bottom", fontsize=8.5, fontweight="bold", color="#0f172a", zorder=6)
-
-    # Legend placed cleanly outside right
-    handles = [
-        Patch(facecolor=palette[i], edgecolor="#475569", linewidth=0.5, label=CLASS_LABELS[i + 1])
-        for i in range(5)
-    ]
-    if ls_xs.size > 0:
+    handles = [Patch(facecolor="white", edgecolor="#111111", linewidth=1.15, label="研究区范围")]
+    if water_mask is not None:
+        handles.append(Patch(facecolor="#29b6f6", edgecolor="#0284c7", linewidth=0.55, label="水系"))
+    for i in range(5):
         handles.append(
-            Line2D([0], [0], marker="o", color="w", markerfacecolor="#0f172a", markeredgecolor="white", markersize=6, label="历史滑坡")
+            Patch(facecolor=palette[i], edgecolor="#475569", linewidth=0.55, label=short_labels[i])
         )
     ax.legend(
         handles=handles,
-        title="易发性等级",
-        title_fontsize=9.5,
-        fontsize=8.8,
-        loc="center left",
-        bbox_to_anchor=(1.02, 0.5),
-        frameon=True,
-        facecolor="white",
-        edgecolor="#cbd5e1",
+        loc="lower right",
+        bbox_to_anchor=(0.988, 0.015),
+        ncol=2,
+        frameon=False,
+        fontsize=9.0,
+        handlelength=1.8,
+        handleheight=1.0,
+        columnspacing=1.2,
+        labelspacing=0.38,
     )
 
+    model_id = str(pred_meta.get("model_id") or cfg.get("model_name") or "random_forest")
     figures_dir = output_root / "figures"
     figures_dir.mkdir(parents=True, exist_ok=True)
     fig_path = Path(output_figure) if output_figure else (figures_dir / "07_susceptibility_thematic_map.png")
-    fig.savefig(fig_path, dpi=220, bbox_inches="tight")
+    fig.savefig(fig_path, dpi=240, bbox_inches="tight", facecolor="white")
     plt.close(fig)
     return {"status": "success", "figure_path": str(fig_path), "model_id": model_id}
 

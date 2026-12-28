@@ -966,10 +966,10 @@ class RiskAssessmentWrapper:
             res = generate_docx_report(output_root)
             report_path = Path(res["report_path"])
 
-            # Append Regional Risk Assessment (Hazard x Vulnerability) if computed
-            risk_appended = False
+            # Append Regional Risk Assessment (Hazard x Vulnerability) only if not already embedded natively
+            risk_appended = res.get("report_mode") == "dual_risk"
             risk_json = pdir / "outputs" / "risk_run" / "risk_summary.json"
-            if include_risk_assessment and risk_json.is_file():
+            if include_risk_assessment and risk_json.is_file() and not risk_appended:
                 try:
                     rsum = json.loads(risk_json.read_text(encoding="utf-8"))
                     from docx import Document
