@@ -449,13 +449,16 @@ html[data-theme="dark"] .starter{background:var(--bg-soft);border-color:var(--bo
   background:var(--bg-elev);border-color:var(--border-hi);
   transform:translateY(-2px);box-shadow:var(--shadow-sm);
 }
+.starter.selected{
+  border-color:var(--accent);background:color-mix(in srgb,var(--accent-bg) 55%,var(--bg-elev));
+}
 .starter:active{transform:translateY(0) scale(.99)}
 .starter-hd{display:flex;align-items:center;gap:9px}
 .starter-arrow{
-  margin-left:auto;font-size:13px;color:var(--ink-4);opacity:0;transform:translateX(-4px);
+  margin-left:auto;font-size:11.5px;font-weight:500;color:var(--ink-4);opacity:0;transform:translateY(-2px);
   transition:opacity .16s,transform .16s,color .16s;
 }
-.starter:hover .starter-arrow{opacity:1;transform:translateX(0);color:var(--accent)}
+.starter:hover .starter-arrow,.starter.selected .starter-arrow{opacity:1;transform:translateY(0);color:var(--accent)}
 .s-ic{
   width:28px;height:28px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;
 }
@@ -5504,42 +5507,52 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         <h1>需要分析什么地质灾害问题？</h1>
         <p class="sub">围绕当前研究区开展规范检索、多图层空间分析、易发性评价与滑坡复核</p>
         <div class="starter-grid">
-          <button type="button" class="starter" data-starter="请查询 T/CAGHP 团体标准中的滑坡易发性分级与安全系数要求，并检索秭归示范区历史项目排查简报，给出带原文页码的对比结论。">
+          <button type="button" class="starter" title="点击填入下方输入框，可修改后发送" data-starter="请查询 T/CAGHP 团体标准中的滑坡易发性分级与安全系数要求，并检索当前示范区历史项目排查简报，给出带原文页码的对比结论。">
             <div class="starter-hd">
               <span class="s-ic ic-sky"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
               <b>查规范与项目资料</b>
-              <span class="starter-arrow" aria-hidden="true">→</span>
+              <span class="starter-arrow" aria-hidden="true">填入 ↓</span>
             </div>
             <span>核对 T/CAGHP 安全系数与易发性分级要求，对照历史排查简报并定位页码。</span>
           </button>
-          <button type="button" class="starter" data-starter="请对当前示范区（如我已框选 ROI 则以 ROI 为准）执行多 GIS 联合空间统计，分析坡度>25°且距断裂带≤500m 叠加区内的岩性占比和滑坡密度，并高亮同步地图。">
+          <button type="button" class="starter" title="点击填入下方输入框，可修改后发送" data-starter="请对当前示范区（如我已框选 ROI 则以 ROI 为准）执行多 GIS 联合空间统计，分析坡度>25°且距断裂带≤500m 叠加区内的岩性占比和滑坡密度，并高亮同步地图。">
             <div class="starter-hd">
               <span class="s-ic ic-teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/></svg></span>
               <b>多图层空间统计</b>
-              <span class="starter-arrow" aria-hidden="true">→</span>
+              <span class="starter-arrow" aria-hidden="true">填入 ↓</span>
             </div>
             <span>叠加坡度、断层与岩性图层，实算高危热点面积与历史滑坡密度。</span>
           </button>
-          <button type="button" class="starter" data-starter="请基于当前示范区运行区域滑坡易发性评价，汇总五级分区占比与验证精度，发布专题图层并生成可下载的 Word 评估报告。">
+          <button type="button" class="starter" title="点击填入下方输入框，可修改后发送" data-starter="请基于当前示范区运行区域滑坡易发性评价，汇总五级分区占比与验证精度，发布专题图层并生成可下载的 Word 评估报告。">
             <div class="starter-hd">
               <span class="s-ic ic-amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span>
               <b>区域易发性评价与报告</b>
-              <span class="starter-arrow" aria-hidden="true">→</span>
+              <span class="starter-arrow" aria-hidden="true">填入 ↓</span>
             </div>
             <span>运行空间交叉验证评价模型，汇总分区精度并生成 Word 报告。</span>
           </button>
-          <button type="button" class="starter" data-starter="请基于 InSAR 形变速率提取活动滑坡候选靶区并完成光学切片初筛，把候选区同步高亮到地图供我逐个复核。">
+          <button type="button" class="starter" title="点击填入下方输入框，可修改后发送" data-starter="请基于 InSAR 形变速率提取活动滑坡候选靶区并完成光学切片初筛，把候选区同步高亮到地图供我逐个复核。">
             <div class="starter-hd">
               <span class="s-ic ic-rose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg></span>
               <b>InSAR 滑坡识别与复核</b>
-              <span class="starter-arrow" aria-hidden="true">→</span>
+              <span class="starter-arrow" aria-hidden="true">填入 ↓</span>
             </div>
             <span>提取形变异常靶区，结合光学与形变切片逐个确认纳入隐患台账。</span>
           </button>
         </div>
       </div>
     `;
-    document.querySelectorAll("[data-starter]").forEach(b => b.addEventListener("click", () => sendPrompt(b.dataset.starter)));
+    document.querySelectorAll("[data-starter]").forEach(b => b.addEventListener("click", () => {
+      document.querySelectorAll("[data-starter].selected").forEach(x => x.classList.remove("selected"));
+      b.classList.add("selected");
+      const inp = document.getElementById("cmdInput");
+      if(!inp) return;
+      inp.value = b.dataset.starter || "";
+      autoResizeInput();
+      syncSendButton();
+      inp.focus();
+      try{ inp.setSelectionRange(inp.value.length, inp.value.length); }catch{}
+    }));
   }
 
   async function openNewChat({ keepPanel = false } = {}){
