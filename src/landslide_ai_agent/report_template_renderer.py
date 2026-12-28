@@ -1382,12 +1382,36 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
             )
 
     _add_h2(doc, "4.3  易发性分区栅格统计与专题制图", bookmark=(bm_ids["_Toc_4_3"], "_Toc_4_3"))
-    _add_body(doc, str(narrative.get("susceptibility_analysis") or ""))
+    susc_text = str(narrative.get("susceptibility_analysis") or "")
+    multi_rfr_rows = multi.get("raster_fr_rows") or []
+    multi_rfr_stats = multi.get("model_raster_stats") or []
+    if multi_rfr_stats and len(multi_rfr_stats) >= 2:
+        parts = [
+            f"{m['model_name']}高+极高易发区覆盖 {m['high_very_high_landslide_pct']:.2f}% 历史滑坡（极高区 FR={m['very_high_fr']:.3f}）"
+            for m in multi_rfr_stats
+        ]
+        susc_text = (
+            susc_text.rstrip()
+            + " 同步采用相同的 45%/25%/15%/10%/5% 累计概率分位阈值规则对全部对比模型开展全研究区栅格分区统计对比："
+            + "；".join(parts)
+            + "。"
+        )
+    _add_body(doc, susc_text)
 
-    rfr_rows = rfr.get("rows") or []
+    rfr_rows = multi_rfr_rows if multi_rfr_rows else (rfr.get("rows") or [])
     if rfr_rows:
         t_rfr = next_tbl()
         _add_table_caption(doc, f"表 {t_rfr}  模型五级易发性栅格统计与频率比检验", f"Table {t_rfr} Raster Statistics and Frequency Ratio of Susceptibility Classes")
+        # Build contiguous merge groups & inter-model dividers by model_name
+        merge_groups: list[tuple[int, int]] = []
+        group_bottoms: set[int] = set()
+        g_start = 0
+        for idx in range(1, len(rfr_rows) + 1):
+            if idx == len(rfr_rows) or rfr_rows[idx]["model_name"] != rfr_rows[g_start]["model_name"]:
+                merge_groups.append((g_start, idx - 1))
+                if idx < len(rfr_rows):
+                    group_bottoms.add(idx - 1)
+                g_start = idx
         _add_three_line_table(
             doc,
             ["模型", "易发性等级", "滑坡栅格数", "滑坡占比 (%)", "分区栅格数", "分区占比 (%)", "频率比"],
@@ -1397,7 +1421,10 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
             ],
             [2.4, 2.4, 2.2, 2.2, 2.2, 2.2, 1.8],
             aligns=[WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.RIGHT],
-            merge_col0_groups=[(0, len(rfr_rows) - 1)],
+            merge_col0_groups=merge_groups,
+            group_bottom_rows=group_bottoms,
+            font_size=9.0 if len(rfr_rows) > 5 else 9.5,
+            row_pad_v=32 if len(rfr_rows) > 5 else 44,
         )
 
     t_cls = next_tbl()

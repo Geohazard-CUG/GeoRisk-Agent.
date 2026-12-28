@@ -512,7 +512,6 @@ def _write_class_raster(
         "class_names": {
             str(key): value for key, value in CLASS_NAMES.items()
         },
-        "tie_policy": "stable raster row-major order at equal scores",
     }
 
 

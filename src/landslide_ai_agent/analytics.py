@@ -1936,12 +1936,319 @@ def apply_oversampling(
     return X_out, y_out
 
 
+def compute_multi_model_raster_fr(
+    output_root: str | Path,
+    *,
+    model_ids: tuple[str, ...] = ("random_forest", "logistic_regression", "mlp"),
+    data_dir: str | Path | None = None,
+    oversampling_method: str = "none",
+    max_train_samples: int = 50_000,
+    chunk_rows: int = 256,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Compute whole-study-area 5-level raster FR statistics for multiple models.
+
+    Uses the exact 45%/25%/15%/10%/5% probability-threshold quantile rule
+    (``classify_scores(..., method='quantile', fractions=CLASS_FRACTIONS)``)
+    across all valid pixels in the study area for every compared model.
+    """
+    import rasterio
+    from rasterio.windows import Window
+
+    from .classification import classify_scores
+    from .config import CLASS_FRACTIONS, discover_feature_availability
+    from .models.registry import create_estimator, list_models, predict_positive_probability
+
+    output_root = Path(output_root)
+    manifest = _read_json(output_root / "workflow_manifest.json")
+    pred_meta = _read_json(output_root / "prediction" / "prediction_metadata.json")
+    sample_meta = _read_json(output_root / "samples" / "sample_metadata.json")
+    cfg = manifest.get("config") or {}
+
+    resolved_data_dir = (
+        Path(data_dir)
+        if data_dir is not None
+        else (Path(cfg["data_dir"]) if cfg.get("data_dir") else None)
+    )
+    if resolved_data_dir is None or not resolved_data_dir.is_dir():
+        return {"status": "skipped", "reason": "missing_data_dir", "rows": [], "models": []}
+
+    label_tif = resolved_data_dir / LABEL_FILE
+    if not label_tif.is_file():
+        return {"status": "skipped", "reason": "missing_label_raster", "rows": [], "models": []}
+
+    primary_rfr = compute_susceptibility_raster_fr(output_root, data_dir=resolved_data_dir)
+    primary_model_id = str(pred_meta.get("model_id") or cfg.get("model_name") or "")
+
+    available_ids = {m["model_id"] for m in list_models("tabular_classification") if m["available"]}
+    selected = [m for m in model_ids if m in available_ids]
+    if not selected:
+        return {"status": "skipped", "reason": "no_available_models", "rows": [], "models": []}
+
+    # Fit extra models on identical stratified training sample
+    samples_path = output_root / "samples" / "model_samples.csv"
+    df_all = pd.read_csv(samples_path)
+    if max_train_samples > 0 and len(df_all) > max_train_samples:
+        rng = np.random.default_rng(seed)
+        frac = max_train_samples / float(len(df_all))
+        picked_idx: list[np.ndarray] = []
+        for _, grp in df_all.groupby(["spatial_fold", "label"], sort=True):
+            n_take = min(len(grp), max(1, int(round(len(grp) * frac))))
+            picked_idx.append(rng.choice(grp.index.to_numpy(), size=n_take, replace=False))
+        df_train = df_all.loc[np.sort(np.concatenate(picked_idx))].reset_index(drop=True)
+    else:
+        df_train = df_all
+
+    feature_columns = list(sample_meta.get("feature_columns") or [])
+    categorical = tuple(sample_meta.get("categorical_features") or ("land_use", "lithology"))
+    aspect_rep = str(sample_meta.get("aspect_representation") or "angles")
+    fallback_raw = sample_meta.get("feature_imputation_values") or {}
+    fallback_vals = {
+        col: (float(fallback_raw[col]) if col in fallback_raw and np.isfinite(float(fallback_raw[col])) else 0.0)
+        for col in feature_columns
+    }
+
+    extra_ids = [m for m in selected if m != primary_model_id]
+    fitted_extra: dict[str, Any] = {}
+    if extra_ids:
+        X_tr, y_tr = apply_oversampling(
+            df_train[feature_columns].reset_index(drop=True),
+            df_train["label"].to_numpy(dtype=np.int32),
+            method=oversampling_method,
+            seed=seed,
+        )
+        for mid in extra_ids:
+            if mid == "random_forest":
+                m_params: dict[str, Any] = {"n_estimators": 150, "min_samples_leaf": 2}
+            elif mid == "mlp" and len(X_tr) >= 1000:
+                m_params = {"early_stopping": True, "max_iter": 150, "n_iter_no_change": 10}
+            else:
+                m_params = {}
+            est = create_estimator(
+                mid,
+                seed=seed,
+                parameters=m_params,
+                categorical_features=categorical,
+            )
+            est.fit(X_tr, y_tr)
+            fitted_extra[mid] = est
+
+    # Stream whole-study-area rasters ONCE for all extra models simultaneously
+    extra_scores: dict[str, list[np.ndarray]] = {mid: [] for mid in extra_ids}
+    valid_labels_chunks: list[np.ndarray] = []
+    pixel_area_m2 = 0.0
+
+    if fitted_extra:
+        _configure_rasterio_proj()
+        avail = discover_feature_availability(resolved_data_dir)
+        avail_features = dict(avail.get("available_features") or {})
+        feature_roles = dict(avail.get("feature_roles") or {})
+        aspect_feats = {f for f, r in feature_roles.items() if r == "aspect"} | {
+            "aspect_sin", "aspect_cos", "aspect_flat", "aspect_value"
+        }
+        aspect_fname = next(
+            (avail_features[f] for f in aspect_feats if f in avail_features),
+            "aspect.tif",
+        )
+        feature_files: dict[str, str] = {}
+        for col in feature_columns:
+            if col in avail_features:
+                feature_files[col] = avail_features[col]
+            elif col in aspect_feats and aspect_fname:
+                feature_files[col] = aspect_fname
+
+        needed_files: dict[str, Path] = {}
+        for fname in set(feature_files.values()):
+            fpath = resolved_data_dir / fname
+            if fpath.is_file():
+                needed_files[fname] = fpath
+
+        # Align exact valid-pixel domain with primary model's susceptibility_class.tif
+        # so all models share the exact same total study-area pixel count & landslide count.
+        class_tif = output_root / "prediction" / "susceptibility_class.tif"
+        if not class_tif.is_file():
+            alt_cls = (pred_meta.get("outputs") or {}).get("class_tif")
+            if alt_cls:
+                class_tif = Path(alt_cls)
+
+        opened: dict[str, Any] = {}
+        cls_src = None
+        try:
+            for fname, fpath in needed_files.items():
+                opened[fname] = rasterio.open(fpath)
+            if class_tif.is_file():
+                cls_src = rasterio.open(class_tif)
+            with rasterio.open(label_tif) as lsrc:
+                ref_shape = (lsrc.height, lsrc.width)
+                tf = lsrc.transform
+                pixel_area_m2 = abs(tf.a * tf.e - tf.b * tf.d)
+                compat = {
+                    fname: src
+                    for fname, src in opened.items()
+                    if (src.height, src.width) == ref_shape
+                }
+                use_cls_mask = cls_src is not None and (cls_src.height, cls_src.width) == ref_shape
+                for row_start in range(0, lsrc.height, chunk_rows):
+                    row_count = min(chunk_rows, lsrc.height - row_start)
+                    win = Window(0, row_start, lsrc.width, row_count)
+                    lab_win = lsrc.read(1, window=win)
+                    if use_cls_mask:
+                        c_win = cls_src.read(1, window=win)
+                        valid = (c_win >= 1) & (c_win <= 5)
+                    else:
+                        valid = np.ones((row_count, lsrc.width), dtype=bool)
+                    if not valid.any():
+                        continue
+
+                    src_vals: dict[str, np.ndarray] = {}
+                    for fname, src in compat.items():
+                        arr = src.read(1, window=win, masked=True)
+                        arr_f = np.ma.filled(arr.astype(np.float32), np.nan)
+                        arr_f[~np.isfinite(arr_f)] = np.nan
+                        src_vals[fname] = arr_f
+
+                    aspect_vals: dict[str, np.ndarray] = {}
+                    if aspect_fname in src_vals:
+                        a_raw = src_vals[aspect_fname]
+                        if aspect_rep == "continuous":
+                            aspect_vals = {"aspect_value": a_raw}
+                        else:
+                            flat = (a_raw < 0)
+                            rad = np.deg2rad(np.where(flat, 0.0, a_raw))
+                            sin_v = np.where(np.isnan(a_raw), np.nan, np.where(flat, 0.0, np.sin(rad)))
+                            cos_v = np.where(np.isnan(a_raw), np.nan, np.where(flat, 0.0, np.cos(rad)))
+                            flat_v = np.where(np.isnan(a_raw), np.nan, flat.astype(np.float32))
+                            aspect_vals = {"aspect_sin": sin_v, "aspect_cos": cos_v, "aspect_flat": flat_v}
+
+                    if not use_cls_mask:
+                        for core_col in ("elevation", "slope"):
+                            fn = feature_files.get(core_col)
+                            if fn and fn in src_vals:
+                                valid &= np.isfinite(src_vals[fn])
+                        if not valid.any():
+                            continue
+
+                    chunk_cols: dict[str, np.ndarray] = {}
+                    for col in feature_columns:
+                        fn = feature_files.get(col)
+                        if col in aspect_feats and aspect_vals:
+                            vals = aspect_vals.get(col)
+                        elif fn and fn in src_vals:
+                            vals = src_vals[fn]
+                        else:
+                            vals = None
+                        if vals is None:
+                            chunk_cols[col] = np.full(int(valid.sum()), fallback_vals[col], dtype=np.float32)
+                        else:
+                            v = vals[valid].astype(np.float32, copy=True)
+                            bad = ~np.isfinite(v)
+                            if bad.any():
+                                v[bad] = fallback_vals[col]
+                            chunk_cols[col] = v
+
+                    chunk_df = pd.DataFrame(chunk_cols, columns=feature_columns)
+                    valid_labels_chunks.append((lab_win[valid] == 1))
+                    for mid, est in fitted_extra.items():
+                        probs = predict_positive_probability(est, chunk_df).astype(np.float32)
+                        extra_scores[mid].append(probs)
+        finally:
+            if cls_src is not None:
+                try:
+                    cls_src.close()
+                except Exception:
+                    pass
+            for src in opened.values():
+                try:
+                    src.close()
+                except Exception:
+                    pass
+
+    all_rows: list[dict[str, Any]] = []
+    model_summaries: list[dict[str, Any]] = []
+    labels_flat = np.concatenate(valid_labels_chunks) if valid_labels_chunks else np.zeros(0, dtype=bool)
+    total_ls_extra = int(labels_flat.sum())
+    total_zone_extra = int(labels_flat.size)
+
+    for mid in selected:
+        if mid == primary_model_id and primary_rfr.get("rows"):
+            m_rows = list(primary_rfr["rows"])
+            all_rows.extend(m_rows)
+            cls_meta = (pred_meta.get("classification") or {})
+            model_summaries.append(
+                {
+                    "model_id": mid,
+                    "model_name": primary_rfr["model_name"],
+                    "thresholds": cls_meta.get("thresholds"),
+                    "is_fr_monotonic": bool(primary_rfr.get("is_fr_monotonic")),
+                    "high_very_high_landslide_pct": primary_rfr.get("high_very_high_landslide_pct"),
+                    "high_very_high_zone_pct": primary_rfr.get("high_very_high_zone_pct"),
+                    "very_high_fr": m_rows[-1]["fr"] if m_rows else 0.0,
+                }
+            )
+            continue
+
+        if mid not in extra_scores or not extra_scores[mid] or total_zone_extra == 0:
+            continue
+
+        scores_flat = np.concatenate(extra_scores[mid]).astype(np.float64)
+        classes, cmeta = classify_scores(
+            scores_flat,
+            method="quantile",
+            fractions=dict(CLASS_FRACTIONS),
+        )
+        m_name = MODEL_LABELS.get(mid, mid)
+        m_rows = []
+        frs: list[float] = []
+        for lv in range(1, 6):
+            lv_mask = (classes == lv)
+            z_px = int(lv_mask.sum())
+            l_px = int((lv_mask & labels_flat).sum())
+            z_pct = (z_px / total_zone_extra * 100.0) if total_zone_extra else 0.0
+            l_pct = (l_px / total_ls_extra * 100.0) if total_ls_extra else 0.0
+            fr = (l_pct / z_pct) if z_pct > 0 else 0.0
+            frs.append(fr)
+            m_rows.append(
+                {
+                    "model_id": mid,
+                    "model_name": m_name,
+                    "level": lv,
+                    "class_label": CLASS_LABELS[lv],
+                    "landslide_pixels": l_px,
+                    "landslide_pct": round(l_pct, 2),
+                    "zone_pixels": z_px,
+                    "zone_pct": round(z_pct, 2),
+                    "area_km2": round(z_px * pixel_area_m2 / 1_000_000.0, 3),
+                    "fr": round(fr, 3),
+                }
+            )
+        all_rows.extend(m_rows)
+        model_summaries.append(
+            {
+                "model_id": mid,
+                "model_name": m_name,
+                "thresholds": cmeta.get("thresholds"),
+                "is_fr_monotonic": all(frs[i] <= frs[i + 1] for i in range(len(frs) - 1)),
+                "high_very_high_landslide_pct": round(m_rows[3]["landslide_pct"] + m_rows[4]["landslide_pct"], 2),
+                "high_very_high_zone_pct": round(m_rows[3]["zone_pct"] + m_rows[4]["zone_pct"], 2),
+                "very_high_fr": m_rows[-1]["fr"],
+            }
+        )
+
+    return {
+        "status": "success",
+        "rows": all_rows,
+        "models": model_summaries,
+    }
+
+
 def run_multi_model_comparison(
     output_root: str | Path,
     *,
     model_ids: tuple[str, ...] = ("random_forest", "logistic_regression", "mlp"),
     oversampling_method: str = "none",
     max_samples: int = 50_000,
+    include_raster_fr: bool = True,
+    data_dir: str | Path | None = None,
     seed: int = 42,
 ) -> dict[str, Any]:
     """Optional multi-model comparison on identical spatial folds + DeLong tests + ROC figure."""
@@ -2057,6 +2364,25 @@ def run_multi_model_comparison(
     fig.savefig(roc_fig, dpi=200, bbox_inches="tight")
     plt.close(fig)
 
+    raster_fr_rows: list[dict[str, Any]] = []
+    model_raster_stats: list[dict[str, Any]] = []
+    if include_raster_fr:
+        try:
+            mrfr = compute_multi_model_raster_fr(
+                output_root,
+                model_ids=tuple(selected),
+                data_dir=data_dir,
+                oversampling_method=oversampling_method,
+                max_train_samples=max_samples,
+                seed=seed,
+            )
+            if mrfr.get("status") == "success":
+                raster_fr_rows = mrfr.get("rows") or []
+                model_raster_stats = mrfr.get("models") or []
+        except Exception:
+            raster_fr_rows = []
+            model_raster_stats = []
+
     reports_dir = output_root / "reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
     result = {
@@ -2066,6 +2392,8 @@ def run_multi_model_comparison(
         "comparison_sample_count": len(df),
         "models": model_rows,
         "delong_tests": delong_rows,
+        "raster_fr_rows": raster_fr_rows,
+        "model_raster_stats": model_raster_stats,
         "roc_figure_path": str(roc_fig),
     }
     json_path = reports_dir / "multi_model_comparison.json"
