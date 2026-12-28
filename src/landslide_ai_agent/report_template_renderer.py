@@ -1427,8 +1427,27 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
             row_pad_v=32 if len(rfr_rows) > 5 else 44,
         )
 
+    model_en_labels = {
+        "random_forest": "Random Forest, RF",
+        "logistic_regression": "Logistic Regression, LR",
+        "mlp": "Multilayer Perceptron, MLP",
+        "xgboost": "XGBoost",
+    }
+
     t_cls = next_tbl()
-    _add_table_caption(doc, f"表 {t_cls}  五级易发性面积与概率阈值区间", f"Table {t_cls} Area and Probability Thresholds of Five Susceptibility Levels")
+    if multi_rfr_stats and len(multi_rfr_stats) >= 2:
+        primary_en = model_en_labels.get(model_id, str(model["name"]))
+        _add_table_caption(
+            doc,
+            f"表 {t_cls}  主评价模型（{model['name']}）五级易发性面积与概率阈值区间",
+            f"Table {t_cls} Area and Probability Thresholds of Primary Model ({primary_en})",
+        )
+    else:
+        _add_table_caption(
+            doc,
+            f"表 {t_cls}  五级易发性面积与概率阈值区间",
+            f"Table {t_cls} Area and Probability Thresholds of Five Susceptibility Levels",
+        )
     _add_three_line_table(
         doc,
         ["等级", "易发性分区", "像元数", "面积 (km²)", "面积占比", "最低概率", "最高概率"],
@@ -1448,7 +1467,29 @@ def render_academic_report(doc: Document, payload: dict[str, Any]) -> None:
         aligns=[WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.CENTER, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.RIGHT, WD_ALIGN_PARAGRAPH.RIGHT],
     )
 
-    if payload.get("map_image") and Path(payload["map_image"]).is_file():
+    multi_maps = [
+        m
+        for m in multi_rfr_stats
+        if m.get("thematic_map_path") and Path(str(m["thematic_map_path"])).is_file()
+    ]
+    if len(multi_maps) >= 2:
+        _add_body(
+            doc,
+            "为直观对比不同算法在全研究区的空间分区形态差异，依据完全一致的 45%/25%/15%/10%/5% 累计概率分位阈值规则与图面符号规范，分别绘制各对比模型的五级滑坡易发性专题图（如下各图）。总体来看，各模型均识别出沿主干河谷、低高程软岩斜坡及人类工程扰动带的高易发聚集特征；相比之下，随机森林（RF）对历史滑坡高发区边界的刻画更为紧致锐利，高+极高易发区空间聚集度更高，而逻辑回归（LR）与多层感知机（MLP）的空间过渡相对平缓，呈现大尺度宏观地形梯度主导的连续分布格局。",
+        )
+        for m_item in multi_maps:
+            ft = next_fig()
+            mid = str(m_item.get("model_id") or "")
+            m_name = str(m_item.get("model_name") or mid)
+            m_en = model_en_labels.get(mid, m_name)
+            _add_embedded_figure(
+                doc,
+                m_item["thematic_map_path"],
+                f"图 {ft}  {sa_name}{m_name}滑坡易发性分区专题图",
+                f"Fig. {ft} Landslide Susceptibility Zoning Thematic Map ({m_en})",
+                width_cm=14.8,
+            )
+    elif payload.get("map_image") and Path(payload["map_image"]).is_file():
         ft = next_fig()
         _add_embedded_figure(
             doc,

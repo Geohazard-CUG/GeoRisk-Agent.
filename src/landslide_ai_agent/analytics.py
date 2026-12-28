@@ -1734,6 +1734,8 @@ def plot_susceptibility_thematic_map(
     *,
     data_dir: str | Path | None = None,
     output_figure: str | Path | None = None,
+    class_tif_path: str | Path | None = None,
+    model_id: str | None = None,
     title: str | None = None,
 ) -> dict[str, Any]:
     """Render a publication-grade ArcGIS-style 5-level landslide susceptibility thematic map."""
@@ -1746,9 +1748,9 @@ def plot_susceptibility_thematic_map(
     pred_meta = _read_json(output_root / "prediction" / "prediction_metadata.json")
     cfg = manifest.get("config") or {}
 
-    class_tif = output_root / "prediction" / "susceptibility_class.tif"
+    class_tif = Path(class_tif_path) if class_tif_path is not None else (output_root / "prediction" / "susceptibility_class.tif")
     if not class_tif.is_file():
-        return {"status": "skipped", "reason": "missing susceptibility_class.tif"}
+        return {"status": "skipped", "reason": f"missing {class_tif.name}"}
 
     resolved_data_dir = Path(data_dir) if data_dir is not None else (
         Path(cfg["data_dir"]) if cfg.get("data_dir") else None
@@ -1839,13 +1841,13 @@ def plot_susceptibility_thematic_map(
         labelspacing=0.38,
     )
 
-    model_id = str(pred_meta.get("model_id") or cfg.get("model_name") or "random_forest")
+    resolved_model_id = str(model_id or pred_meta.get("model_id") or cfg.get("model_name") or "random_forest")
     figures_dir = output_root / "figures"
     figures_dir.mkdir(parents=True, exist_ok=True)
     fig_path = Path(output_figure) if output_figure else (figures_dir / "07_susceptibility_thematic_map.png")
     fig.savefig(fig_path, dpi=240, bbox_inches="tight", facecolor="white")
     plt.close(fig)
-    return {"status": "success", "figure_path": str(fig_path), "model_id": model_id}
+    return {"status": "success", "figure_path": str(fig_path), "model_id": resolved_model_id}
 
 
 # ---------------------------------------------------------------------------
@@ -1944,6 +1946,7 @@ def compute_multi_model_raster_fr(
     oversampling_method: str = "none",
     max_train_samples: int = 50_000,
     chunk_rows: int = 256,
+    save_thematic_maps: bool = True,
     seed: int = 42,
 ) -> dict[str, Any]:
     """Compute whole-study-area 5-level raster FR statistics for multiple models.
@@ -2037,6 +2040,8 @@ def compute_multi_model_raster_fr(
     extra_scores: dict[str, list[np.ndarray]] = {mid: [] for mid in extra_ids}
     valid_labels_chunks: list[np.ndarray] = []
     pixel_area_m2 = 0.0
+    full_valid_mask: np.ndarray | None = None
+    ref_profile: dict[str, Any] | None = None
 
     if fitted_extra:
         _configure_rasterio_proj()
@@ -2082,6 +2087,15 @@ def compute_multi_model_raster_fr(
                 ref_shape = (lsrc.height, lsrc.width)
                 tf = lsrc.transform
                 pixel_area_m2 = abs(tf.a * tf.e - tf.b * tf.d)
+                full_valid_mask = np.zeros(ref_shape, dtype=bool)
+                ref_profile = (cls_src.profile if cls_src is not None else lsrc.profile).copy()
+                ref_profile.update(
+                    driver="GTiff",
+                    dtype="uint8",
+                    count=1,
+                    nodata=0,
+                    compress="deflate",
+                )
                 compat = {
                     fname: src
                     for fname, src in opened.items()
@@ -2128,6 +2142,8 @@ def compute_multi_model_raster_fr(
                         if not valid.any():
                             continue
 
+                    full_valid_mask[row_start : row_start + row_count, :] = valid
+
                     chunk_cols: dict[str, np.ndarray] = {}
                     for col in feature_columns:
                         fn = feature_files.get(col)
@@ -2168,12 +2184,27 @@ def compute_multi_model_raster_fr(
     labels_flat = np.concatenate(valid_labels_chunks) if valid_labels_chunks else np.zeros(0, dtype=bool)
     total_ls_extra = int(labels_flat.sum())
     total_zone_extra = int(labels_flat.size)
+    pred_dir = output_root / "prediction"
+    figures_dir = output_root / "figures"
+    primary_map_path = figures_dir / "07_susceptibility_thematic_map.png"
+    primary_cls_tif = pred_dir / "susceptibility_class.tif"
 
     for mid in selected:
         if mid == primary_model_id and primary_rfr.get("rows"):
             m_rows = list(primary_rfr["rows"])
             all_rows.extend(m_rows)
             cls_meta = (pred_meta.get("classification") or {})
+            if save_thematic_maps and not primary_map_path.is_file() and primary_cls_tif.is_file():
+                try:
+                    plot_susceptibility_thematic_map(
+                        output_root,
+                        data_dir=resolved_data_dir,
+                        class_tif_path=primary_cls_tif,
+                        output_figure=primary_map_path,
+                        model_id=mid,
+                    )
+                except Exception:
+                    pass
             model_summaries.append(
                 {
                     "model_id": mid,
@@ -2183,6 +2214,8 @@ def compute_multi_model_raster_fr(
                     "high_very_high_landslide_pct": primary_rfr.get("high_very_high_landslide_pct"),
                     "high_very_high_zone_pct": primary_rfr.get("high_very_high_zone_pct"),
                     "very_high_fr": m_rows[-1]["fr"] if m_rows else 0.0,
+                    "class_tif_path": str(primary_cls_tif) if primary_cls_tif.is_file() else None,
+                    "thematic_map_path": str(primary_map_path) if primary_map_path.is_file() else None,
                 }
             )
             continue
@@ -2222,6 +2255,30 @@ def compute_multi_model_raster_fr(
                 }
             )
         all_rows.extend(m_rows)
+
+        extra_cls_tif: Path | None = None
+        extra_map_fig: Path | None = None
+        if save_thematic_maps and full_valid_mask is not None and ref_profile is not None:
+            try:
+                pred_dir.mkdir(parents=True, exist_ok=True)
+                extra_cls_tif = pred_dir / f"susceptibility_class_{mid}.tif"
+                grid = np.zeros(full_valid_mask.shape, dtype=np.uint8)
+                grid[full_valid_mask] = classes.astype(np.uint8)
+                with rasterio.open(extra_cls_tif, "w", **ref_profile) as dst:
+                    dst.write(grid, 1)
+                extra_map_fig = figures_dir / f"07_susceptibility_thematic_map_{mid}.png"
+                map_res = plot_susceptibility_thematic_map(
+                    output_root,
+                    data_dir=resolved_data_dir,
+                    class_tif_path=extra_cls_tif,
+                    output_figure=extra_map_fig,
+                    model_id=mid,
+                )
+                if map_res.get("status") != "success":
+                    extra_map_fig = None
+            except Exception:
+                extra_map_fig = None
+
         model_summaries.append(
             {
                 "model_id": mid,
@@ -2231,6 +2288,8 @@ def compute_multi_model_raster_fr(
                 "high_very_high_landslide_pct": round(m_rows[3]["landslide_pct"] + m_rows[4]["landslide_pct"], 2),
                 "high_very_high_zone_pct": round(m_rows[3]["zone_pct"] + m_rows[4]["zone_pct"], 2),
                 "very_high_fr": m_rows[-1]["fr"],
+                "class_tif_path": str(extra_cls_tif) if extra_cls_tif and extra_cls_tif.is_file() else None,
+                "thematic_map_path": str(extra_map_fig) if extra_map_fig and extra_map_fig.is_file() else None,
             }
         )
 
