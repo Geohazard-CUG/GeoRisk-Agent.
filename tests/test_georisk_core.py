@@ -293,3 +293,95 @@ def test_syfo_style_artifacts_declare_revise_search_pagination_and_preview(demo_
     assert client.delete(f"/api/projects/demo_zigui/artifacts/{aid1}").status_code == 200
     assert client.delete(f"/api/projects/demo_zigui/artifacts/{aid2}").status_code == 200
     assert client.get("/api/projects/demo_zigui/artifacts").json()["total"] == 0
+
+
+def test_postgresql_backend_end_to_end(tmp_path: Path) -> None:
+    import os
+
+    pg_url = os.environ.get("GEORISK_TEST_DATABASE_URL")
+    if not pg_url:
+        pytest.skip("GEORISK_TEST_DATABASE_URL not set")
+
+    from georisk_core.db import reset_db_cache
+
+    reset_db_cache()
+    cfg = GeoRiskSettings(
+        repo_root=Path(__file__).resolve().parent.parent,
+        data_root=tmp_path / "data",
+        projects_root=tmp_path / "data" / "projects",
+        kb_root=tmp_path / "data" / "kb",
+        kb_db_path=tmp_path / "data" / "kb_index.sqlite3",
+        default_project="demo_zigui",
+        tile_host="127.0.0.1",
+        tile_port=18765,
+        docling_url=None,
+        vlm_api_key=None,
+        vlm_base_url=None,
+        vlm_model="qwen-vl-max",
+        database_url=pg_url,
+    )
+    generate_zigui_demo(cfg, force=True)
+
+    app = create_app(cfg)
+    client = TestClient(app)
+
+    # 1. Health reports PostgreSQL backend
+    h = client.get("/api/health").json()
+    assert h["database"]["backend"] == "postgresql"
+    assert h["database"]["version"].startswith("16.")
+
+    # 2. KB sync + GIN tsvector & literal search on PostgreSQL
+    kb = KBService(cfg)
+    libs = kb.kb_list()["libraries"]
+    assert {item["kb_id"] for item in libs} == {"standards", "projects", "general"}
+    hit_std = kb.kb_search("standards", "T/CAGHP 038-2018")
+    assert hit_std["returned_count"] >= 1
+    hit_cn = kb.kb_search("projects", "归州镇 库水位")
+    assert hit_cn["returned_count"] >= 1
+    doc_read = kb.kb_read(hit_cn["hits"][0]["doc_id"], max_chars=20000)
+    assert "归州镇" in doc_read["content"]
+
+    # 3. Projects + ROI + Map events in PostgreSQL
+    cr = client.post(
+        "/api/projects",
+        json={"name": "PG集成测试区", "project_id": "proj_pg_qa", "region": "三峡库区"},
+        headers={"x-georisk-user": "yusong", "x-georisk-role": "admin"},
+    )
+    assert cr.status_code == 200
+    assert client.post("/api/projects/active", json={"project_id": "proj_pg_qa"}).status_code == 200
+    assert client.get("/api/projects").json()["active_project"] == "proj_pg_qa"
+
+    roi_geo = {"type": "Polygon", "coordinates": [[[110.5, 30.8], [110.6, 30.8], [110.6, 30.9], [110.5, 30.9], [110.5, 30.8]]]}
+    assert client.post("/api/projects/demo_zigui/roi", json={"geojson": roi_geo}).status_code == 200
+    assert client.get("/api/projects/demo_zigui/roi").json()["geojson"]["type"] == "Polygon"
+    assert client.delete("/api/projects/demo_zigui/roi").status_code == 200
+    assert client.get("/api/projects/demo_zigui/roi").json()["geojson"] is None
+
+    # 4. InSAR review persistence in PostgreSQL
+    store = ProjectStore(cfg)
+    insar = InSARLandslideEngine(cfg, store)
+    det = insar.detect_anomalies("demo_zigui", vel_threshold_mm_yr=15.0, min_coherence=0.35, min_slope_deg=10.0)
+    cid = det["candidates"][0]["candidate_id"]
+    rev = insar.submit_review("demo_zigui", candidate_id=cid, decision="confirmed", notes="PG复核确认")
+    assert rev["confirmed_total"] >= 1
+
+    # 5. Artifacts declare + revise + delete in PostgreSQL
+    c1 = client.post(
+        "/api/projects/demo_zigui/artifacts",
+        json={"title": "PG 成果测试", "kind": "document", "content_text": "# v1\nPG存储", "note": "初稿"},
+        headers={"x-georisk-user": "yusong", "x-georisk-role": "admin"},
+    )
+    assert c1.status_code == 200
+    aid = c1.json()["artifact"]["artifact_id"]
+    r2 = client.post(
+        f"/api/projects/demo_zigui/artifacts/{aid}/revise",
+        json={"content_text": "# v2\nPG修订", "note": "修订"},
+        headers={"x-georisk-user": "yusong", "x-georisk-role": "admin"},
+    )
+    assert r2.status_code == 200 and r2.json()["version"]["version"] == 2
+    assert client.delete(f"/api/projects/demo_zigui/artifacts/{aid}").status_code == 200
+    assert client.delete(
+        "/api/projects/proj_pg_qa",
+        headers={"x-georisk-user": "yusong", "x-georisk-role": "admin"},
+    ).status_code == 200
+    reset_db_cache()

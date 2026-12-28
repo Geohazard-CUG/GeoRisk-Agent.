@@ -133,6 +133,68 @@ class DeliverablesService:
         return self._artifacts_root(project_id) / "registry.json"
 
     def _read_registry(self, project_id: str) -> dict[str, Any]:
+        db = getattr(self.store, "db", None)
+        if db is not None:
+            with db.connection() as conn:
+                art_rows = conn.execute(
+                    "SELECT * FROM artifacts WHERE project_id = %s ORDER BY updated_at DESC",
+                    (project_id,),
+                ).fetchall()
+                if art_rows:
+                    ver_rows = conn.execute(
+                        """
+                        SELECT v.*
+                        FROM artifact_versions v
+                        JOIN artifacts a ON a.artifact_id = v.artifact_id
+                        WHERE a.project_id = %s
+                        ORDER BY v.artifact_id, v.version ASC
+                        """,
+                        (project_id,),
+                    ).fetchall()
+                    vers_by_aid: dict[str, list[dict[str, Any]]] = {}
+                    for vr in ver_rows:
+                        vers_by_aid.setdefault(str(vr["artifact_id"]), []).append({
+                            "version": int(vr["version"]),
+                            "version_label": vr["version_label"],
+                            "filename": vr["filename"],
+                            "mime_type": vr["mime_type"],
+                            "size_bytes": int(vr["size_bytes"]),
+                            "note": vr["note"],
+                            "created_by": vr["created_by"],
+                            "created_at": int(vr["created_at"]),
+                            "session_id": vr["session_id"],
+                            "extra_files": list(vr.get("extra_files") or []),
+                        })
+                    items = []
+                    for ar in art_rows:
+                        aid = str(ar["artifact_id"])
+                        items.append({
+                            "artifact_id": aid,
+                            "project_id": str(ar["project_id"]),
+                            "title": ar["title"],
+                            "kind": ar["kind"],
+                            "description": ar["description"],
+                            "session_id": ar["session_id"],
+                            "session_title": ar["session_title"],
+                            "created_by": ar["created_by"],
+                            "created_at": int(ar["created_at"]),
+                            "updated_at": int(ar["updated_at"]),
+                            "current_version": int(ar["current_version"]),
+                            "versions": vers_by_aid.get(aid, []),
+                        })
+                    return {"artifacts": items}
+            # One-time auto-migration if disk registry.json already exists
+            rp = self._registry_path(project_id)
+            if rp.is_file():
+                try:
+                    disk_data = json.loads(rp.read_text(encoding="utf-8"))
+                    if isinstance(disk_data, dict) and disk_data.get("artifacts"):
+                        self._write_registry(project_id, disk_data)
+                        return disk_data
+                except json.JSONDecodeError:
+                    pass
+            return {"artifacts": []}
+
         rp = self._registry_path(project_id)
         if not rp.is_file():
             return {"artifacts": []}
@@ -145,6 +207,72 @@ class DeliverablesService:
         return {"artifacts": []}
 
     def _write_registry(self, project_id: str, data: dict[str, Any]) -> None:
+        db = getattr(self.store, "db", None)
+        if db is not None:
+            arts = data.get("artifacts") or []
+            keep_ids = {str(a["artifact_id"]) for a in arts if a.get("artifact_id")}
+            with db.connection() as conn:
+                existing = conn.execute(
+                    "SELECT artifact_id FROM artifacts WHERE project_id = %s",
+                    (project_id,),
+                ).fetchall()
+                for row in existing:
+                    if str(row["artifact_id"]) not in keep_ids:
+                        conn.execute("DELETE FROM artifacts WHERE artifact_id = %s", (row["artifact_id"],))
+                for a in arts:
+                    aid = str(a["artifact_id"])
+                    conn.execute(
+                        """
+                        INSERT INTO artifacts
+                            (artifact_id, project_id, title, kind, description, session_id,
+                             session_title, created_by, created_at, updated_at, current_version)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        ON CONFLICT (artifact_id) DO UPDATE SET
+                            title = EXCLUDED.title,
+                            kind = EXCLUDED.kind,
+                            description = EXCLUDED.description,
+                            session_id = EXCLUDED.session_id,
+                            session_title = EXCLUDED.session_title,
+                            updated_at = EXCLUDED.updated_at,
+                            current_version = EXCLUDED.current_version
+                        """,
+                        (
+                            aid,
+                            project_id,
+                            str(a.get("title") or aid),
+                            str(a.get("kind") or "document"),
+                            str(a.get("description") or ""),
+                            str(a.get("session_id") or ""),
+                            str(a.get("session_title") or ""),
+                            str(a.get("created_by") or "Agent"),
+                            int(a.get("created_at") or int(time.time())),
+                            int(a.get("updated_at") or int(time.time())),
+                            int(a.get("current_version") or 1),
+                        ),
+                    )
+                    conn.execute("DELETE FROM artifact_versions WHERE artifact_id = %s", (aid,))
+                    for v in a.get("versions") or []:
+                        conn.execute(
+                            """
+                            INSERT INTO artifact_versions
+                                (artifact_id, version, version_label, filename, mime_type,
+                                 size_bytes, note, created_by, created_at, session_id, extra_files)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                            """,
+                            (
+                                aid,
+                                int(v["version"]),
+                                str(v.get("version_label") or f"v{v['version']}"),
+                                str(v.get("filename") or ""),
+                                str(v.get("mime_type") or ""),
+                                int(v.get("size_bytes") or 0),
+                                str(v.get("note") or ""),
+                                str(v.get("created_by") or "Agent"),
+                                int(v.get("created_at") or int(time.time())),
+                                str(v.get("session_id") or ""),
+                                json.dumps(list(v.get("extra_files") or []), ensure_ascii=False),
+                            ),
+                        )
         rp = self._registry_path(project_id)
         tmp = rp.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")

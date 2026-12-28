@@ -5,8 +5,9 @@ from pathlib import Path
 from typing import Any
 
 from ..config import GeoRiskSettings
+from ..db import get_db
 from .parser import parse_document
-from .store import KBStore
+from .store import KBStore, PostgresKBStore
 
 LIBRARY_DESCRIPTIONS: dict[str, tuple[str, str]] = {
     "standards": ("规范与团体标准库", "国标、行业标准、团体标准（如 DZ/T、T/CAGHP）与技术细则"),
@@ -21,7 +22,10 @@ class KBService:
     def __init__(self, settings: GeoRiskSettings) -> None:
         self.settings = settings
         self.settings.ensure_dirs()
-        self.store = KBStore(settings.kb_db_path)
+        db = get_db(settings.database_url)
+        self.store: KBStore | PostgresKBStore = (
+            PostgresKBStore(db) if db is not None else KBStore(settings.kb_db_path)
+        )
 
     def _lib_root(self, kb_id: str) -> Path:
         if kb_id not in LIBRARY_DESCRIPTIONS:

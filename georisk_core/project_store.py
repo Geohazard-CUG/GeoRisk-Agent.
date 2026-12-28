@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import GeoRiskSettings
+from .db import get_db
 
 
 RASTER_LAYER_SPECS: list[dict[str, str]] = [
@@ -74,11 +75,70 @@ class ProjectStore:
     def __init__(self, settings: GeoRiskSettings) -> None:
         self.settings = settings
         self.settings.ensure_dirs()
+        self.db = get_db(settings.database_url)
+        if self.db is not None:
+            self._sync_disk_projects_to_db()
+
+    def _sync_disk_projects_to_db(self) -> None:
+        """Ensure existing disk projects (e.g. demo_zigui) are registered in PostgreSQL."""
+        if self.db is None or not self.settings.projects_root.exists():
+            return
+        active_disk = ""
+        af = self._active_project_file()
+        if af.is_file():
+            active_disk = af.read_text(encoding="utf-8").strip()
+        with self.db.connection() as conn:
+            for d in sorted(self.settings.projects_root.iterdir()):
+                if not d.is_dir() or d.name.startswith("."):
+                    continue
+                meta_file = d / "project.json"
+                if meta_file.is_file():
+                    try:
+                        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                    except json.JSONDecodeError:
+                        meta = {"project_id": d.name, "name": d.name}
+                else:
+                    meta = {"project_id": d.name, "name": d.name}
+                meta.setdefault("project_id", d.name)
+                meta.setdefault("name", d.name)
+                conn.execute(
+                    """
+                    INSERT INTO projects
+                        (project_id, name, region, description, crs, bounds, center,
+                         created_by, created_at, synthetic, meta, is_active)
+                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s::jsonb, %s)
+                    ON CONFLICT (project_id) DO NOTHING
+                    """,
+                    (
+                        d.name,
+                        str(meta.get("name") or d.name),
+                        str(meta.get("region") or ""),
+                        str(meta.get("description") or ""),
+                        str(meta.get("crs") or "EPSG:4326"),
+                        json.dumps(meta.get("bounds")) if meta.get("bounds") is not None else None,
+                        json.dumps(meta.get("center")) if meta.get("center") is not None else None,
+                        str(meta.get("created_by") or "admin"),
+                        str(meta.get("created_at") or datetime.now(timezone.utc).isoformat()),
+                        bool(meta.get("synthetic", False)),
+                        json.dumps(meta, ensure_ascii=False),
+                        d.name == (active_disk or self.settings.default_project),
+                    ),
+                )
+                self.db.sync_project_geom(conn, d.name, meta.get("bounds"))
 
     def _active_project_file(self) -> Path:
         return self.settings.projects_root / ".active_project"
 
     def get_active_project(self) -> str:
+        if self.db is not None:
+            with self.db.connection() as conn:
+                row = conn.execute(
+                    "SELECT project_id FROM projects WHERE is_active = TRUE LIMIT 1"
+                ).fetchone()
+                if row:
+                    pid = str(row["project_id"])
+                    if (self.settings.projects_root / pid).is_dir():
+                        return pid
         af = self._active_project_file()
         if af.is_file():
             pid = af.read_text(encoding="utf-8").strip()
@@ -90,6 +150,10 @@ class ProjectStore:
         pdir = self.project_dir(project_id)
         if not pdir.is_dir():
             raise FileNotFoundError(f"项目不存在：{project_id}")
+        if self.db is not None:
+            with self.db.connection() as conn:
+                conn.execute("UPDATE projects SET is_active = FALSE WHERE is_active = TRUE")
+                conn.execute("UPDATE projects SET is_active = TRUE WHERE project_id = %s", (pdir.name,))
         self._active_project_file().write_text(pdir.name, encoding="utf-8")
         return pdir.name
 
@@ -100,6 +164,33 @@ class ProjectStore:
         return (self.settings.projects_root / pid).resolve()
 
     def list_projects(self) -> list[dict[str, Any]]:
+        if self.db is not None:
+            self._sync_disk_projects_to_db()
+            with self.db.connection() as conn:
+                rows = conn.execute("SELECT * FROM projects ORDER BY project_id ASC").fetchall()
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                pid = str(r["project_id"])
+                d = self.settings.projects_root / pid
+                if not d.is_dir():
+                    continue
+                meta = dict(r.get("meta") or {})
+                meta.update({
+                    "project_id": pid,
+                    "name": r["name"],
+                    "region": r["region"],
+                    "description": r["description"],
+                    "crs": r["crs"],
+                    "bounds": r["bounds"],
+                    "center": r["center"],
+                    "created_by": r["created_by"],
+                    "created_at": r["created_at"],
+                    "synthetic": bool(r["synthetic"]),
+                })
+                meta["raster_count"] = len(list((d / "rasters").glob("*.tif"))) if (d / "rasters").is_dir() else 0
+                meta["vector_count"] = len(list((d / "vectors").glob("*.geojson"))) if (d / "vectors").is_dir() else 0
+                out.append(meta)
+            return out
         out = []
         if not self.settings.projects_root.exists():
             return out
@@ -126,6 +217,24 @@ class ProjectStore:
         pdir = self.project_dir(project_id)
         if not pdir.exists():
             raise FileNotFoundError(f"项目不存在：{pdir.name}")
+        if self.db is not None:
+            with self.db.connection() as conn:
+                r = conn.execute("SELECT * FROM projects WHERE project_id = %s", (pdir.name,)).fetchone()
+            if r is not None:
+                meta = dict(r.get("meta") or {})
+                meta.update({
+                    "project_id": str(r["project_id"]),
+                    "name": r["name"],
+                    "region": r["region"],
+                    "description": r["description"],
+                    "crs": r["crs"],
+                    "bounds": r["bounds"],
+                    "center": r["center"],
+                    "created_by": r["created_by"],
+                    "created_at": r["created_at"],
+                    "synthetic": bool(r["synthetic"]),
+                })
+                return meta
         meta_file = pdir / "project.json"
         if meta_file.is_file():
             return json.loads(meta_file.read_text(encoding="utf-8"))
@@ -136,6 +245,39 @@ class ProjectStore:
         tmp = pdir / "project.json.tmp"
         tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(meta_file)
+        if self.db is not None:
+            pid = str(meta.get("project_id") or pdir.name)
+            with self.db.connection() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO projects
+                        (project_id, name, region, description, crs, bounds, center,
+                         created_by, created_at, synthetic, meta)
+                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s::jsonb)
+                    ON CONFLICT (project_id) DO UPDATE SET
+                        name = EXCLUDED.name,
+                        region = EXCLUDED.region,
+                        description = EXCLUDED.description,
+                        crs = EXCLUDED.crs,
+                        bounds = EXCLUDED.bounds,
+                        center = EXCLUDED.center,
+                        meta = EXCLUDED.meta
+                    """,
+                    (
+                        pid,
+                        str(meta.get("name") or pid),
+                        str(meta.get("region") or ""),
+                        str(meta.get("description") or ""),
+                        str(meta.get("crs") or "EPSG:4326"),
+                        json.dumps(meta.get("bounds")) if meta.get("bounds") is not None else None,
+                        json.dumps(meta.get("center")) if meta.get("center") is not None else None,
+                        str(meta.get("created_by") or "admin"),
+                        str(meta.get("created_at") or datetime.now(timezone.utc).isoformat()),
+                        bool(meta.get("synthetic", False)),
+                        json.dumps(meta, ensure_ascii=False),
+                    ),
+                )
+                self.db.sync_project_geom(conn, pid, meta.get("bounds"))
         return meta
 
     def create_project(
@@ -186,6 +328,13 @@ class ProjectStore:
         if not pdir.is_dir():
             raise FileNotFoundError(f"项目不存在：{pid}")
         shutil.rmtree(pdir)
+        if self.db is not None:
+            with self.db.connection() as conn:
+                conn.execute("DELETE FROM landslide_reviews WHERE project_id = %s", (pid,))
+                conn.execute("DELETE FROM artifacts WHERE project_id = %s", (pid,))
+                conn.execute("DELETE FROM map_events WHERE project_id = %s", (pid,))
+                conn.execute("DELETE FROM project_rois WHERE project_id = %s", (pid,))
+                conn.execute("DELETE FROM projects WHERE project_id = %s", (pid,))
         if self._active_project_file().is_file() and self._active_project_file().read_text(encoding="utf-8").strip() == pid:
             self._active_project_file().unlink(missing_ok=True)
         return {"ok": True, "deleted": pid}
@@ -440,10 +589,24 @@ class ProjectStore:
         pdir = self.project_dir(project_id)
         out_dir = pdir / "outputs"
         out_dir.mkdir(parents=True, exist_ok=True)
+        saved_at = datetime.now(timezone.utc).isoformat()
         payload = {
-            "saved_at": datetime.now(timezone.utc).isoformat(),
+            "saved_at": saved_at,
             "geojson": roi_geojson,
         }
+        if self.db is not None:
+            with self.db.connection() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO project_rois (project_id, saved_at, geojson)
+                    VALUES (%s, %s, %s::jsonb)
+                    ON CONFLICT (project_id) DO UPDATE SET
+                        saved_at = EXCLUDED.saved_at,
+                        geojson = EXCLUDED.geojson
+                    """,
+                    (pdir.name, saved_at, json.dumps(roi_geojson, ensure_ascii=False)),
+                )
+                self.db.sync_roi_geom(conn, pdir.name, roi_geojson)
         (out_dir / "current_roi.geojson").write_text(
             json.dumps(payload, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -451,10 +614,26 @@ class ProjectStore:
         return payload
 
     def get_roi(self, project_id: str | None = None) -> dict[str, Any] | None:
-        path = self.project_dir(project_id) / "outputs" / "current_roi.geojson"
+        pdir = self.project_dir(project_id)
+        if self.db is not None:
+            with self.db.connection() as conn:
+                row = conn.execute(
+                    "SELECT saved_at, geojson FROM project_rois WHERE project_id = %s",
+                    (pdir.name,),
+                ).fetchone()
+            if row is not None:
+                return {"saved_at": row["saved_at"], "geojson": row["geojson"]}
+        path = pdir / "outputs" / "current_roi.geojson"
         if not path.is_file():
             return None
         return json.loads(path.read_text(encoding="utf-8"))
+
+    def clear_roi(self, project_id: str | None = None) -> None:
+        pdir = self.project_dir(project_id)
+        if self.db is not None:
+            with self.db.connection() as conn:
+                conn.execute("DELETE FROM project_rois WHERE project_id = %s", (pdir.name,))
+        (pdir / "outputs" / "current_roi.geojson").unlink(missing_ok=True)
 
     def push_map_event(
         self,
@@ -467,6 +646,44 @@ class ProjectStore:
         message: str | None = None,
     ) -> dict[str, Any]:
         pdir = self.project_dir(project_id)
+        now = datetime.now(timezone.utc).isoformat()
+        if self.db is not None:
+            with self.db.connection() as conn:
+                row = conn.execute(
+                    """
+                    INSERT INTO map_events (project_id, event_type, bbox, active_layers, highlight_id, message, created_at)
+                    VALUES (%s, %s, %s::jsonb, %s::jsonb, %s, %s, %s)
+                    RETURNING seq
+                    """,
+                    (
+                        pdir.name,
+                        event_type,
+                        json.dumps(bbox) if bbox is not None else None,
+                        json.dumps(active_layers, ensure_ascii=False) if active_layers is not None else None,
+                        highlight_id,
+                        message,
+                        now,
+                    ),
+                ).fetchone()
+                # Keep last 100 events per project
+                conn.execute(
+                    """
+                    DELETE FROM map_events
+                    WHERE project_id = %s AND seq NOT IN (
+                        SELECT seq FROM map_events WHERE project_id = %s ORDER BY seq DESC LIMIT 100
+                    )
+                    """,
+                    (pdir.name, pdir.name),
+                )
+            return {
+                "seq": int(row["seq"]) if row else int(time.time() * 1000),
+                "timestamp": now,
+                "type": event_type,
+                "bbox": bbox,
+                "active_layers": active_layers,
+                "highlight_id": highlight_id,
+                "message": message,
+            }
         out_dir = pdir / "outputs"
         out_dir.mkdir(parents=True, exist_ok=True)
         events_file = out_dir / "map_events.json"
@@ -478,7 +695,7 @@ class ProjectStore:
                 events = []
         event = {
             "seq": int(time.time() * 1000),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": now,
             "type": event_type,
             "bbox": bbox,
             "active_layers": active_layers,
@@ -494,7 +711,22 @@ class ProjectStore:
         return event
 
     def get_map_events(self, project_id: str | None = None, since_seq: int = 0) -> list[dict[str, Any]]:
-        events_file = self.project_dir(project_id) / "outputs" / "map_events.json"
+        pdir = self.project_dir(project_id)
+        if self.db is not None:
+            with self.db.connection() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT seq, created_at AS timestamp, event_type AS type,
+                           bbox, active_layers, highlight_id, message
+                    FROM map_events
+                    WHERE project_id = %s AND seq > %s
+                    ORDER BY seq ASC
+                    LIMIT 50
+                    """,
+                    (pdir.name, int(since_seq)),
+                ).fetchall()
+            return [dict(r) for r in rows]
+        events_file = pdir / "outputs" / "map_events.json"
         if not events_file.is_file():
             return []
         try:

@@ -354,6 +354,39 @@ class InSARLandslideEngine:
         )
 
     def _load_reviews(self, pdir: Path) -> dict[str, Any]:
+        db = getattr(self.store, "db", None)
+        if db is not None:
+            with db.connection() as conn:
+                rows = conn.execute(
+                    "SELECT * FROM landslide_reviews WHERE project_id = %s",
+                    (pdir.name,),
+                ).fetchall()
+            if rows:
+                out: dict[str, Any] = {}
+                for r in rows:
+                    cid = str(r["candidate_id"])
+                    out[cid] = {
+                        "candidate_id": cid,
+                        "decision": r["decision"],
+                        "notes": r["notes"],
+                        "reviewer": r["reviewer"],
+                        "reviewed_at": r["reviewed_at"],
+                        "centroid_text": r["centroid_text"],
+                        "peak_vel_mm_yr": r["peak_vel_mm_yr"],
+                        "area_km2": r["area_km2"],
+                    }
+                return out
+            # Auto-import legacy disk JSON into PostgreSQL once
+            reviews_path = pdir / "outputs" / "landslide_reviews.json"
+            if reviews_path.is_file():
+                try:
+                    disk_revs = json.loads(reviews_path.read_text(encoding="utf-8"))
+                    if isinstance(disk_revs, dict) and disk_revs:
+                        self._save_reviews(pdir, disk_revs)
+                        return disk_revs
+                except json.JSONDecodeError:
+                    pass
+            return {}
         reviews_path = pdir / "outputs" / "landslide_reviews.json"
         if not reviews_path.is_file():
             return {}
@@ -361,6 +394,45 @@ class InSARLandslideEngine:
             return json.loads(reviews_path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             return {}
+
+    def _save_reviews(self, pdir: Path, reviews: dict[str, Any]) -> None:
+        db = getattr(self.store, "db", None)
+        if db is not None:
+            with db.connection() as conn:
+                for cid, item in reviews.items():
+                    conn.execute(
+                        """
+                        INSERT INTO landslide_reviews
+                            (project_id, candidate_id, decision, notes, reviewer, reviewed_at,
+                             centroid_text, peak_vel_mm_yr, area_km2, meta)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                        ON CONFLICT (project_id, candidate_id) DO UPDATE SET
+                            decision = EXCLUDED.decision,
+                            notes = EXCLUDED.notes,
+                            reviewer = EXCLUDED.reviewer,
+                            reviewed_at = EXCLUDED.reviewed_at,
+                            centroid_text = EXCLUDED.centroid_text,
+                            peak_vel_mm_yr = EXCLUDED.peak_vel_mm_yr,
+                            area_km2 = EXCLUDED.area_km2,
+                            meta = EXCLUDED.meta
+                        """,
+                        (
+                            pdir.name,
+                            str(item.get("candidate_id") or cid),
+                            str(item.get("decision") or "pending"),
+                            str(item.get("notes") or ""),
+                            str(item.get("reviewer") or "专家复核"),
+                            str(item.get("reviewed_at") or datetime.now(timezone.utc).isoformat()),
+                            item.get("centroid_text"),
+                            float(item["peak_vel_mm_yr"]) if item.get("peak_vel_mm_yr") is not None else None,
+                            float(item["area_km2"]) if item.get("area_km2") is not None else None,
+                            json.dumps(item, ensure_ascii=False),
+                        ),
+                    )
+        (pdir / "outputs" / "landslide_reviews.json").write_text(
+            json.dumps(reviews, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
 
     def submit_review(
         self,
@@ -404,10 +476,7 @@ class InSARLandslideEngine:
             "peak_vel_mm_yr": matched_props.get("peak_vel_mm_yr"),
             "area_km2": matched_props.get("area_km2"),
         }
-        (pdir / "outputs" / "landslide_reviews.json").write_text(
-            json.dumps(reviews, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        self._save_reviews(pdir, reviews)
         decision_zh = {
             "confirmed": "已确认隐患",
             "rejected": "已标为误报",

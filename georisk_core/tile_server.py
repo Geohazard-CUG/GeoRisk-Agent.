@@ -136,11 +136,17 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     def health() -> dict[str, Any]:
         import shutil as _shutil
 
+        db_info = (
+            store.db.health_summary()
+            if store.db is not None
+            else {"backend": "sqlite_json", "postgis": False}
+        )
         return {
             "status": "ok",
             "version": "0.1.0",
             "default_project": cfg.default_project,
             "projects": [p["project_id"] for p in store.list_projects()],
+            "database": db_info,
             "docling_enabled": bool(cfg.docling_url),
             "ocr_enabled": bool(_shutil.which("tesseract") and _shutil.which("pdftoppm")),
             "pdf_export_enabled": bool(_shutil.which("soffice") or _shutil.which("libreoffice")),
@@ -426,10 +432,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
 
     @app.delete("/api/projects/{project_id}/roi")
     def delete_roi(project_id: str) -> dict[str, Any]:
-        pdir = store.project_dir(project_id)
-        roi_file = pdir / "outputs" / "current_roi.geojson"
-        if roi_file.is_file():
-            roi_file.unlink()
+        store.clear_roi(project_id)
         return {"ok": True}
 
     @app.post("/api/projects/{project_id}/quick-stats")

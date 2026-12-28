@@ -129,6 +129,7 @@
         env:
           GEORISK_REPO_ROOT: /Users/z333d/projects/GeoRisk-Agent
           GEORISK_DEFAULT_PROJECT: demo_zigui
+          GEORISK_DATABASE_URL: !!js process.env.GEORISK_DATABASE_URL || ''
         toolCallTimeoutMs: 300000
         failOnStartupError: false
 

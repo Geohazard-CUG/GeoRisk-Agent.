@@ -21,6 +21,7 @@ class GeoRiskSettings:
     vlm_api_key: str | None
     vlm_base_url: str | None
     vlm_model: str
+    database_url: str | None = None
 
     @classmethod
     def from_env(cls, repo_root: Path | None = None) -> "GeoRiskSettings":
@@ -46,6 +47,11 @@ class GeoRiskSettings:
         kb_db_path = Path(
             os.environ.get("GEORISK_KB_DB", data_root / "kb_index.sqlite3")
         ).resolve()
+        database_url = (
+            os.environ.get("GEORISK_DATABASE_URL")
+            or os.environ.get("DATABASE_URL")
+            or None
+        )
         return cls(
             repo_root=root,
             data_root=data_root,
@@ -59,6 +65,7 @@ class GeoRiskSettings:
             vlm_api_key=os.environ.get("GEORISK_VLM_API_KEY") or None,
             vlm_base_url=os.environ.get("GEORISK_VLM_BASE_URL") or None,
             vlm_model=os.environ.get("GEORISK_VLM_MODEL", "qwen-vl-max"),
+            database_url=database_url.strip() if database_url else None,
         )
 
     def ensure_dirs(self) -> None:

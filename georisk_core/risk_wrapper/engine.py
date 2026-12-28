@@ -772,6 +772,31 @@ class RiskAssessmentWrapper:
         )
         return res
 
+    def _load_confirmed_reviews(self, pdir: Path) -> list[dict[str, Any]]:
+        db = getattr(self.store, "db", None)
+        if db is not None:
+            with db.connection() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT candidate_id, decision, notes, reviewer, reviewed_at,
+                           centroid_text, peak_vel_mm_yr, area_km2
+                    FROM landslide_reviews
+                    WHERE project_id = %s AND decision = 'confirmed'
+                    ORDER BY candidate_id ASC
+                    """,
+                    (pdir.name,),
+                ).fetchall()
+            if rows:
+                return [dict(r) for r in rows]
+        rev_json = pdir / "outputs" / "landslide_reviews.json"
+        if not rev_json.is_file():
+            return []
+        try:
+            revs = json.loads(rev_json.read_text(encoding="utf-8"))
+            return [r for r in revs.values() if r.get("decision") == "confirmed"]
+        except json.JSONDecodeError:
+            return []
+
     def _build_custom_outline_report(
         self,
         pdir: Path,
@@ -792,11 +817,7 @@ class RiskAssessmentWrapper:
         model0 = (eval_data.get("models") or [{}])[0]
         risk_json = pdir / "outputs" / "risk_run" / "risk_summary.json"
         risk_data = json.loads(risk_json.read_text(encoding="utf-8")) if (include_risk_assessment and risk_json.is_file()) else None
-        rev_json = pdir / "outputs" / "landslide_reviews.json"
-        confirmed_insar = []
-        if include_confirmed_insar and rev_json.is_file():
-            revs = json.loads(rev_json.read_text(encoding="utf-8"))
-            confirmed_insar = [r for r in revs.values() if r.get("decision") == "confirmed"]
+        confirmed_insar = self._load_confirmed_reviews(pdir) if include_confirmed_insar else []
 
         doc = Document()
         doc.add_heading(title, level=0)
@@ -992,31 +1013,28 @@ class RiskAssessmentWrapper:
             # Optionally append confirmed InSAR landslide inventory summary into the generated DOCX
             confirmed_count = 0
             if include_confirmed_insar:
-                reviews_path = pdir / "outputs" / "landslide_reviews.json"
-                if reviews_path.is_file():
-                    reviews = json.loads(reviews_path.read_text(encoding="utf-8"))
-                    confirmed = [r for r in reviews.values() if r.get("decision") == "confirmed"]
-                    confirmed_count = len(confirmed)
-                    if confirmed:
-                        from docx import Document
+                confirmed = self._load_confirmed_reviews(pdir)
+                confirmed_count = len(confirmed)
+                if confirmed:
+                    from docx import Document
 
-                        doc = Document(str(report_path))
-                        doc.add_heading("附：InSAR 形变与光学联合识别人工复核清单", level=1)
-                        doc.add_paragraph(
-                            f"本次基于 InSAR 形变异常聚类与光学影像判读，经专家地图复核确认活动性滑坡候选体共 {confirmed_count} 处："
-                        )
-                        tbl = doc.add_table(rows=1, cols=5)
-                        hdr = tbl.rows[0].cells
-                        for i, htitle in enumerate(["编号", "中心坐标", "峰值形变(mm/yr)", "面积(km²)", "专家复核备注"]):
-                            hdr[i].text = htitle
-                        for item in confirmed:
-                            row = tbl.add_row().cells
-                            row[0].text = str(item.get("candidate_id", ""))
-                            row[1].text = str(item.get("centroid_text", ""))
-                            row[2].text = str(item.get("peak_vel_mm_yr", ""))
-                            row[3].text = str(item.get("area_km2", ""))
-                            row[4].text = str(item.get("notes") or "专家地图复核确认")
-                        doc.save(report_path)
+                    doc = Document(str(report_path))
+                    doc.add_heading("附：InSAR 形变与光学联合识别人工复核清单", level=1)
+                    doc.add_paragraph(
+                        f"本次基于 InSAR 形变异常聚类与光学影像判读，经专家地图复核确认活动性滑坡候选体共 {confirmed_count} 处："
+                    )
+                    tbl = doc.add_table(rows=1, cols=5)
+                    hdr = tbl.rows[0].cells
+                    for i, htitle in enumerate(["编号", "中心坐标", "峰值形变(mm/yr)", "面积(km²)", "专家复核备注"]):
+                        hdr[i].text = htitle
+                    for item in confirmed:
+                        row = tbl.add_row().cells
+                        row[0].text = str(item.get("candidate_id", ""))
+                        row[1].text = str(item.get("centroid_text", ""))
+                        row[2].text = str(item.get("peak_vel_mm_yr", ""))
+                        row[3].text = str(item.get("area_km2", ""))
+                        row[4].text = str(item.get("notes") or "专家地图复核确认")
+                    doc.save(report_path)
 
             res["confirmed_insar_landslides_appended"] = confirmed_count
 
