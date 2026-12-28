@@ -239,6 +239,34 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.post("/api/projects/{project_id}/upload-zip")
+    async def upload_project_zip(
+        project_id: str,
+        request: Request,
+        filename: str = Query(default="bundle.zip"),
+        auto_align: bool = Query(default=True),
+    ) -> dict[str, Any]:
+        raw_bytes = await request.body()
+        try:
+            res = store.import_zip_bundle(
+                project_id,
+                raw_bytes=raw_bytes,
+                filename=filename,
+                auto_align=auto_align,
+            )
+            n_r = len(res.get("imported_rasters") or [])
+            n_v = len(res.get("imported_vectors") or [])
+            store.push_map_event(
+                project_id,
+                event_type="layer_uploaded",
+                message=f"ZIP 批量导入完成：栅格 {n_r} 个、矢量 {n_v} 个",
+            )
+            return res
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.delete("/api/projects/{project_id}/layers/{category}/{layer_id}")
     def delete_project_layer(project_id: str, category: str, layer_id: str) -> dict[str, Any]:
         try:

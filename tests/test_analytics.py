@@ -135,3 +135,87 @@ def test_demo_zigui_enhanced_analytics_end_to_end() -> None:
     assert abs(sum(r["zone_pct"] for r in rfr["rows"]) - 100.0) < 0.2
     assert abs(sum(r["landslide_pct"] for r in rfr["rows"]) - 100.0) < 0.2
     assert rfr["rows"][4]["fr"] > rfr["rows"][0]["fr"]
+    assert Path(res["thematic_map"]["figure_path"]).is_file()
+
+
+def test_oversampling_methods_balance_minority_class() -> None:
+    from landslide_ai_agent.analytics import apply_oversampling
+
+    rng = np.random.default_rng(10)
+    X = pd.DataFrame(
+        {
+            "f1": np.concatenate([rng.normal(0, 1, 60), rng.normal(2, 1, 20)]),
+            "f2": np.concatenate([rng.normal(0, 1, 60), rng.normal(2, 1, 20)]),
+        }
+    )
+    y = np.array([0] * 60 + [1] * 20)
+    for method in ("smote", "borderline_smote", "adasyn"):
+        Xr, yr = apply_oversampling(X, y, method=method, seed=42)
+        assert len(Xr) == 120
+        assert int((yr == 1).sum()) == 60
+        assert int((yr == 0).sum()) == 60
+
+
+def test_zip_batch_import_auto_align_rasterize_and_manifest(tmp_path: Path) -> None:
+    import io
+    import json
+    import zipfile
+    import rasterio
+    from rasterio.transform import from_bounds
+    from dataclasses import replace
+    from georisk_core.config import GeoRiskSettings
+    from georisk_core.project_store import ProjectStore
+    from landslide_ai_agent.config import discover_feature_availability
+
+    settings = replace(
+        GeoRiskSettings.from_env(),
+        data_root=tmp_path,
+        projects_root=tmp_path / "projects",
+        kb_root=tmp_path / "kb",
+        kb_db_path=tmp_path / "kb.sqlite3",
+        database_url="",
+    )
+    store = ProjectStore(settings)
+    proj = store.create_project(name="水布垭测试区", region="湖北巴东")
+    pid = proj["project_id"]
+
+    # Build synthetic ZIP: 32x32 elevation (ref), 16x16 misaligned slope, custom slope_length, and landslides.geojson
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        def _tif_bytes(w: int, h: int, arr: np.ndarray) -> bytes:
+            b = io.BytesIO()
+            tf = from_bounds(110.0, 30.0, 110.1, 30.1, w, h)
+            with rasterio.MemoryFile() as mf:
+                with mf.open(driver="GTiff", width=w, height=h, count=1, dtype="float32", crs="EPSG:4326", transform=tf) as dst:
+                    dst.write(arr.astype(np.float32), 1)
+                return mf.read()
+
+        zf.writestr("elevation.tif", _tif_bytes(32, 32, np.linspace(200, 900, 32 * 32).reshape(32, 32)))
+        zf.writestr("slope.tif", _tif_bytes(16, 16, np.linspace(5, 45, 16 * 16).reshape(16, 16)))
+        zf.writestr("slope_length.tif", _tif_bytes(32, 32, np.linspace(10, 300, 32 * 32).reshape(32, 32)))
+        gj = {
+            "type": "FeatureCollection",
+            "features": [
+                {"type": "Feature", "properties": {"id": 1}, "geometry": {"type": "Point", "coordinates": [110.05, 30.05]}},
+                {"type": "Feature", "properties": {"id": 2}, "geometry": {"type": "Point", "coordinates": [110.03, 30.07]}},
+            ],
+        }
+        zf.writestr("landslides.geojson", json.dumps(gj))
+
+    res = store.import_zip_bundle(pid, raw_bytes=buf.getvalue(), filename="shuibuya.zip", auto_align=True)
+    assert res["ok"] is True
+    assert "slope" in res["reprojected_rasters"]
+    assert res["rasterized_label"] is True
+    assert "slope_length" in res["custom_factors"]
+
+    rdir = store.project_dir(pid) / "rasters"
+    with rasterio.open(rdir / "slope.tif") as ssrc, rasterio.open(rdir / "elevation.tif") as esrc:
+        assert ssrc.shape == esrc.shape == (32, 32)
+    with rasterio.open(rdir / "landslide_locations.tif") as lsrc:
+        assert int((lsrc.read(1) == 1).sum()) >= 2
+
+    avail = discover_feature_availability(rdir)
+    assert avail["label_file"] == "landslide_locations.tif"
+    assert "slope_length" in avail["available_features"]
+    assert "elevation" in avail["available_features"]
+    assert "slope" in avail["available_features"]

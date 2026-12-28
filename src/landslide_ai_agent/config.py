@@ -325,6 +325,8 @@ class WorkflowConfig:
     )
     seed: int = 42
     negative_ratio: float = 1.0
+    negative_buffer_m: float = 0.0
+    oversampling_method: str = "none"
     block_rows: int = 5
     block_cols: int = 5
     n_folds: int = 5

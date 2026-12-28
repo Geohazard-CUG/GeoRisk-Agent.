@@ -1262,7 +1262,406 @@ def compute_delong_matrix(
 
 
 # ---------------------------------------------------------------------------
-# 6. Unified Phase-1 Orchestrator
+# 6. High-Resolution Susceptibility Thematic Map (Figure 7 / 9)
+# ---------------------------------------------------------------------------
+
+def plot_susceptibility_thematic_map(
+    output_root: str | Path,
+    *,
+    data_dir: str | Path | None = None,
+    output_figure: str | Path | None = None,
+    title: str | None = None,
+) -> dict[str, Any]:
+    """Render a publication-grade 5-level landslide susceptibility thematic map."""
+    import rasterio
+    from matplotlib.colors import BoundaryNorm, LightSource, ListedColormap
+    from matplotlib.patches import Patch
+    from matplotlib.lines import Line2D
+
+    output_root = Path(output_root)
+    manifest = _read_json(output_root / "workflow_manifest.json")
+    pred_meta = _read_json(output_root / "prediction" / "prediction_metadata.json")
+    cfg = manifest.get("config") or {}
+
+    class_tif = output_root / "prediction" / "susceptibility_class.tif"
+    if not class_tif.is_file():
+        return {"status": "skipped", "reason": "missing susceptibility_class.tif"}
+
+    resolved_data_dir = Path(data_dir) if data_dir is not None else (
+        Path(cfg["data_dir"]) if cfg.get("data_dir") else None
+    )
+    elev_tif = (resolved_data_dir / "elevation.tif") if resolved_data_dir else None
+    label_tif = (resolved_data_dir / LABEL_FILE) if resolved_data_dir else None
+
+    _configure_rasterio_proj()
+    _set_plot_style()
+
+    with rasterio.open(class_tif) as src:
+        cls = src.read(1).astype(np.float32)
+        bounds = src.bounds
+        crs = src.crs
+        tf = src.transform
+        height, width = cls.shape
+        is_geographic = bool(crs and crs.is_geographic)
+
+    extent = [bounds.left, bounds.right, bounds.bottom, bounds.top]
+    cls_masked = np.ma.masked_where((cls < 1) | (cls > 5) | ~np.isfinite(cls), cls)
+
+    # Optional DEM hillshade underlay
+    hillshade = None
+    if elev_tif is not None and elev_tif.is_file():
+        try:
+            with rasterio.open(elev_tif) as esrc:
+                if esrc.shape == (height, width):
+                    dem = esrc.read(1).astype(np.float64)
+                    if esrc.nodata is not None:
+                        dem[dem == esrc.nodata] = np.nan
+                    med = float(np.nanmedian(dem)) if np.isfinite(dem).any() else 0.0
+                    dem = np.where(np.isfinite(dem), dem, med)
+                    ls = LightSource(azdeg=315, altdeg=45)
+                    hillshade = ls.hillshade(dem, vert_exag=1.5)
+        except Exception:
+            hillshade = None
+
+    # Optional landslide points overlay (subsampled if dense)
+    ls_xs, ls_ys = np.array([]), np.array([])
+    if label_tif is not None and label_tif.is_file():
+        try:
+            with rasterio.open(label_tif) as lsrc:
+                if lsrc.shape == (height, width):
+                    lab = lsrc.read(1)
+                    rows, cols = np.nonzero(lab == 1)
+                    if rows.size > 0:
+                        if rows.size > 800:
+                            rng = np.random.default_rng(42)
+                            pick = rng.choice(rows.size, size=800, replace=False)
+                            rows, cols = rows[pick], cols[pick]
+                        xs, ys = rasterio.transform.xy(tf, rows, cols, offset="center")
+                        ls_xs, ls_ys = np.asarray(xs), np.asarray(ys)
+        except Exception:
+            pass
+
+    aspect_ratio = (bounds.right - bounds.left) / max(1e-9, bounds.top - bounds.bottom)
+    fig_w = 8.4
+    fig_h = max(5.6, min(8.2, fig_w / max(0.75, min(1.8, aspect_ratio)) + 0.9))
+    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
+    ax.set_facecolor("#f1f5f9")
+
+    if hillshade is not None:
+        ax.imshow(hillshade, cmap="gray", extent=extent, origin="upper", alpha=0.38, zorder=1)
+
+    palette = ["#1a9641", "#a6d96a", "#ffffbf", "#fdae61", "#d7191c"]
+    cmap = ListedColormap(palette)
+    norm = BoundaryNorm([0.5, 1.5, 2.5, 3.5, 4.5, 5.5], cmap.N)
+    ax.imshow(cls_masked, cmap=cmap, norm=norm, extent=extent, origin="upper", alpha=0.86, interpolation="nearest", zorder=2)
+
+    if ls_xs.size > 0:
+        ax.scatter(
+            ls_xs,
+            ls_ys,
+            s=8,
+            c="#0f172a",
+            marker="o",
+            alpha=0.55,
+            edgecolors="white",
+            linewidths=0.3,
+            zorder=4,
+            label="历史滑坡像元",
+        )
+
+    model_id = str(pred_meta.get("model_id") or cfg.get("model_name") or "random_forest")
+    model_name = MODEL_LABELS.get(model_id, model_id)
+    ax.set_title(title or f"研究区滑坡易发性分区专题图（{model_name}）", fontsize=12.5, pad=10)
+    ax.set_xlabel("经度 (°E)" if is_geographic else "东坐标 X (m)", fontsize=9.5)
+    ax.set_ylabel("纬度 (°N)" if is_geographic else "北坐标 Y (m)", fontsize=9.5)
+    ax.tick_params(labelsize=8.5)
+    ax.grid(True, linestyle=":", linewidth=0.6, color="#64748b", alpha=0.45, zorder=3)
+
+    # North arrow in top-right corner (axes fraction)
+    ax.annotate(
+        "N",
+        xy=(0.945, 0.94),
+        xytext=(0.945, 0.84),
+        xycoords="axes fraction",
+        textcoords="axes fraction",
+        ha="center",
+        va="center",
+        fontsize=11,
+        fontweight="bold",
+        color="#0f172a",
+        arrowprops=dict(arrowstyle="-|>", color="#0f172a", lw=1.6, mutation_scale=14),
+        bbox=dict(boxstyle="round,pad=0.22", fc="white", ec="#cbd5e1", alpha=0.88),
+        zorder=6,
+    )
+
+    # Metric scale bar in bottom-left corner
+    span_x = bounds.right - bounds.left
+    if is_geographic:
+        mid_lat = 0.5 * (bounds.bottom + bounds.top)
+        span_m = span_x * 111_320.0 * max(0.2, math.cos(math.radians(mid_lat)))
+    else:
+        span_m = span_x
+    target_m = span_m * 0.22
+    nice_steps = [100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000]
+    bar_m = min(nice_steps, key=lambda s: abs(s - target_m))
+    bar_frac = max(0.06, min(0.35, bar_m / max(1.0, span_m)))
+    bar_label = f"{bar_m // 1000} km" if bar_m >= 1000 else f"{bar_m} m"
+
+    bx0, by0 = 0.04, 0.055
+    ax.add_patch(
+        plt.Rectangle(
+            (bx0 - 0.012, by0 - 0.025),
+            bar_frac + 0.024,
+            0.075,
+            transform=ax.transAxes,
+            fc="white",
+            ec="#cbd5e1",
+            alpha=0.88,
+            zorder=5,
+        )
+    )
+    ax.plot([bx0, bx0 + bar_frac], [by0, by0], transform=ax.transAxes, color="#0f172a", lw=2.8, solid_capstyle="butt", zorder=6)
+    ax.plot([bx0, bx0], [by0 - 0.008, by0 + 0.01], transform=ax.transAxes, color="#0f172a", lw=1.3, zorder=6)
+    ax.plot([bx0 + bar_frac, bx0 + bar_frac], [by0 - 0.008, by0 + 0.01], transform=ax.transAxes, color="#0f172a", lw=1.3, zorder=6)
+    ax.text(bx0 + bar_frac / 2.0, by0 + 0.015, bar_label, transform=ax.transAxes, ha="center", va="bottom", fontsize=8.5, fontweight="bold", color="#0f172a", zorder=6)
+
+    # Legend placed cleanly outside right
+    handles = [
+        Patch(facecolor=palette[i], edgecolor="#475569", linewidth=0.5, label=CLASS_LABELS[i + 1])
+        for i in range(5)
+    ]
+    if ls_xs.size > 0:
+        handles.append(
+            Line2D([0], [0], marker="o", color="w", markerfacecolor="#0f172a", markeredgecolor="white", markersize=6, label="历史滑坡")
+        )
+    ax.legend(
+        handles=handles,
+        title="易发性等级",
+        title_fontsize=9.5,
+        fontsize=8.8,
+        loc="center left",
+        bbox_to_anchor=(1.02, 0.5),
+        frameon=True,
+        facecolor="white",
+        edgecolor="#cbd5e1",
+    )
+
+    figures_dir = output_root / "figures"
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    fig_path = Path(output_figure) if output_figure else (figures_dir / "07_susceptibility_thematic_map.png")
+    fig.savefig(fig_path, dpi=220, bbox_inches="tight")
+    plt.close(fig)
+    return {"status": "success", "figure_path": str(fig_path), "model_id": model_id}
+
+
+# ---------------------------------------------------------------------------
+# 7. Optional Resampling (SMOTE / Borderline-SMOTE / ADASYN) & Multi-Model CV
+# ---------------------------------------------------------------------------
+
+def apply_oversampling(
+    X: pd.DataFrame,
+    y: np.ndarray,
+    method: str = "none",
+    *,
+    seed: int = 42,
+    k_neighbors: int = 5,
+) -> tuple[pd.DataFrame, np.ndarray]:
+    """Optional minority-class oversampling (smote / borderline_smote / adasyn)."""
+    key = (method or "none").strip().lower()
+    if key in {"", "none"}:
+        return X, y
+
+    y_arr = np.asarray(y, dtype=np.int32)
+    pos_mask = y_arr == 1
+    neg_mask = y_arr == 0
+    n_pos = int(pos_mask.sum())
+    n_neg = int(neg_mask.sum())
+    if n_pos == 0 or n_neg == 0 or n_pos >= n_neg:
+        return X, y_arr
+
+    # Prefer imbalanced-learn if installed
+    try:
+        if key == "smote":
+            from imblearn.over_sampling import SMOTE  # type: ignore
+
+            sampler = SMOTE(random_state=seed, k_neighbors=min(k_neighbors, max(1, n_pos - 1)))
+        elif key == "borderline_smote":
+            from imblearn.over_sampling import BorderlineSMOTE  # type: ignore
+
+            sampler = BorderlineSMOTE(random_state=seed, k_neighbors=min(k_neighbors, max(1, n_pos - 1)))
+        elif key == "adasyn":
+            from imblearn.over_sampling import ADASYN  # type: ignore
+
+            sampler = ADASYN(random_state=seed, n_neighbors=min(k_neighbors, max(1, n_pos - 1)))
+        else:
+            raise ValueError(f"不支持的过采样方法：{method}")
+        X_res, y_res = sampler.fit_resample(X, y_arr)
+        return pd.DataFrame(X_res, columns=X.columns), np.asarray(y_res, dtype=np.int32)
+    except ImportError:
+        pass
+
+    # Lightweight zero-bloat scikit-learn fallback
+    from sklearn.neighbors import NearestNeighbors
+
+    X_np = X.to_numpy(dtype=np.float64)
+    X_pos = X_np[pos_mask]
+    n_need = n_neg - n_pos
+    rng = np.random.default_rng(seed)
+
+    k_pos = min(k_neighbors + 1, n_pos)
+    if k_pos <= 1:
+        idx = rng.integers(0, n_pos, size=n_need)
+        synth = X_pos[idx]
+    else:
+        nn_pos = NearestNeighbors(n_neighbors=k_pos).fit(X_pos)
+        _, nbrs_pos = nn_pos.kneighbors(X_pos)
+
+        weights = np.ones(n_pos, dtype=np.float64)
+        if key in {"borderline_smote", "adasyn"} and X_np.shape[0] > k_neighbors:
+            k_all = min(k_neighbors + 1, X_np.shape[0])
+            nn_all = NearestNeighbors(n_neighbors=k_all).fit(X_np)
+            _, nbrs_all = nn_all.kneighbors(X_pos)
+            neg_ratio = np.mean(y_arr[nbrs_all[:, 1:]] == 0, axis=1)
+            if key == "borderline_smote":
+                danger = (neg_ratio >= 0.5) & (neg_ratio < 1.0)
+                if danger.any():
+                    weights = danger.astype(np.float64)
+            else:  # adasyn
+                if neg_ratio.sum() > 0:
+                    weights = neg_ratio
+
+        probs = weights / weights.sum()
+        base_idx = rng.choice(n_pos, size=n_need, replace=True, p=probs)
+        nbr_pick = rng.integers(1, k_pos, size=n_need)
+        nbr_idx = nbrs_pos[base_idx, nbr_pick]
+        lam = rng.uniform(0.0, 1.0, size=(n_need, 1))
+        synth = X_pos[base_idx] + lam * (X_pos[nbr_idx] - X_pos[base_idx])
+
+    X_out = pd.DataFrame(np.vstack([X_np, synth]), columns=X.columns)
+    y_out = np.concatenate([y_arr, np.ones(n_need, dtype=np.int32)])
+    return X_out, y_out
+
+
+def run_multi_model_comparison(
+    output_root: str | Path,
+    *,
+    model_ids: tuple[str, ...] = ("random_forest", "logistic_regression", "mlp"),
+    oversampling_method: str = "none",
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Optional multi-model comparison on identical spatial folds + DeLong tests + ROC figure."""
+    from sklearn.metrics import average_precision_score, f1_score, roc_auc_score, roc_curve
+    from .models.registry import create_estimator, list_models, predict_positive_probability
+
+    output_root = Path(output_root)
+    samples_path = output_root / "samples" / "model_samples.csv"
+    sample_meta = _read_json(output_root / "samples" / "sample_metadata.json")
+    if not samples_path.is_file():
+        raise FileNotFoundError(f"缺少样本文件：{samples_path}")
+
+    df = pd.read_csv(samples_path)
+    feature_columns = list(sample_meta.get("feature_columns") or [])
+    categorical = tuple(sample_meta.get("categorical_features") or ("land_use", "lithology"))
+    available_ids = {m["model_id"] for m in list_models("tabular_classification") if m["available"]}
+    selected = [m for m in model_ids if m in available_ids]
+    if len(selected) < 2:
+        raise ValueError(f"多模型对比至少需要 2 个可用模型，当前可用：{sorted(available_ids)}")
+
+    y_all = df["label"].to_numpy(dtype=np.int32)
+    folds = df["spatial_fold"].to_numpy(dtype=np.int32)
+    unique_folds = sorted(int(f) for f in np.unique(folds))
+
+    oof_scores: dict[str, np.ndarray] = {}
+    model_rows: list[dict[str, Any]] = []
+
+    for mid in selected:
+        oof = np.zeros(len(df), dtype=np.float64)
+        fold_aucs: list[float] = []
+        for f in unique_folds:
+            tr = folds != f
+            va = folds == f
+            X_tr, y_tr = apply_oversampling(
+                df.loc[tr, feature_columns].reset_index(drop=True),
+                y_all[tr],
+                method=oversampling_method,
+                seed=seed + f,
+            )
+            est = create_estimator(
+                mid,
+                seed=seed + f,
+                parameters={"n_estimators": 200} if mid == "random_forest" else {},
+                categorical_features=categorical,
+            )
+            est.fit(X_tr, y_tr)
+            probs = predict_positive_probability(est, df.loc[va, feature_columns])
+            oof[va] = probs
+            if len(np.unique(y_all[va])) == 2:
+                fold_aucs.append(float(roc_auc_score(y_all[va], probs)))
+
+        oof_scores[mid] = oof
+        overall_auc = float(roc_auc_score(y_all, oof))
+        overall_pr = float(average_precision_score(y_all, oof))
+        overall_f1 = float(f1_score(y_all, (oof >= 0.5).astype(int), zero_division=0))
+        model_rows.append(
+            {
+                "model_id": mid,
+                "model_name": MODEL_LABELS.get(mid, mid),
+                "auc_mean": round(float(np.mean(fold_aucs)) if fold_aucs else overall_auc, 4),
+                "auc_std": round(float(np.std(fold_aucs)) if fold_aucs else 0.0, 4),
+                "oof_roc_auc": round(overall_auc, 4),
+                "oof_pr_auc": round(overall_pr, 4),
+                "oof_f1": round(overall_f1, 4),
+            }
+        )
+
+    delong_rows = compute_delong_matrix(y_all, oof_scores)
+
+    # Plot overlaid multi-model ROC figure
+    _set_plot_style()
+    figures_dir = output_root / "figures"
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    roc_fig = figures_dir / "08_multi_model_roc.png"
+    fig, ax = plt.subplots(figsize=(6.8, 5.4))
+    colors = ["#2563eb", "#dc2626", "#16a34a", "#ea580c", "#7c3aed"]
+    for idx, row in enumerate(model_rows):
+        mid = row["model_id"]
+        fpr, tpr, _ = roc_curve(y_all, oof_scores[mid])
+        ax.plot(
+            fpr,
+            tpr,
+            lw=2.1,
+            color=colors[idx % len(colors)],
+            label=f"{row['model_name']} (AUC = {row['oof_roc_auc']:.4f})",
+        )
+    ax.plot([0, 1], [0, 1], linestyle="--", color="#94a3b8", lw=1.2, label="随机基线 (AUC = 0.5000)")
+    ax.set_xlabel("假阳性率 (1 - Specificity)", fontsize=10)
+    ax.set_ylabel("真阳性率 (Sensitivity)", fontsize=10)
+    ax.set_title("多模型空间交叉验证 ROC 曲线对比", fontsize=12, pad=10)
+    ax.legend(loc="lower right", frameon=True, facecolor="white", edgecolor="#cbd5e1", fontsize=9)
+    ax.grid(True, linestyle="--", alpha=0.45)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(roc_fig, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+
+    reports_dir = output_root / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    result = {
+        "status": "success",
+        "oversampling_method": oversampling_method,
+        "models": model_rows,
+        "delong_tests": delong_rows,
+        "roc_figure_path": str(roc_fig),
+    }
+    json_path = reports_dir / "multi_model_comparison.json"
+    json_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    result["json_path"] = str(json_path)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# 8. Unified Orchestrator
 # ---------------------------------------------------------------------------
 
 def generate_enhanced_analytics(
@@ -1292,6 +1691,10 @@ def generate_enhanced_analytics(
         max_samples=shap_max_samples,
     )
     summary["susceptibility_raster_fr"] = compute_susceptibility_raster_fr(
+        output_root,
+        data_dir=data_dir,
+    )
+    summary["thematic_map"] = plot_susceptibility_thematic_map(
         output_root,
         data_dir=data_dir,
     )

@@ -527,6 +527,8 @@ class ProjectStore:
                 except Exception:
                     pass
 
+            self._sync_dataset_manifest(pdir)
+
             return {
                 "ok": True,
                 "category": "raster",
@@ -576,6 +578,7 @@ class ProjectStore:
             fp.unlink()
             for ext in (".png", ".webp", ".json"):
                 (pdir / "outputs" / "overlays" / f"{clean_id}{ext}").unlink(missing_ok=True)
+            self._sync_dataset_manifest(pdir)
             return {"ok": True, "deleted": f"rasters/{clean_id}.tif"}
         if category == "vector":
             fp = pdir / "vectors" / f"{clean_id}.geojson"
@@ -584,6 +587,470 @@ class ProjectStore:
             fp.unlink()
             return {"ok": True, "deleted": f"vectors/{clean_id}.geojson"}
         raise ValueError("category 必须为 raster 或 vector")
+
+    def _sync_dataset_manifest(self, pdir: Path) -> dict[str, Any]:
+        """Write rasters/dataset_manifest.json so standard + custom factors auto-enroll in modeling."""
+        from landslide_ai_agent.preprocessing_catalog import (
+            STANDARD_CATEGORICAL_ROLES,
+            STANDARD_ROLE_FILES,
+            STANDARD_ROLE_LABELS,
+        )
+
+        rdir = pdir / "rasters"
+        if not rdir.is_dir():
+            return {}
+
+        non_factor_rasters = {
+            "insar_los_vel",
+            "insar_coherence",
+            "optical_rgb",
+            "vulnerability",
+            "exposure",
+            "population",
+            "susceptibility_class",
+            "susceptibility_probability",
+            "risk_class",
+            "risk_index",
+            "hazard_index",
+            "vulnerability_index",
+        }
+        extra_labels = {
+            "slope_length": "坡长",
+            "dist_to_road": "距道路距离",
+            "ndbi": "NDBI",
+            "mndwi": "MNDWI",
+            "spi": "水流强度指数",
+        }
+        file_to_std_role = {fname: role for role, fname in STANDARD_ROLE_FILES.items()}
+
+        canonical_files: dict[str, str] = {}
+        available_roles: list[str] = []
+        role_labels: dict[str, str] = {}
+        role_types: dict[str, str] = {}
+        role_sources: dict[str, str] = {}
+
+        for tif in sorted(rdir.glob("*.tif")):
+            if tif.name.startswith("."):
+                continue
+            stem = tif.stem
+            if stem in non_factor_rasters:
+                continue
+            if tif.name in file_to_std_role:
+                role = file_to_std_role[tif.name]
+                source = "standard"
+                label = STANDARD_ROLE_LABELS.get(role, role)
+            else:
+                role = stem
+                source = "custom"
+                label = extra_labels.get(role, role)
+            rtype = (
+                "label"
+                if role == "landslide_label"
+                else "categorical"
+                if role in STANDARD_CATEGORICAL_ROLES or "lithology" in role or "land_use" in role or "landuse" in role
+                else "continuous"
+            )
+            canonical_files[role] = tif.name
+            available_roles.append(role)
+            role_labels[role] = label
+            role_types[role] = rtype
+            role_sources[role] = source
+
+        manifest = {
+            "schema_version": "1.0",
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "canonical_files": canonical_files,
+            "available_roles": available_roles,
+            "role_labels": role_labels,
+            "role_types": role_types,
+            "role_sources": role_sources,
+        }
+        (rdir / "dataset_manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return manifest
+
+    def import_zip_bundle(
+        self,
+        project_id: str,
+        *,
+        raw_bytes: bytes,
+        filename: str = "bundle.zip",
+        auto_align: bool = True,
+    ) -> dict[str, Any]:
+        """Batch-import a ZIP of rasters & vectors with auto-alignment, label rasterization & manifest sync."""
+        import io
+        import tempfile
+        import zipfile
+        import numpy as np
+        import rasterio
+        from rasterio.features import rasterize
+        from rasterio.warp import Resampling, reproject, transform_bounds, transform_geom
+
+        from landslide_ai_agent.preprocessing_catalog import (
+            STANDARD_CATEGORICAL_ROLES,
+            STANDARD_ROLE_FILES,
+            _suggest_role,
+        )
+        from .risk_wrapper.engine import render_raster_to_overlay_png
+        from .vector_io import parse_uploaded_vector
+
+        pdir = self.project_dir(project_id)
+        if not pdir.is_dir():
+            raise FileNotFoundError(f"项目不存在：{project_id}")
+        if not raw_bytes:
+            raise ValueError("上传的 ZIP 文件为空")
+        if len(raw_bytes) > 300 * 1024 * 1024:
+            raise ValueError("ZIP 批量数据包不能超过 300 MB")
+
+        extra_aliases = {
+            "dem": "elevation",
+            "高程": "elevation",
+            "坡度": "slope",
+            "坡向": "aspect",
+            "坡长": "slope_length",
+            "slopelength": "slope_length",
+            "道路距离": "dist_to_road",
+            "距道路距离": "dist_to_road",
+            "road": "dist_to_road",
+            "roaddist": "dist_to_road",
+            "disttoroad": "dist_to_road",
+            "水系距离": "dist_to_river",
+            "河流距离": "dist_to_river",
+            "构造距离": "dist_to_fault",
+            "断层距离": "dist_to_fault",
+            "平面曲率": "plan_curvature",
+            "剖面曲率": "profile_curvature",
+            "地表粗糙度": "surface_roughness",
+            "地形起伏度": "topographic_relief",
+            "地层岩性": "lithology",
+            "岩性": "lithology",
+            "土地利用": "land_use",
+            "landuse": "land_use",
+            "降雨": "rainfall",
+            "ndvi": "ndvi",
+            "ndbi": "ndbi",
+            "mndwi": "mndwi",
+            "twi": "twi",
+            "spi": "spi",
+            "滑坡": "landslide_label",
+            "滑坡点": "landslide_label",
+            "landslide": "landslide_label",
+            "landslides": "landslide_label",
+        }
+        non_factor_ids = {
+            "insar_los_vel",
+            "insar_coherence",
+            "optical_rgb",
+            "vulnerability",
+            "exposure",
+            "population",
+        }
+
+        def _resolve_raster_layer_id(fp: Path) -> str:
+            suggested = _suggest_role(fp)
+            if suggested and suggested in STANDARD_ROLE_FILES:
+                return Path(STANDARD_ROLE_FILES[suggested]).stem
+            compact = re.sub(r"[\s_\-]+", "", fp.stem).lower()
+            if compact in extra_aliases:
+                role = extra_aliases[compact]
+                return Path(STANDARD_ROLE_FILES[role]).stem if role in STANDARD_ROLE_FILES else role
+            if fp.stem.lower() in non_factor_ids:
+                return fp.stem.lower()
+            clean = re.sub(r"[^A-Za-z0-9_-]+", "_", fp.stem).strip("_")
+            if not clean or not clean[0].isalnum():
+                clean = f"factor_{abs(hash(fp.stem)) % 100000}"
+            return clean[:60]
+
+        rdir = pdir / "rasters"
+        vdir = pdir / "vectors"
+        rdir.mkdir(parents=True, exist_ok=True)
+        vdir.mkdir(parents=True, exist_ok=True)
+
+        imported_rasters: list[dict[str, Any]] = []
+        imported_vectors: list[dict[str, Any]] = []
+        reprojected_rasters: list[str] = []
+        skipped_files: list[str] = []
+        custom_factors: list[str] = []
+        rasterized_label = False
+
+        with tempfile.TemporaryDirectory(prefix="georisk_zip_") as tmp:
+            tmp_root = Path(tmp)
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        rel = Path(info.filename)
+                        if any(part.startswith(".") or part == "__MACOSX" or part == ".." for part in rel.parts):
+                            continue
+                        dest = (tmp_root / rel).resolve()
+                        if not str(dest).startswith(str(tmp_root.resolve())):
+                            continue
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        dest.write_bytes(zf.read(info))
+            except zipfile.BadZipFile as exc:
+                raise ValueError(f"无效的 ZIP 压缩包：{exc}") from exc
+
+            # Discover rasters and vectors
+            tif_files = sorted(
+                p for p in tmp_root.rglob("*") if p.is_file() and p.suffix.lower() in {".tif", ".tiff"}
+            )
+            shp_files = sorted(p for p in tmp_root.rglob("*.shp") if p.is_file())
+            geojson_files = sorted(
+                p for p in tmp_root.rglob("*") if p.is_file() and p.suffix.lower() in {".geojson", ".kml"}
+            )
+
+            # 1. Determine reference grid (prefer elevation, then existing elevation, then first valid 1-band tif)
+            mapped_tifs: list[tuple[str, Path]] = []
+            seen_ids: set[str] = set()
+            for tfp in tif_files:
+                lid = _resolve_raster_layer_id(tfp)
+                if lid in seen_ids:
+                    skipped_files.append(f"{tfp.name} (重复角色 {lid})")
+                    continue
+                seen_ids.add(lid)
+                mapped_tifs.append((lid, tfp))
+
+            ref_meta: dict[str, Any] | None = None
+            ref_candidates = [p for lid, p in mapped_tifs if lid == "elevation"]
+            if (rdir / "elevation.tif").is_file():
+                ref_candidates.append(rdir / "elevation.tif")
+            ref_candidates.extend(p for lid, p in mapped_tifs if lid == "landslide_locations")
+            ref_candidates.extend(p for lid, p in mapped_tifs if lid not in non_factor_ids)
+            for cand in ref_candidates:
+                try:
+                    with rasterio.open(cand) as src:
+                        ref_meta = {
+                            "crs": src.crs,
+                            "transform": src.transform,
+                            "width": src.width,
+                            "height": src.height,
+                            "bounds": src.bounds,
+                            "source": cand.name,
+                        }
+                        break
+                except Exception:
+                    continue
+
+            # 2. Import & auto-align rasters
+            std_stems = {Path(v).stem for v in STANDARD_ROLE_FILES.values()}
+            merged_bounds: list[float] | None = None
+            for lid, tfp in mapped_tifs:
+                dest_path = rdir / f"{lid}.tif"
+                try:
+                    with rasterio.open(tfp) as src:
+                        same_grid = (
+                            ref_meta is not None
+                            and src.crs == ref_meta["crs"]
+                            and src.width == ref_meta["width"]
+                            and src.height == ref_meta["height"]
+                            and src.transform.almost_equals(ref_meta["transform"], precision=1e-6)
+                        )
+                        should_align = (
+                            auto_align
+                            and ref_meta is not None
+                            and not same_grid
+                            and lid not in non_factor_ids
+                            and src.count == 1
+                        )
+                        if should_align:
+                            is_cat = (
+                                lid == "landslide_locations"
+                                or lid in STANDARD_CATEGORICAL_ROLES
+                                or "lithology" in lid
+                                or "land_use" in lid
+                            )
+                            dst_dtype = "uint8" if lid == "landslide_locations" else (
+                                src.dtypes[0] if is_cat else "float32"
+                            )
+                            dst_nodata = 255 if lid == "landslide_locations" else (
+                                src.nodata if src.nodata is not None else (-9999.0 if dst_dtype == "float32" else 0)
+                            )
+                            dst_arr = np.full(
+                                (ref_meta["height"], ref_meta["width"]),
+                                0 if lid == "landslide_locations" else dst_nodata,
+                                dtype=dst_dtype,
+                            )
+                            reproject(
+                                source=rasterio.band(src, 1),
+                                destination=dst_arr,
+                                src_transform=src.transform,
+                                src_crs=src.crs,
+                                dst_transform=ref_meta["transform"],
+                                dst_crs=ref_meta["crs"],
+                                resampling=Resampling.nearest if is_cat else Resampling.bilinear,
+                                src_nodata=src.nodata,
+                                dst_nodata=dst_nodata,
+                            )
+                            out_prof = src.profile.copy()
+                            out_prof.update(
+                                driver="GTiff",
+                                crs=ref_meta["crs"],
+                                transform=ref_meta["transform"],
+                                width=ref_meta["width"],
+                                height=ref_meta["height"],
+                                count=1,
+                                dtype=dst_dtype,
+                                nodata=dst_nodata,
+                                compress="deflate",
+                            )
+                            with rasterio.open(dest_path, "w", **out_prof) as dst:
+                                dst.write(dst_arr, 1)
+                            reprojected_rasters.append(lid)
+                        else:
+                            shutil.copy2(tfp, dest_path)
+
+                    with rasterio.open(dest_path) as chk:
+                        b = chk.bounds
+                        crs_str = str(chk.crs) if chk.crs else "EPSG:4326"
+                        wgs = (
+                            list(transform_bounds(chk.crs, "EPSG:4326", b.left, b.bottom, b.right, b.top))
+                            if chk.crs
+                            else [float(b.left), float(b.bottom), float(b.right), float(b.top)]
+                        )
+                        if merged_bounds is None:
+                            merged_bounds = wgs
+                        else:
+                            merged_bounds = [
+                                min(merged_bounds[0], wgs[0]),
+                                min(merged_bounds[1], wgs[1]),
+                                max(merged_bounds[2], wgs[2]),
+                                max(merged_bounds[3], wgs[3]),
+                            ]
+                        imported_rasters.append(
+                            {
+                                "layer_id": lid,
+                                "filename": dest_path.name,
+                                "crs": crs_str,
+                                "width": chk.width,
+                                "height": chk.height,
+                                "aligned": lid in reprojected_rasters,
+                            }
+                        )
+                        if lid not in std_stems and lid not in non_factor_ids:
+                            custom_factors.append(lid)
+                        if chk.count == 1 and lid in {"elevation", "slope", "insar_los_vel", "rainfall", "twi", "ndvi", "vulnerability"}:
+                            ov_path = pdir / "outputs" / "overlays" / f"{lid}.png"
+                            mode = "insar" if "insar" in lid else "terrain"
+                            try:
+                                render_raster_to_overlay_png(dest_path, ov_path, mode=mode)
+                            except Exception:
+                                pass
+                except Exception as exc:
+                    skipped_files.append(f"{tfp.name}: {exc}")
+
+            # 3. Import vectors (.shp packed with sidecars & .geojson/.kml)
+            landslide_vector_gj: dict[str, Any] | None = None
+            for shp in shp_files:
+                stem = shp.stem
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w") as subz:
+                    for side in shp.parent.glob(f"{stem}.*"):
+                        subz.write(side, arcname=side.name)
+                try:
+                    parsed, vmeta = parse_uploaded_vector(buf.getvalue(), filename=f"{stem}.zip")
+                    vlid = "landslides" if any(k in stem.lower() for k in ("landslide", "滑坡", "hazard")) else (
+                        "townships" if any(k in stem.lower() for k in ("town", "admin", "乡镇", "边界", "boundary")) else (
+                            "faults" if any(k in stem.lower() for k in ("fault", "断层", "构造")) else re.sub(r"[^A-Za-z0-9_-]+", "_", stem).strip("_") or "vector_layer"
+                        )
+                    )
+                    (vdir / f"{vlid}.geojson").write_text(json.dumps(parsed, ensure_ascii=False), encoding="utf-8")
+                    imported_vectors.append({"layer_id": vlid, "filename": f"{vlid}.geojson", "feature_count": len(parsed.get("features", []))})
+                    if vlid == "landslides":
+                        landslide_vector_gj = parsed
+                except Exception as exc:
+                    skipped_files.append(f"{shp.name}: {exc}")
+
+            for gjp in geojson_files:
+                stem = gjp.stem
+                try:
+                    parsed, _ = parse_uploaded_vector(gjp.read_bytes(), filename=gjp.name)
+                    vlid = "landslides" if any(k in stem.lower() for k in ("landslide", "滑坡", "hazard")) else (
+                        "townships" if any(k in stem.lower() for k in ("town", "admin", "乡镇", "边界", "boundary")) else (
+                            "faults" if any(k in stem.lower() for k in ("fault", "断层", "构造")) else re.sub(r"[^A-Za-z0-9_-]+", "_", stem).strip("_") or "vector_layer"
+                        )
+                    )
+                    (vdir / f"{vlid}.geojson").write_text(json.dumps(parsed, ensure_ascii=False), encoding="utf-8")
+                    imported_vectors.append({"layer_id": vlid, "filename": f"{vlid}.geojson", "feature_count": len(parsed.get("features", []))})
+                    if vlid == "landslides":
+                        landslide_vector_gj = parsed
+                except Exception as exc:
+                    skipped_files.append(f"{gjp.name}: {exc}")
+
+            # 4. Auto-rasterize landslide vector into landslide_locations.tif if missing
+            label_tif = rdir / "landslide_locations.tif"
+            if not label_tif.is_file() and landslide_vector_gj is not None and ref_meta is not None:
+                geoms = []
+                dst_crs = ref_meta["crs"]
+                for feat in landslide_vector_gj.get("features", []):
+                    geom = (feat or {}).get("geometry")
+                    if not geom:
+                        continue
+                    if dst_crs and str(dst_crs).upper() != "EPSG:4326":
+                        try:
+                            geom = transform_geom("EPSG:4326", dst_crs, geom)
+                        except Exception:
+                            pass
+                    geoms.append((geom, 1))
+                if geoms:
+                    mask = rasterize(
+                        geoms,
+                        out_shape=(ref_meta["height"], ref_meta["width"]),
+                        transform=ref_meta["transform"],
+                        fill=0,
+                        all_touched=True,
+                        dtype="uint8",
+                    )
+                    with rasterio.open(
+                        label_tif,
+                        "w",
+                        driver="GTiff",
+                        height=ref_meta["height"],
+                        width=ref_meta["width"],
+                        count=1,
+                        dtype="uint8",
+                        crs=dst_crs,
+                        transform=ref_meta["transform"],
+                        compress="deflate",
+                    ) as dst:
+                        dst.write(mask, 1)
+                    rasterized_label = True
+                    imported_rasters.append(
+                        {
+                            "layer_id": "landslide_locations",
+                            "filename": "landslide_locations.tif",
+                            "crs": str(dst_crs) if dst_crs else "EPSG:4326",
+                            "width": ref_meta["width"],
+                            "height": ref_meta["height"],
+                            "aligned": True,
+                            "rasterized_from_vector": True,
+                        }
+                    )
+
+        # 5. Update project metadata & sync dataset_manifest.json
+        meta = self.get_project_meta(project_id)
+        if merged_bounds:
+            bounds = [round(float(x), 6) for x in merged_bounds]
+            meta["bounds"] = bounds
+            meta["center"] = [round((bounds[0] + bounds[2]) / 2, 6), round((bounds[1] + bounds[3]) / 2, 6)]
+            if ref_meta and ref_meta.get("crs"):
+                meta["crs"] = str(ref_meta["crs"])
+            self._write_project_meta(pdir, meta)
+
+        manifest = self._sync_dataset_manifest(pdir)
+        return {
+            "ok": True,
+            "filename": filename,
+            "imported_rasters": imported_rasters,
+            "imported_vectors": imported_vectors,
+            "reprojected_rasters": reprojected_rasters,
+            "rasterized_label": rasterized_label,
+            "custom_factors": custom_factors,
+            "manifest_factor_count": len(manifest.get("available_roles") or []),
+            "skipped_files": skipped_files,
+        }
 
     def save_roi(self, project_id: str | None, roi_geojson: dict[str, Any]) -> dict[str, Any]:
         pdir = self.project_dir(project_id)

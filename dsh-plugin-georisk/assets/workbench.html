@@ -2220,8 +2220,20 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     <div class="modal-body">
       <div id="pmTabData">
         <div class="ready-grid" id="projReadyGrid"></div>
+        <div style="padding:12px 14px;border-radius:12px;background:linear-gradient(135deg,rgba(14,165,233,.06),rgba(16,185,129,.06));border:1px solid var(--border);margin-bottom:12px">
+          <div style="font-size:12.5px;font-weight:700;margin-bottom:4px">一键 ZIP 批量导入（推荐 · 自动网格对齐 + 滑坡矢量栅格化 + 自定义因子自动入模）</div>
+          <div style="font-size:11.5px;color:var(--ink-3);margin-bottom:8px">将多个因子 GeoTIFF（含已对齐或未对齐栅格、自定义因子）及滑坡/边界矢量打包为一个 <code>.zip</code> 上传（≤ 300 MB），系统自动识别角色、重采样对齐并生成 <code>dataset_manifest.json</code>。</div>
+          <div style="display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center">
+            <input id="upZipFile" type="file" accept=".zip" style="font-size:12px;width:100%">
+            <label style="display:flex;align-items:center;gap:5px;font-size:11.8px;color:var(--ink-2);white-space:nowrap;cursor:pointer">
+              <input id="upZipAlign" type="checkbox" checked> 自动重采样对齐
+            </label>
+            <button type="button" class="ghost-btn primary" id="btnUploadZip">批量导入 ZIP</button>
+          </div>
+          <div id="upZipMsg" style="font-size:11.8px;color:var(--accent-ink);margin-top:6px;min-height:16px"></div>
+        </div>
         <div style="padding:12px 14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:14px">
-          <div style="font-size:12.5px;font-weight:700;margin-bottom:8px">导入真实空间图层（支持 GeoTIFF 栅格 / GeoJSON・Shapefile(.zip)・KML・KMZ 矢量，自动转 WGS84，≤ 100 MB）</div>
+          <div style="font-size:12.5px;font-weight:700;margin-bottom:8px">单图层导入（支持 GeoTIFF 栅格 / GeoJSON・Shapefile(.zip)・KML・KMZ 矢量，自动转 WGS84，≤ 100 MB）</div>
           <div style="display:grid;grid-template-columns:160px 1fr 1fr auto;gap:8px;align-items:center">
             <select id="upLayerCat" style="height:34px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);padding:0 8px;font-size:12px">
               <option value="raster">栅格 (.tif)</option>
@@ -6818,6 +6830,8 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
   window.openProjectModal = function(tab = "data"){
     document.getElementById("upLayerMsg").textContent = "";
+    const zm = document.getElementById("upZipMsg");
+    if(zm) zm.textContent = "";
     document.getElementById("newProjMsg").textContent = "";
     projectModal.classList.add("open");
     switchProjModalTab(tab);
@@ -6879,6 +6893,38 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       showToast(`已导入图层 ${d.filename}`);
     } else {
       msgEl.textContent = d.detail || "导入失败";
+    }
+  });
+
+  document.getElementById("btnUploadZip")?.addEventListener("click", async () => {
+    const fInput = document.getElementById("upZipFile");
+    const file = fInput?.files?.[0];
+    const align = document.getElementById("upZipAlign")?.checked ?? true;
+    const msgEl = document.getElementById("upZipMsg");
+    if(!file){ msgEl.textContent = "请先选择包含因子栅格/矢量的 .zip 文件"; return; }
+    msgEl.textContent = `正在上传并自动对齐处理 ${file.name}…`;
+    const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/upload-zip?filename=${encodeURIComponent(file.name)}&auto_align=${align ? "true" : "false"}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+    const d = await r.json().catch(() => ({}));
+    if(r.ok){
+      fInput.value = "";
+      const parts = [
+        `导入栅格 ${(d.imported_rasters || []).length} 个`,
+        `矢量 ${(d.imported_vectors || []).length} 个`,
+      ];
+      if((d.reprojected_rasters || []).length) parts.push(`自动对齐 ${d.reprojected_rasters.length} 个`);
+      if(d.rasterized_label) parts.push("已自动栅格化滑坡标签");
+      if((d.custom_factors || []).length) parts.push(`自定义因子 ${d.custom_factors.join("/")}`);
+      msgEl.textContent = `批量导入成功：${parts.join(" · ")}（已自动生成 dataset_manifest.json）`;
+      await loadProjectInventory();
+      await refreshSpatial();
+      fitBounds(S.bounds);
+      showToast(`ZIP 批量导入完成：栅格 ${(d.imported_rasters || []).length} 个`);
+    } else {
+      msgEl.textContent = d.detail || "ZIP 批量导入失败";
     }
   });
 

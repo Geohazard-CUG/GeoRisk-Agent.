@@ -41,11 +41,18 @@ FEATURE_NAMES = {
     "aspect_cos": "坡向余弦分量",
     "aspect_flat": "平坦坡向指示",
     "aspect_value": "坡向连续分值",
+    "aspect": "坡向",
+    "slope_length": "坡长",
+    "dist_to_road": "距道路距离",
+    "ndbi": "归一化建筑指数 (NDBI)",
+    "mndwi": "改进归一化水体指数 (MNDWI)",
+    "spi": "水流强度指数 (SPI)",
 }
 MODEL_NAMES = {
     "random_forest": "随机森林",
     "logistic_regression": "逻辑回归",
     "xgboost": "XGBoost",
+    "mlp": "多层感知机 (MLP)",
 }
 REPORT_FILENAME = "地质灾害评价报告.docx"
 REPORT_PAYLOAD_FILENAME = "report_payload.json"
@@ -226,6 +233,92 @@ def _current_model_record(
     return {}
 
 
+def _extract_geo_stats(data_dir: Path | None) -> dict[str, Any]:
+    """Extract real geographic bounds and elevation/slope statistics from rasters."""
+    if data_dir is None or not data_dir.is_dir():
+        return {}
+    stats_out: dict[str, Any] = {}
+    elev_path = data_dir / "elevation.tif"
+    slope_path = data_dir / "slope.tif"
+    if not elev_path.is_file() and not slope_path.is_file():
+        return {}
+    try:
+        import numpy as np
+        import rasterio
+        from rasterio.warp import transform_bounds
+
+        if elev_path.is_file():
+            with rasterio.open(elev_path) as src:
+                arr = src.read(1).astype(np.float64)
+                if src.nodata is not None:
+                    arr[arr == src.nodata] = np.nan
+                finite = arr[np.isfinite(arr)]
+                if finite.size > 0:
+                    stats_out["elevation_min"] = round(float(finite.min()), 1)
+                    stats_out["elevation_max"] = round(float(finite.max()), 1)
+                    stats_out["elevation_mean"] = round(float(finite.mean()), 1)
+                if src.crs:
+                    try:
+                        w = transform_bounds(src.crs, "EPSG:4326", *src.bounds)
+                        stats_out["lon_min"] = round(float(w[0]), 4)
+                        stats_out["lat_min"] = round(float(w[1]), 4)
+                        stats_out["lon_max"] = round(float(w[2]), 4)
+                        stats_out["lat_max"] = round(float(w[3]), 4)
+                    except Exception:
+                        pass
+        if slope_path.is_file():
+            with rasterio.open(slope_path) as src:
+                arr = src.read(1).astype(np.float64)
+                if src.nodata is not None:
+                    arr[arr == src.nodata] = np.nan
+                finite = arr[np.isfinite(arr)]
+                if finite.size > 0:
+                    stats_out["slope_mean"] = round(float(finite.mean()), 1)
+                    stats_out["slope_max"] = round(float(finite.max()), 1)
+    except Exception:
+        return stats_out
+    return stats_out
+
+
+def _load_or_compute_analytics(
+    output_root: Path,
+    data_dir: Path | None,
+) -> dict[str, Any]:
+    """Load reports/enhanced_analytics.json, computing it on-the-fly if inputs exist."""
+    analytics_path = output_root / "reports" / "enhanced_analytics.json"
+    if analytics_path.is_file():
+        loaded = _read_json(analytics_path)
+        if loaded.get("status") == "success":
+            # Ensure thematic map exists too
+            tmap = (loaded.get("thematic_map") or {}).get("figure_path")
+            if tmap and Path(tmap).is_file():
+                return loaded
+    samples_csv = output_root / "samples" / "model_samples.csv"
+    model_art = output_root / "model" / "model_artifact.joblib"
+    class_tif = output_root / "prediction" / "susceptibility_class.tif"
+    if samples_csv.is_file() and model_art.is_file() and class_tif.is_file():
+        try:
+            from .analytics import generate_enhanced_analytics
+
+            return generate_enhanced_analytics(output_root, data_dir=data_dir)
+        except Exception:
+            pass
+    return _read_json(analytics_path)
+
+
+def _load_sibling_risk_summary(output_root: Path) -> dict[str, Any]:
+    """Detect completed H×V risk_run summary alongside susceptibility_run."""
+    for cand in (
+        output_root.parent / "risk_run" / "risk_summary.json",
+        output_root / "risk_run" / "risk_summary.json",
+    ):
+        if cand.is_file():
+            data = _read_json(cand)
+            if data and (data.get("classes") or data.get("class_stats") or data.get("risk_classes")):
+                return {**data, "evaluated": True, "source_path": str(cand)}
+    return {"evaluated": False}
+
+
 def build_report_payload(output_root: str | Path) -> dict[str, Any]:
     """Normalize existing workflow outputs into a report-ready data model."""
     output_root = Path(output_root).resolve()
@@ -327,27 +420,85 @@ def build_report_payload(output_root: str | Path) -> dict[str, Any]:
         or []
     )
     outputs = workflow.get("outputs") or {}
+    resolved_data_dir = Path(config["data_dir"]) if config.get("data_dir") else None
+    geo_stats = _extract_geo_stats(resolved_data_dir)
+    analytics = _load_or_compute_analytics(output_root, resolved_data_dir)
+    multi_model = _read_json(reports_dir / "multi_model_comparison.json")
+    risk_real = _load_sibling_risk_summary(output_root)
 
-    return {
-        "schema_version": "1.0",
+    # Read study area display name from project.json if present
+    study_area_name = "研究区"
+    for pjson in (
+        project_root / "project.json",
+        output_root.parent.parent / "project.json",
+    ):
+        if pjson.is_file():
+            pm = _read_json(pjson)
+            if pm.get("name"):
+                study_area_name = str(pm["name"])
+                break
+
+    # Fix geographic-CRS area calculation (degree^2 -> km^2) when class_rows report ~0 km^2
+    total_area_km2 = sum(float(row.get("面积_km2") or 0) for row in class_rows)
+    if total_area_km2 < 0.01 and grid.get("transform"):
+        import math
+
+        tf = grid["transform"]
+        dx, dy = abs(float(tf[0])), abs(float(tf[4]))
+        if dx < 1.0 and dy < 1.0:
+            mid_lat = (
+                0.5 * (geo_stats["lat_min"] + geo_stats["lat_max"])
+                if geo_stats.get("lat_min") is not None and geo_stats.get("lat_max") is not None
+                else float(tf[5]) - 0.5 * dy * float(grid.get("height") or 0)
+            )
+            px_km2 = (dx * 111.32 * max(0.2, math.cos(math.radians(mid_lat)))) * (dy * 111.32)
+            for row in class_rows:
+                px_cnt = int(row.get("像元数") or 0)
+                row["面积_km2"] = round(px_cnt * px_km2, 4)
+            total_area_km2 = sum(float(row.get("面积_km2") or 0) for row in class_rows)
+
+    def _cn_feature_label(feat: str) -> str:
+        raw = str(feature_labels.get(feat) or "").strip()
+        if raw and raw != feat:
+            return raw
+        return FEATURE_NAMES.get(feat, feat)
+
+    report_mode = "dual_risk" if risk_real.get("evaluated") else "susceptibility"
+    eval_type = (
+        "一般调查区滑坡易发性与综合风险评价"
+        if report_mode == "dual_risk"
+        else "一般调查区统计模型易发性评价"
+    )
+    hazard_status = "success" if risk_real.get("evaluated") else "not_evaluated"
+    vuln_status = "success" if risk_real.get("evaluated") else "not_evaluated"
+    risk_status = "success" if risk_real.get("evaluated") else "not_evaluated"
+
+    payload = {
+        "schema_version": "2.0",
+        "report_mode": report_mode,
         "generated_at": datetime.now().astimezone().isoformat(
             timespec="seconds"
         ),
         "report_title": REPORT_TITLE,
-        "evaluation_type": "一般调查区统计模型易发性评价",
+        "evaluation_type": eval_type,
         "compiler": REPORT_COMPILER,
-        "achievement_content": ACHIEVEMENT_CONTENT,
+        "achievement_content": (
+            "滑坡易发性五级分区、空间验证、SHAP 可解释性、栅格频率比检验、专题制图及综合风险区划。"
+            if report_mode == "dual_risk"
+            else "滑坡易发性五级分区、空间验证、SHAP 可解释性、栅格频率比检验及专题制图。"
+        ),
         "run_id": output_root.name,
         "output_root": _display_path(output_root, project_root),
         "status": {
             "workflow": workflow.get("status"),
             "susceptibility": prediction.get("status"),
-            "hazard": "not_evaluated",
-            "vulnerability": "not_evaluated",
-            "risk": "not_evaluated",
+            "hazard": hazard_status,
+            "vulnerability": vuln_status,
+            "risk": risk_status,
         },
         "project": {
             "name": "滑坡地质灾害易发性评价",
+            "study_area_name": study_area_name,
             "data_dir": _display_path(
                 config.get("data_dir"),
                 project_root,
@@ -356,16 +507,19 @@ def build_report_payload(output_root: str | Path) -> dict[str, Any]:
             "crs_full": grid.get("crs"),
             "pixel_size": (
                 f"{abs(float(grid['transform'][0])):.0f} m"
-                if grid.get("transform")
-                else "30 m"
+                if grid.get("transform") and abs(float(grid["transform"][0])) >= 1.0
+                else (
+                    f"{abs(float(grid['transform'][0])) * 111320:.0f} m"
+                    if grid.get("transform")
+                    else "30 m"
+                )
             ),
             "width": grid.get("width"),
             "height": grid.get("height"),
             "valid_pixels": prediction.get("valid_pixels"),
-            "area_km2": sum(
-                float(row.get("面积_km2") or 0)
-                for row in class_rows
-            ),
+            "area_km2": total_area_km2,
+            "total_area_km2": total_area_km2,
+            "geo_stats": geo_stats,
         },
         "data": {
             "landslide_inventory": _display_path((
@@ -376,10 +530,7 @@ def build_report_payload(output_root: str | Path) -> dict[str, Any]:
             "features": [
                 {
                     "id": feature,
-                    "name": feature_labels.get(
-                        feature,
-                        FEATURE_NAMES.get(feature, feature),
-                    ),
+                    "name": _cn_feature_label(feature),
                 }
                 for feature in feature_columns
             ],
@@ -390,9 +541,23 @@ def build_report_payload(output_root: str | Path) -> dict[str, Any]:
                 "domain_prevalence": samples.get(
                     "domain_prevalence"
                 ),
+                "negative_buffer_m": config.get("negative_buffer_m", 0.0),
+                "oversampling_method": config.get("oversampling_method", "none"),
             },
             "quality_warnings": warnings,
             "unavailable_features": unavailable,
+        },
+        "factors": [
+            {
+                "name": feature,
+                "label": _cn_feature_label(feature),
+            }
+            for feature in feature_columns
+        ],
+        "samples": {
+            "sampled_positive": samples.get("sampled_positive"),
+            "sampled_negative": samples.get("sampled_negative"),
+            "sample_total": samples.get("sample_total"),
         },
         "model": {
             "id": config.get("model_name")
@@ -404,6 +569,14 @@ def build_report_payload(output_root: str | Path) -> dict[str, Any]:
                 or calibration.get("model_id")
                 or "未提供",
             ),
+            "model_name": MODEL_NAMES.get(
+                config.get("model_name")
+                or calibration.get("model_id"),
+                config.get("model_name")
+                or calibration.get("model_id")
+                or "未提供",
+            ),
+            "n_folds": config.get("n_folds") or 5,
             "parameters": config.get("model_parameters") or {},
             "seed": config.get("seed"),
             "cross_validation": {
@@ -426,6 +599,11 @@ def build_report_payload(output_root: str | Path) -> dict[str, Any]:
                 ),
             },
         },
+        "validation": {
+            "roc_auc": metrics.get("roc_auc"),
+            "pr_auc": metrics.get("average_precision"),
+            "brier_score": metrics.get("calibrated_brier_score"),
+        },
         "susceptibility": {
             "classification_method": config.get(
                 "classification_method"
@@ -439,25 +617,40 @@ def build_report_payload(output_root: str | Path) -> dict[str, Any]:
             or {},
             "interpretation": prediction.get("interpretation"),
         },
+        "analytics": analytics,
+        "multi_model": multi_model,
+        "risk_real": risk_real,
         "hazard": {
-            "status": "not_evaluated",
+            "status": hazard_status,
             "reason": (
-                "当前成果未包含连续10年以上降雨重现期资料"
-                "或地震工况资料，尚未开展危险性评价。"
+                "已完成基于易发性与降雨重现期的危险性指数合成。"
+                if hazard_status == "success"
+                else (
+                    "当前成果未包含连续10年以上降雨重现期资料"
+                    "或地震工况资料，尚未开展危险性评价。"
+                )
             ),
         },
         "vulnerability": {
-            "status": "not_evaluated",
+            "status": vuln_status,
             "reason": (
-                "当前成果未包含受威胁人员、房屋、道路和基础设施"
-                "等承灾体调查数据，尚未开展易损性评价。"
+                "已完成区域承灾体易损性指数空间评估。"
+                if vuln_status == "success"
+                else (
+                    "当前成果未包含受威胁人员、房屋、道路和基础设施"
+                    "等承灾体调查数据，尚未开展易损性评价。"
+                )
             ),
         },
         "risk": {
-            "status": "not_evaluated",
+            "status": risk_status,
             "reason": (
-                "危险性结果和承灾体易损性结果均未形成，"
-                "未生成四等级地质灾害风险区划。"
+                "已完成危险性与易损性叠加（Risk=H×V）四级风险区划。"
+                if risk_status == "success"
+                else (
+                    "危险性结果和承灾体易损性结果均未形成，"
+                    "未生成四等级地质灾害风险区划。"
+                )
             ),
             "matrix": [
                 ["极高", "极高", "高", "中"],
@@ -467,7 +660,10 @@ def build_report_payload(output_root: str | Path) -> dict[str, Any]:
             ],
         },
         "figures": figures,
-        "map_image": str(map_image) if map_image else None,
+        "map_image": (
+            (analytics.get("thematic_map") or {}).get("figure_path")
+            or (str(map_image) if map_image else None)
+        ),
         "outputs": {
             key: (
                 [
@@ -480,6 +676,11 @@ def build_report_payload(output_root: str | Path) -> dict[str, Any]:
             for key, value in outputs.items()
         },
     }
+
+    from .report_narrative import generate_report_narrative
+
+    payload["narrative"] = generate_report_narrative(payload)
+    return payload
 
 
 def _set_run_font(
@@ -674,7 +875,18 @@ def _add_table(
     return table
 
 
+def _next_table_num(doc: Document) -> int:
+    n = getattr(doc, "_georisk_table_seq", 0) + 1
+    setattr(doc, "_georisk_table_seq", n)
+    return n
+
+
 def _add_caption(doc: Document, text: str) -> None:
+    if text.startswith("表 ") and not text.startswith("表 A") and not text.startswith("表 B") and not text.startswith("表 C"):
+        # Normalize sequential table numbering automatically
+        m = re.match(r"^表\s+\d+\s+(.*)$", text)
+        if m:
+            text = f"表 {_next_table_num(doc)}  {m.group(1)}"
     paragraph = doc.add_paragraph()
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
     paragraph.paragraph_format.space_before = Pt(2)
@@ -724,6 +936,51 @@ def _add_figure(
     run = paragraph.add_run()
     run.add_picture(str(image_path), width=Inches(6.25))
     _add_caption(doc, f"图 {number}  {title}")
+
+
+def _add_equation(doc: Document, expr: str, eq_num: str) -> None:
+    """Insert a centered native Word OMML equation with right-aligned equation number."""
+    from docx.oxml import parse_xml
+
+    table = doc.add_table(rows=1, cols=2)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.autofit = False
+    for cell in table.rows[0].cells:
+        tc_pr = cell._tc.get_or_add_tcPr()
+        borders = OxmlElement("w:tcBorders")
+        for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+            el = OxmlElement(f"w:{edge}")
+            el.set(qn("w:val"), "none")
+            borders.append(el)
+        tc_pr.append(borders)
+    c_eq, c_num = table.rows[0].cells
+    c_eq.width = Cm(13.8)
+    c_num.width = Cm(2.0)
+    c_eq.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+    c_num.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+
+    p_eq = c_eq.paragraphs[0]
+    p_eq.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_eq.paragraph_format.space_before = Pt(4)
+    p_eq.paragraph_format.space_after = Pt(4)
+    safe_expr = (
+        expr.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+    omml = parse_xml(
+        '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">'
+        f"<m:r><m:t>{safe_expr}</m:t></m:r>"
+        "</m:oMath>"
+    )
+    p_eq._p.append(omml)
+
+    p_num = c_num.paragraphs[0]
+    p_num.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    p_num.paragraph_format.space_before = Pt(4)
+    p_num.paragraph_format.space_after = Pt(4)
+    r_num = p_num.add_run(f"({eq_num})")
+    _set_run_font(r_num, chinese="宋体", latin="Times New Roman", size=10.5)
 
 
 def _add_page_number(paragraph) -> None:
@@ -930,41 +1187,35 @@ def _add_summary(
     payload: dict[str, Any],
 ) -> None:
     _add_heading(doc, "摘要", 1)
-    metrics = payload["model"]["metrics"]
-    roc = metrics.get("roc_auc") or {}
-    ap = metrics.get("average_precision") or {}
-    high_area = sum(
-        float(row.get("面积_km2") or 0)
-        for row in payload["susceptibility"]["classes"]
-        if int(row.get("等级编号") or 0) >= 4
-    )
-    _add_body(
-        doc,
-        (
-            f"本报告利用{payload['model']['name']}模型开展滑坡地质灾害"
-            f"易发性评价。评价区共使用{len(payload['data']['features'])}个"
-            f"评价因子，样本总数为{payload['data']['samples']['total'] or '未提供'}，"
-            f"采用{payload['model']['cross_validation']['folds'] or '未提供'}折"
-            "空间分块交叉验证并进行发生概率校准。"
-        ),
-    )
-    _add_body(
-        doc,
-        (
-            f"模型空间交叉验证的平均ROC-AUC为{_number(roc.get('mean'))}，"
-            f"平均AP为{_number(ap.get('mean'))}。高和极高易发性区面积合计"
-            f"约{high_area:.2f} km²，占已评价区域"
-            f"{_percent(high_area / payload['project']['area_km2'] * 100 if payload['project']['area_km2'] else None)}。"
-        ),
-    )
-    _add_body(
-        doc,
-        (
-            "现阶段成果为观测期发生概率的相对易发性评价，不等同于多年"
-            "年均发生频率。由于缺少连续10年以上降雨或地震工况资料以及"
-            "承灾体调查数据，本报告尚未完成危险性、易损性和四等级风险区划。"
-        ),
-    )
+    narrative = payload.get("narrative") or {}
+    abstract_text = narrative.get("abstract")
+    if abstract_text:
+        _add_body(doc, str(abstract_text))
+    else:
+        metrics = payload["model"]["metrics"]
+        roc = metrics.get("roc_auc") or {}
+        _add_body(
+            doc,
+            (
+                f"本报告利用{payload['model']['name']}模型开展滑坡地质灾害易发性评价，"
+                f"空间交叉验证平均 ROC-AUC 为 {_number(roc.get('mean'))}。"
+            ),
+        )
+    keywords = narrative.get("keywords") or [
+        "滑坡易发性评价",
+        payload["model"]["name"],
+        "空间交叉验证",
+        "频率比",
+        "SHAP 可解释性",
+    ]
+    p_kw = doc.add_paragraph()
+    p_kw.paragraph_format.first_line_indent = Cm(0)
+    p_kw.paragraph_format.space_before = Pt(6)
+    p_kw.paragraph_format.space_after = Pt(6)
+    r_lbl = p_kw.add_run("关键词：")
+    _set_run_font(r_lbl, chinese="黑体", latin="Times New Roman", size=10.5, bold=True)
+    r_val = p_kw.add_run("；".join(str(k) for k in keywords))
+    _set_run_font(r_val, chinese="宋体", latin="Times New Roman", size=10.5)
 
     doc.add_page_break()
     _add_heading(doc, "目录", 1)
@@ -976,83 +1227,108 @@ def _add_project_section(
     doc: Document,
     payload: dict[str, Any],
 ) -> None:
-    _add_heading(doc, "1  项目概况与报告范围", 1)
+    _add_heading(doc, "1  研究区概况与报告范围", 1)
+    narrative = payload.get("narrative") or {}
     _add_body(
         doc,
-        (
-            "本报告面向一般调查区滑坡地质灾害易发性评价，评价单元为规则"
-            "栅格单元。报告汇总模型训练、空间验证、概率校准、五级分类、"
-            "评价图表和专题制图成果，并给出后续危险性、易损性和风险评价"
-            "所需资料条件。"
+        str(
+            narrative.get("study_area_overview")
+            or (
+                "本报告面向一般调查区滑坡地质灾害易发性评价，评价单元为规则栅格单元，"
+                "系统汇总数据准备、因子频率比统计、模型训练、空间交叉验证、SHAP 可解释性、"
+                "五级易发性分区与专题制图成果。"
+            )
         ),
+    )
+    geo = (payload.get("project") or {}).get("geo_stats") or {}
+    rows = [
+        ["研究区名称", payload["project"].get("study_area_name") or payload["project"]["name"]],
+        ["有效评价面积", f"{payload['project']['area_km2']:.2f} km²"],
+        ["有效像元数", payload["project"]["valid_pixels"] or "未提供"],
+        [
+            "栅格尺寸",
+            (
+                f"{payload['project']['width']} × {payload['project']['height']}"
+                if payload["project"]["width"]
+                else "未提供"
+            ),
+        ],
+        ["参考坐标系", payload["project"]["crs"] or "未提供"],
+        ["评价单元分辨率", payload["project"]["pixel_size"]],
+    ]
+    if geo.get("elevation_min") is not None and geo.get("elevation_max") is not None:
+        rows.append(
+            [
+                "高程范围与均值",
+                f"{geo['elevation_min']:.0f}–{geo['elevation_max']:.0f} m（均值 {geo.get('elevation_mean', 0):.0f} m）",
+            ]
+        )
+    if geo.get("slope_mean") is not None:
+        rows.append(
+            [
+                "坡度均值与最大值",
+                f"均值 {geo['slope_mean']:.1f}°，最大 {geo.get('slope_max', 0):.1f}°",
+            ]
+        )
+    rows.extend(
+        [
+            ["成果运行编号", payload["run_id"]],
+            ["报告模式", "易发性 + 综合风险评价（Risk=H×V）" if payload.get("report_mode") == "dual_risk" else "滑坡易发性专题评价"],
+        ]
     )
     _add_table(
         doc,
-        ["项目", "内容"],
-        [
-            ["评价区面积", f"{payload['project']['area_km2']:.2f} km²"],
-            ["有效像元数", payload["project"]["valid_pixels"] or "未提供"],
-            [
-                "栅格尺寸",
-                (
-                    f"{payload['project']['width']} × "
-                    f"{payload['project']['height']}"
-                    if payload["project"]["width"]
-                    else "未提供"
-                ),
-            ],
-            ["坐标系", payload["project"]["crs"] or "未提供"],
-            ["评价单元", payload["project"]["pixel_size"]],
-            ["数据目录", payload["project"]["data_dir"] or "未提供"],
-            ["成果运行编号", payload["run_id"]],
-            ["成果目录", payload["output_root"]],
-        ],
-        widths=[4.2, 11.6],
+        ["属性项", "参数值"],
+        rows,
+        widths=[4.4, 11.4],
         alignments=[
             WD_ALIGN_PARAGRAPH.CENTER,
             WD_ALIGN_PARAGRAPH.LEFT,
         ],
     )
+    _add_caption(doc, "表 1  研究区空间范围与运行基础信息")
 
 
 def _add_data_section(
     doc: Document,
     payload: dict[str, Any],
 ) -> None:
-    _add_heading(doc, "2  评价数据与质量控制", 1)
-    _add_heading(doc, "2.1  数据组成", 2)
+    _add_heading(doc, "2  数据源与评价因子频率比分析", 1)
+    _add_heading(doc, "2.1  评价因子体系与数据来源", 2)
     _add_body(
         doc,
         (
-            "评价数据由滑坡编目、地形地貌、地质构造、水系、降雨、植被、"
-            "土地利用及基础区位因子组成。模型训练使用滑坡位置正样本和"
-            "空间背景负样本，并以同一栅格网格完成对齐。"
+            f"本次评价共采用 {len(payload['data']['features'])} 项对齐至统一空间网格的环境影响因子，"
+            "涵盖地形地貌、地质构造、水文气象及地表覆盖特征，具体因子清单见表 2。"
         ),
     )
     _add_table(
         doc,
-        ["序号", "评价因子", "字段名称"],
+        ["序号", "评价因子", "字段名称", "分辨率"],
         [
-            [index, item["name"], item["id"]]
+            [index, item["name"], item["id"], payload["project"]["pixel_size"]]
             for index, item in enumerate(
                 payload["data"]["features"],
                 start=1,
             )
         ],
-        widths=[1.5, 6.5, 7.7],
+        widths=[1.4, 5.4, 6.2, 2.7],
         alignments=[
             WD_ALIGN_PARAGRAPH.CENTER,
             WD_ALIGN_PARAGRAPH.LEFT,
             WD_ALIGN_PARAGRAPH.LEFT,
+            WD_ALIGN_PARAGRAPH.CENTER,
         ],
     )
-    _add_caption(doc, "表 1  滑坡易发性评价因子")
+    _add_caption(doc, "表 2  滑坡易发性评价因子清单")
 
-    _add_heading(doc, "2.2  样本与质量控制", 2)
+    _add_heading(doc, "2.2  样本构建与质量控制", 2)
     samples = payload["data"]["samples"]
+    buf_m = float(samples.get("negative_buffer_m") or 0.0)
+    oversamp = str(samples.get("oversampling_method") or "none")
     _add_table(
         doc,
-        ["项目", "数量或比例"],
+        ["项目", "数量或配置"],
         [
             ["滑坡正样本", samples.get("positive") or "未提供"],
             ["背景负样本", samples.get("negative") or "未提供"],
@@ -1066,6 +1342,14 @@ def _add_data_section(
                 ),
             ],
             [
+                "负样本缓冲约束",
+                f"滑坡外 {buf_m:.0f} m 缓冲区采负样本" if buf_m > 0 else "全区非滑坡随机采负样本",
+            ],
+            [
+                "过采样平衡策略",
+                oversamp.upper() if oversamp not in {"", "none"} else "未启用（保持原始 1:1 采样）",
+            ],
+            [
                 "缺失评价因子",
                 "、".join(payload["data"]["unavailable_features"])
                 or "无",
@@ -1077,80 +1361,186 @@ def _add_data_section(
             WD_ALIGN_PARAGRAPH.LEFT,
         ],
     )
-    _add_caption(doc, "表 2  样本与数据可用性")
+    _add_caption(doc, "表 3  样本构建与数据可用性")
     warnings = payload["data"]["quality_warnings"]
     if warnings:
         _add_body(doc, "数据质量记录如下：")
-        for warning in warnings:
-            _add_body(doc, f"（{warnings.index(warning) + 1}）{warning}")
-    else:
+        for idx, warning in enumerate(warnings, start=1):
+            _add_body(doc, f"（{idx}）{warning}")
+
+    # 2.3 Dynamic Factor Frequency Ratio (FR) table
+    factor_fr = (payload.get("analytics") or {}).get("factor_fr") or {}
+    fr_factors = factor_fr.get("factors") or []
+    if fr_factors:
+        _add_heading(doc, "2.3  评价因子分级频率比（FR）分析", 2)
         _add_body(
             doc,
-            "现有成果未记录缺失因子、栅格不一致或中位数兜底警告。",
+            (
+                "频率比（Frequency Ratio，FR）用于定量表征各评价因子不同属性分级区间与滑坡发生的空间相关性。"
+                "FR > 1 表明该分级区间有利于滑坡孕育与发生，数值越大相关性越强；FR < 1 则表明该区间滑坡相对不易发生。"
+                "连续因子默认采用 Fisher-Jenks 自然断点法划分为 5 级，坡向按 9 方位划分，分类因子按原始类别统计，计算公式如式(1)所示："
+            ),
         )
+        _add_equation(doc, "FR = (Nᵢ / N) / (Sᵢ / S)", "1")
+        _add_body(
+            doc,
+            "式中，Nᵢ 为第 i 分级区间内滑坡像元数，N 为研究区总滑坡像元数；Sᵢ 为第 i 分级区间像元数，S 为研究区总有效像元数。",
+            indent=False,
+        )
+        fr_rows = []
+        for fac in fr_factors:
+            for idx, lv in enumerate(fac.get("levels") or []):
+                fr_rows.append(
+                    [
+                        fac["label"] if idx == 0 else "",
+                        lv["level"],
+                        lv["range_label"],
+                        f"{lv['zone_pct']:.2f}%",
+                        f"{lv['landslide_pct']:.2f}%",
+                        f"{lv['fr']:.3f}",
+                    ]
+                )
+        _add_table(
+            doc,
+            ["评价因子", "等级", "分级范围", "分区占比", "滑坡占比", "频率比 FR"],
+            fr_rows,
+            widths=[3.0, 1.3, 4.5, 2.3, 2.3, 2.3],
+            alignments=[
+                WD_ALIGN_PARAGRAPH.LEFT,
+                WD_ALIGN_PARAGRAPH.CENTER,
+                WD_ALIGN_PARAGRAPH.LEFT,
+                WD_ALIGN_PARAGRAPH.RIGHT,
+                WD_ALIGN_PARAGRAPH.RIGHT,
+                WD_ALIGN_PARAGRAPH.RIGHT,
+            ],
+        )
+        _add_caption(doc, "表 4  各评价因子分级频率比（FR）统计汇总")
 
 
 def _add_model_section(
     doc: Document,
     payload: dict[str, Any],
 ) -> None:
-    _add_heading(doc, "3  模型与空间验证", 1)
+    _add_heading(doc, "3  建模方法与验证原理", 1)
     model = payload["model"]
     cross_validation = model["cross_validation"]
     parameters = model["parameters"]
+    model_id = str(model.get("id") or "random_forest")
+
+    _add_heading(doc, "3.1  易发性预测模型原理", 2)
+    if model_id == "logistic_regression":
+        _add_body(
+            doc,
+            "逻辑回归（Logistic Regression，LR）通过 Sigmoid 连接函数建立滑坡发生对数几率与多元评价因子之间的线性映射，参数物理意义明确、稳健性强，其预测概率表达式如式(2)所示：",
+        )
+        _add_equation(doc, "P(y=1|x) = 1 / [1 + exp(-(β_0 + Σ β_j x_j))]", "2")
+    elif model_id == "mlp":
+        _add_body(
+            doc,
+            "多层感知机（Multilayer Perceptron，MLP）通过多层非线性隐藏神经元与反向传播优化捕获评价因子间的高阶复杂耦合关系，适合刻画地形、岩性与水文因子的非线性致灾机制，前向传播如式(2)所示：",
+        )
+        _add_equation(doc, "P(y=1|x) = σ(W_L · φ(... φ(W_1 x + b_1)) + b_L)", "2")
+    else:
+        _add_body(
+            doc,
+            (
+                f"本次评价采用 {model['name']} 算法构建滑坡易发性分类模型。"
+                "随机森林（Random Forest）通过 Bootstrap 自助重采样与节点特征随机子集构建多棵决策树，"
+                "并对全部基学习器的正类预测概率取集成均值（式(2)），可有效抑制过拟合并刻画多因子非线性交互作用："
+            ),
+        )
+        _add_equation(doc, "P_RF(y=1|x) = (1 / T) Σ_{t=1}^{T} h_t(x)", "2")
+
     _add_body(
         doc,
         (
-            f"本次评价采用{model['name']}分类模型。模型参数记录为："
-            f"{json.dumps(parameters, ensure_ascii=False) if parameters else '未提供'}。"
-            "空间交叉验证采用分块方式，避免随机拆分造成空间自相关高估。"
+            f"模型参数记录为：{json.dumps(parameters, ensure_ascii=False) if parameters else '默认参数'}。"
+            "为消除样本空间自相关导致的精度虚高，模型验证采用空间分块交叉验证，并利用先验加权 Sigmoid 校准将输出映射为一致的相对发生概率。"
         ),
     )
+
+    _add_heading(doc, "3.2  相关性检验、SHAP 可解释性与显著性验证原理", 2)
+    _add_body(
+        doc,
+        "评价因子多重共线性采用 Pearson 相关系数 r 检验（式(3)）；模型特征贡献归因基于博弈论 Shapley 值（SHAP，式(4)），量化每个因子在样本级和全局尺度上对滑坡预测概率的正负边际贡献；多模型 ROC-AUC 差异检验采用非参数 DeLong 显著性检验（式(5)）。",
+    )
+    _add_equation(doc, "r = Σ(x_i - x̄)(y_i - ȳ) / √[Σ(x_i - x̄)² · Σ(y_i - ȳ)²]", "3")
+    _add_equation(doc, "φ_j(x) = Σ_{S⊆F\\{j}} [|S|!(|F|-|S|-1)! / |F|!] · [f(S∪{j}) - f(S)]", "4")
+    _add_equation(doc, "Z = (AUC_A - AUC_B) / √[Var(AUC_A) + Var(AUC_B) - 2·Cov(AUC_A, AUC_B)]", "5")
+
     _add_table(
         doc,
         ["配置项", "取值"],
         [
-            ["模型", model["name"]],
+            ["主评价模型", model["name"]],
             ["随机种子", model["seed"] or "未提供"],
-            ["交叉验证折数", cross_validation["folds"] or "未提供"],
+            ["空间交叉验证折数", cross_validation["folds"] or "未提供"],
             [
-                "空间块大小",
+                "空间分块尺寸",
                 (
-                    f"{cross_validation['block_rows']} × "
-                    f"{cross_validation['block_cols']}"
+                    f"{cross_validation['block_rows']} × {cross_validation['block_cols']}"
                     if cross_validation["block_rows"]
                     else "未提供"
                 ),
             ],
-            [
-                "概率校准方法",
-                cross_validation["calibration_method"] or "未提供",
-            ],
-            [
-                "分类方法",
-                payload["susceptibility"]["classification_method"]
-                or "未提供",
-            ],
+            ["概率校准方法", cross_validation["calibration_method"] or "未提供"],
+            ["易发性分级方法", payload["susceptibility"]["classification_method"] or "未提供"],
         ],
         widths=[5.0, 10.7],
-        alignments=[
-            WD_ALIGN_PARAGRAPH.LEFT,
-            WD_ALIGN_PARAGRAPH.LEFT,
-        ],
+        alignments=[WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.LEFT],
     )
-    _add_caption(doc, "表 3  模型与验证配置")
+    _add_caption(doc, "表 5  模型训练与空间验证配置")
 
-    metrics = model["metrics"]
-    rows = []
+
+def _add_susceptibility_section(
+    doc: Document,
+    payload: dict[str, Any],
+) -> None:
+    _add_heading(doc, "4  评价结果与分析", 1)
+    narrative = payload.get("narrative") or {}
+    analytics = payload.get("analytics") or {}
+    multi = payload.get("multi_model") or {}
+    fig_num = 1
+
+    # 4.1 Correlation & SHAP
+    _add_heading(doc, "4.1  评价因子相关性检验与 SHAP 可解释性", 2)
+    _add_heading(doc, "4.1.1  评价因子 Pearson 相关性检验", 3)
+    _add_body(
+        doc,
+        str(narrative.get("correlation_analysis") or "采用 Pearson 相关系数检验各评价因子之间的线性相关性。"),
+    )
+    pearson_fig = (analytics.get("pearson") or {}).get("figure_path")
+    if pearson_fig and Path(pearson_fig).is_file():
+        _add_figure(doc, pearson_fig, "评价因子 Pearson 相关性检验热力图", fig_num)
+        fig_num += 1
+
+    _add_heading(doc, "4.1.2  评价因子重要性与 SHAP 归因分析", 3)
+    _add_body(
+        doc,
+        str(narrative.get("shap_analysis") or "基于 SHAP 归因方法评估各因子对滑坡预测的全局贡献与边际方向。"),
+    )
+    shap_fig = (analytics.get("shap") or {}).get("figure_path")
+    if shap_fig and Path(shap_fig).is_file():
+        _add_figure(doc, shap_fig, "评价因子 SHAP 全局重要度排序与样本级蜂群归因图", fig_num)
+        fig_num += 1
+
+    # 4.2 Model accuracy validation
+    _add_heading(doc, "4.2  模型精度验证与概率校准", 2)
+    _add_body(
+        doc,
+        str(narrative.get("validation_analysis") or "采用空间分块交叉验证与概率校准指标综合检验模型外推性能。"),
+    )
+    metrics = payload["model"]["metrics"]
+    m_rows = []
     for label, key, digits in (
         ("ROC-AUC", "roc_auc", 4),
-        ("平均精度 AP", "average_precision", 4),
+        ("平均精度 AP (PR-AUC)", "average_precision", 4),
         ("校准 Brier Score", "calibrated_brier", 4),
         ("校准 LogLoss", "calibrated_log_loss", 4),
         ("校准 ECE", "calibrated_ece", 4),
     ):
         value = metrics.get(key) or {}
-        rows.append(
+        m_rows.append(
             [
                 label,
                 _number(value.get("mean"), digits),
@@ -1161,8 +1551,8 @@ def _add_model_section(
         )
     _add_table(
         doc,
-        ["指标", "均值", "标准差", "最小值", "最大值"],
-        rows,
+        ["评价指标", "均值", "标准差", "最小值", "最大值"],
+        m_rows,
         widths=[4.8, 2.8, 2.8, 2.7, 2.7],
         alignments=[
             WD_ALIGN_PARAGRAPH.LEFT,
@@ -1172,44 +1562,110 @@ def _add_model_section(
             WD_ALIGN_PARAGRAPH.CENTER,
         ],
     )
-    _add_caption(doc, "表 4  空间交叉验证与概率校准指标")
-    _add_body(
-        doc,
-        (
-            "ROC-AUC和AP用于评价模型区分能力，Brier Score、LogLoss和ECE"
-            "用于评价概率误差和校准程度。上述指标反映当前样本和验证方案"
-            "下的模型表现，不作为未来灾害发生频率的直接估计。"
-        ),
-    )
+    _add_caption(doc, "表 6  空间交叉验证与概率校准指标统计")
 
+    for fig_item in payload.get("figures") or []:
+        fp = Path(fig_item["path"])
+        if fp.name in {"01_validation_calibration.png", "04_roc_pr_curves.png"} and fp.is_file():
+            _add_figure(doc, fp, fig_item["title"], fig_num)
+            fig_num += 1
 
-def _add_susceptibility_section(
-    doc: Document,
-    payload: dict[str, Any],
-) -> None:
-    _add_heading(doc, "4  地质灾害易发性评价", 1)
-    _add_heading(doc, "4.1  评价方法", 2)
-    _add_body(
-        doc,
-        (
-            "以规则栅格为评价单元，利用滑坡编目样本和背景样本建立分类"
-            "模型，输出连续发生概率，再按既定分位数比例划分五级易发性。"
-            "该结果表达观测条件下不同空间位置发生滑坡的相对可能性。"
-        ),
-    )
-    fractions = payload["susceptibility"]["class_fractions"] or {}
-    if fractions:
-        _add_body(
+    # Optional multi-model ROC comparison & DeLong significance test
+    if multi.get("models") and len(multi["models"]) >= 2:
+        _add_heading(doc, "4.2.1  多模型对比与 DeLong 显著性检验", 3)
+        mm_rows = [
+            [
+                m["model_name"],
+                f"{m['auc_mean']:.4f} ± {m['auc_std']:.4f}",
+                f"{m['oof_roc_auc']:.4f}",
+                f"{m['oof_pr_auc']:.4f}",
+                f"{m['oof_f1']:.4f}",
+            ]
+            for m in multi["models"]
+        ]
+        _add_table(
             doc,
-            (
-                "五级面积比例设置为：极低 "
-                f"{_percent(float(fractions.get('very_low', 0)) * 100)}，低 "
-                f"{_percent(float(fractions.get('low', 0)) * 100)}，中 "
-                f"{_percent(float(fractions.get('moderate', 0)) * 100)}，高 "
-                f"{_percent(float(fractions.get('high', 0)) * 100)}，极高 "
-                f"{_percent(float(fractions.get('very_high', 0)) * 100)}。"
-            ),
+            ["候选模型", "空间折均值 AUC±SD", "OOF ROC-AUC", "OOF PR-AUC", "OOF F1"],
+            mm_rows,
+            widths=[3.6, 3.8, 2.8, 2.8, 2.7],
+            alignments=[
+                WD_ALIGN_PARAGRAPH.LEFT,
+                WD_ALIGN_PARAGRAPH.CENTER,
+                WD_ALIGN_PARAGRAPH.CENTER,
+                WD_ALIGN_PARAGRAPH.CENTER,
+                WD_ALIGN_PARAGRAPH.CENTER,
+            ],
         )
+        _add_caption(doc, "表 7  多模型空间交叉验证精度对比")
+        if multi.get("roc_figure_path") and Path(multi["roc_figure_path"]).is_file():
+            _add_figure(doc, multi["roc_figure_path"], "多模型空间交叉验证 ROC 曲线对比", fig_num)
+            fig_num += 1
+        delong = multi.get("delong_tests") or []
+        if delong:
+            dl_rows = [
+                [
+                    f"{d['label_a']} vs {d['label_b']}",
+                    f"{d['auc_diff']:+.4f}",
+                    f"{d['z_stat']:.3f}",
+                    f"{d['p_value']:.4f}",
+                    "显著 (p<0.01)" if d["significant_001"] else ("显著 (p<0.05)" if d["significant_005"] else "不显著"),
+                ]
+                for d in delong
+            ]
+            _add_table(
+                doc,
+                ["模型对比组合", "AUC 差值", "DeLong Z 值", "p 值", "显著性结论"],
+                dl_rows,
+                widths=[4.6, 2.5, 2.7, 2.5, 3.4],
+                alignments=[
+                    WD_ALIGN_PARAGRAPH.LEFT,
+                    WD_ALIGN_PARAGRAPH.CENTER,
+                    WD_ALIGN_PARAGRAPH.CENTER,
+                    WD_ALIGN_PARAGRAPH.CENTER,
+                    WD_ALIGN_PARAGRAPH.CENTER,
+                ],
+            )
+            _add_caption(doc, "表 8  多模型 ROC-AUC 差异 DeLong 显著性检验")
+
+    # 4.3 Susceptibility raster FR & Thematic Map
+    _add_heading(doc, "4.3  易发性分区统计与专题制图", 2)
+    _add_body(
+        doc,
+        str(narrative.get("susceptibility_analysis") or "结合校准概率将研究区划分为五级易发区，并统计各分区滑坡密度与频率比。"),
+    )
+
+    rfr = analytics.get("susceptibility_raster_fr") or {}
+    rfr_rows = rfr.get("rows") or []
+    if rfr_rows:
+        t_rows = [
+            [
+                r["model_name"] if idx == 0 else "",
+                r["class_label"],
+                r["landslide_pixels"],
+                f"{r['landslide_pct']:.2f}",
+                r["zone_pixels"],
+                f"{r['zone_pct']:.2f}",
+                f"{r['fr']:.3f}",
+            ]
+            for idx, r in enumerate(rfr_rows)
+        ]
+        _add_table(
+            doc,
+            ["模型", "易发性等级", "滑坡栅格数", "滑坡占比(%)", "分区栅格数", "分区占比(%)", "频率比 FR"],
+            t_rows,
+            widths=[2.4, 2.4, 2.2, 2.2, 2.2, 2.2, 2.1],
+            alignments=[
+                WD_ALIGN_PARAGRAPH.CENTER,
+                WD_ALIGN_PARAGRAPH.CENTER,
+                WD_ALIGN_PARAGRAPH.RIGHT,
+                WD_ALIGN_PARAGRAPH.RIGHT,
+                WD_ALIGN_PARAGRAPH.RIGHT,
+                WD_ALIGN_PARAGRAPH.RIGHT,
+                WD_ALIGN_PARAGRAPH.RIGHT,
+            ],
+        )
+        _add_caption(doc, "表 9  五级易发性分区栅格与频率比（FR）统计")
+
     class_rows = []
     for row in payload["susceptibility"]["classes"]:
         class_rows.append(
@@ -1218,25 +1674,16 @@ def _add_susceptibility_section(
                 row.get("易发性等级"),
                 row.get("像元数"),
                 _number(row.get("面积_km2"), 4),
-                row.get("面积占比_显示")
-                or _percent(row.get("面积占比_pct")),
-                _number(row.get("最低概率"), 6),
-                _number(row.get("最高概率"), 6),
+                row.get("面积占比_显示") or _percent(row.get("面积占比_pct")),
+                _number(row.get("最低概率"), 5),
+                _number(row.get("最高概率"), 5),
             ]
         )
     _add_table(
         doc,
-        [
-            "编号",
-            "易发性等级",
-            "像元数",
-            "面积/km²",
-            "占比",
-            "最低概率",
-            "最高概率",
-        ],
+        ["编号", "易发性等级", "像元数", "面积/km²", "占比", "最低概率", "最高概率"],
         class_rows,
-        widths=[1.2, 3.3, 2.2, 2.4, 1.8, 2.4, 2.4],
+        widths=[1.2, 3.2, 2.2, 2.4, 1.9, 2.4, 2.4],
         alignments=[
             WD_ALIGN_PARAGRAPH.CENTER,
             WD_ALIGN_PARAGRAPH.LEFT,
@@ -1247,34 +1694,106 @@ def _add_susceptibility_section(
             WD_ALIGN_PARAGRAPH.RIGHT,
         ],
     )
-    _add_caption(doc, "表 5  五级易发性面积与概率区间")
-    stats = payload["susceptibility"]["probability_statistics"]
-    if stats:
-        _add_body(
-            doc,
-            (
-                "连续概率栅格的主要统计值为：最小值 "
-                f"{_number(stats.get('min'), 6)}，均值 "
-                f"{_number(stats.get('mean'), 6)}，中位数 "
-                f"{_number(stats.get('median'), 6)}，P95 "
-                f"{_number(stats.get('p95'), 6)}，最大值 "
-                f"{_number(stats.get('max'), 6)}。"
-            ),
-        )
-    _add_body(
-        doc,
-        (
-            payload["susceptibility"].get("interpretation")
-            or "该结果反映观测样本条件下的相对发生概率，不是多年实测频率。"
-        ),
-    )
+    _add_caption(doc, "表 10  五级易发性面积与概率阈值区间")
+
+    if payload.get("map_image") and Path(payload["map_image"]).is_file():
+        _add_figure(doc, payload["map_image"], "研究区滑坡易发性分区专题图", fig_num)
+        fig_num += 1
+    for fig_item in payload.get("figures") or []:
+        fp = Path(fig_item["path"])
+        if fp.name == "02_class_fractions.png" and fp.is_file():
+            _add_figure(doc, fp, fig_item["title"], fig_num)
+            fig_num += 1
 
 
 def _add_risk_standard_section(
     doc: Document,
     payload: dict[str, Any],
 ) -> None:
-    _add_heading(doc, "5  地质灾害风险评价", 1)
+    _add_heading(doc, "5  地质灾害风险评价与管控（工程扩展章）", 1)
+    risk_real = payload.get("risk_real") or {}
+    if risk_real.get("evaluated"):
+        _add_heading(doc, "5.1  区域综合风险评价实测结果（Risk = H × V）", 2)
+        scenario_lbl = risk_real.get("scenario_label") or risk_real.get("scenario") or "典型降雨设防工况"
+        formula = risk_real.get("formula") or "Risk = Hazard × Vulnerability"
+        h_vh_pct = risk_real.get("high_and_very_high_risk_pct")
+        _add_body(
+            doc,
+            (
+                f"基于已接入的危险性与承灾体易损性空间数据，在「{scenario_lbl}」下按公式 {formula} 完成了区域综合风险评价。"
+                f"研究区平均危险性指数 {risk_real.get('mean_hazard', '—')}、平均易损性指数 {risk_real.get('mean_vulnerability', '—')}、"
+                f"平均综合风险指数 {risk_real.get('mean_risk_index', '—')}，其中高与极高风险区合计占比 {h_vh_pct}%。"
+            ),
+        )
+        c_stats = risk_real.get("class_stats") or []
+        if c_stats:
+            _add_table(
+                doc,
+                ["风险等级", "像元数", "面积 (km²)", "面积占比 (%)"],
+                [
+                    [c.get("label"), c.get("pixels"), f"{float(c.get('area_km2', 0)):.2f}", f"{float(c.get('ratio_pct', 0)):.2f}%"]
+                    for c in c_stats
+                ],
+                widths=[3.8, 3.6, 4.2, 4.1],
+                alignments=[
+                    WD_ALIGN_PARAGRAPH.CENTER,
+                    WD_ALIGN_PARAGRAPH.RIGHT,
+                    WD_ALIGN_PARAGRAPH.RIGHT,
+                    WD_ALIGN_PARAGRAPH.RIGHT,
+                ],
+            )
+            _add_caption(doc, f"表 11  {scenario_lbl}综合风险分区统计")
+
+        t_stats = risk_real.get("township_risk_stats") or []
+        if t_stats:
+            _add_table(
+                doc,
+                ["行政单元", "面积 (km²)", "平均风险指数", "高+极高风险占比", "高风险受威胁人口"],
+                [
+                    [
+                        t.get("name"),
+                        f"{float(t.get('area_km2', 0)):.2f}",
+                        f"{float(t.get('mean_risk_index', 0)):.3f}",
+                        f"{float(t.get('high_and_very_high_pct', 0)):.2f}%",
+                        t.get("estimated_high_risk_population", "—"),
+                    ]
+                    for t in t_stats[:12]
+                ],
+                widths=[4.6, 2.5, 2.8, 3.0, 2.8],
+                alignments=[
+                    WD_ALIGN_PARAGRAPH.LEFT,
+                    WD_ALIGN_PARAGRAPH.RIGHT,
+                    WD_ALIGN_PARAGRAPH.RIGHT,
+                    WD_ALIGN_PARAGRAPH.RIGHT,
+                    WD_ALIGN_PARAGRAPH.RIGHT,
+                ],
+            )
+            _add_caption(doc, "表 12  分乡镇综合风险与受威胁人口统计")
+
+    if risk_real.get("evaluated"):
+        _add_heading(doc, "5.2  危险性与易损性叠加矩阵", 2)
+        _add_body(
+            doc,
+            "依据《地质灾害风险调查评价技术要求》，将危险性与综合易损性在统一空间网格上叠加形成极高、高、中、低分级风险区划，叠加判别矩阵如下：",
+        )
+        _add_risk_matrix(doc, payload["risk"]["matrix"])
+        _add_caption(doc, "表 13  危险性与易损性四级风险叠加矩阵")
+
+        _add_heading(doc, "5.3  分级风险管控建议", 2)
+        _add_table(
+            doc,
+            ["风险管控对象", "建议管控措施"],
+            [
+                ["极高与高风险区", "优先开展工程治理、避险搬迁复核与加密专业监测（InSAR+GNSS+雨量计），强降雨预警时落实转移避险。"],
+                ["中风险区与重点乡镇", "加强汛前汛中群测群防巡查，规范切坡建房与工程开挖审批，动态更新隐患台账。"],
+                ["低与极低风险区", "结合国土空间规划落实一般性地质灾害防治要求，重大工程建设前按规开展地质灾害危险性评估。"],
+            ],
+            widths=[4.4, 11.3],
+            alignments=[WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.LEFT],
+        )
+        _add_caption(doc, "表 14  区域分级风险管控建议")
+        return
+
     _add_heading(doc, "5.1  基本规定", 2)
     _add_body(
         doc,
@@ -1317,88 +1836,40 @@ def _add_risk_standard_section(
         (
             "危险性评价应在易发性基础上，利用不少于连续10年的降雨资料"
             "或地震资料，分析不同工况下地质灾害发生的频率、规模、强度、"
-            "诱发因素概率和影响范围。"
+            "诱发因素概率和影响范围。本次成果尚缺少连续降雨序列和地震工况数据，危险性评价未开展。"
         ),
-    )
-    _add_body(
-        doc,
-        "本次成果尚缺少连续降雨序列和地震工况数据，危险性评价未开展。",
     )
     _add_heading(doc, "5.2.3  承灾体易损性评价", 3)
     _add_body(
         doc,
         (
             "应在承灾体调查基础上，分别评价人员、房屋、道路和基础设施等"
-            "承灾体易损性，再叠加形成综合易损性。"
+            "承灾体易损性，再叠加形成综合易损性。本次成果尚缺少受威胁人员和承灾体资产数据，易损性评价未开展。"
         ),
-    )
-    _add_body(
-        doc,
-        "本次成果尚缺少受威胁人员和承灾体资产数据，易损性评价未开展。",
     )
     _add_heading(doc, "5.2.4  风险叠加与风险区划", 3)
     _add_body(
         doc,
         (
             "危险性评价结果与综合易损性评价结果应采用统一空间网格叠加，"
-            "依据本报告表6确定风险等级，形成极高、高、中、低四级风险区划。"
+            "依据下表确定风险等级，形成极高、高、中、低四级风险区划。"
             "由于危险性和易损性结果均未形成，当前未生成风险区划。"
         ),
     )
     _add_risk_matrix(doc, payload["risk"]["matrix"])
     _add_caption(doc, "表 6  危险性与易损性四级风险叠加矩阵")
 
-    _add_heading(doc, "5.3  重点调查区地质灾害风险评价", 2)
-    _add_body(
-        doc,
-        (
-            "重点调查区应对地质灾害及隐患密集区的斜坡单元逐一开展稳定性"
-            "评价，并结合10年、20年、50年和100年重现期降雨工况，或基本"
-            "地震、多遇地震和罕遇地震工况开展危险性评价。本次成果不包含"
-            "重点调查区斜坡单元和详细承灾体调查，该部分不适用。"
-        ),
-    )
-    _add_heading(doc, "5.4  单体地质灾害风险评价", 2)
-    _add_body(
-        doc,
-        (
-            "单体地质灾害风险评价应针对调查点或勘查点开展稳定性、发生"
-            "概率、潜在影响范围、承灾体易损性和单体风险等级评价。本次"
-            "成果为区域栅格评价，不包含单体勘查对象，该部分不适用。"
-        ),
-    )
-
-    _add_heading(doc, "5.5  地质灾害风险管控", 2)
-    _add_body(
-        doc,
-        (
-            "当前可基于高和极高易发性区提出初步管控关注建议，包括工程"
-            "治理、避险搬迁、排危除险和监测预警等方向。上述建议尚未经过"
-            "四等级风险评价和野外核查，不能替代正式风险管控方案。"
-        ),
-    )
+    _add_heading(doc, "5.3  地质灾害风险管控", 2)
     _add_table(
         doc,
         ["风险管控对象", "建议工作内容"],
         [
-            [
-                "高和极高易发性区",
-                "开展现场核查，识别受威胁对象，补充危险性和易损性调查。",
-            ],
-            [
-                "规模较大的工程活动",
-                "在风险评价完成前开展专题地质灾害调查与专项评估。",
-            ],
-            [
-                "异常高值区",
-                "复核输入数据、模型响应和空间边界，必要时补充调查。",
-            ],
+            ["高和极高易发性区", "开展现场核查，识别受威胁对象，补充危险性和易损性调查。"],
+            ["规模较大的工程活动", "在风险评价完成前开展专题地质灾害调查与专项评估。"],
+            ["异常高值区", "复核输入数据、模型响应和空间边界，必要时补充调查。"],
         ],
         widths=[5.2, 10.5],
-        alignments=[
-            WD_ALIGN_PARAGRAPH.LEFT,
-            WD_ALIGN_PARAGRAPH.LEFT,
-        ],
+        alignments=[WD_ALIGN_PARAGRAPH.LEFT, WD_ALIGN_PARAGRAPH.LEFT],
     )
     _add_caption(doc, "表 7  当前成果适用的初步管控建议")
 
@@ -1483,44 +1954,43 @@ def _add_conclusion_section(
     doc: Document,
     payload: dict[str, Any],
 ) -> None:
-    _add_heading(doc, "7  结论与局限性", 1)
-    metrics = payload["model"]["metrics"]
-    roc = metrics.get("roc_auc") or {}
-    class_rows = payload["susceptibility"]["classes"]
-    very_high = next(
-        (
-            row
-            for row in class_rows
-            if int(row.get("等级编号") or 0) == 5
-        ),
-        {},
-    )
-    _add_body(
-        doc,
-        (
-            f"已完成一般调查区滑坡易发性评价。空间交叉验证平均ROC-AUC为"
-            f"{_number(roc.get('mean'))}；极高易发性区面积约"
-            f"{_number(very_high.get('面积_km2'), 2)} km²，占评价区"
-            f"{very_high.get('面积占比_显示') or '未提供'}。"
-        ),
-    )
-    _add_body(
-        doc,
-        (
-            "现有成果可用于识别相对高易发空间位置，为后续调查、危险性"
-            "分析和风险管控资料补充提供依据。评价结果不表示多年年均发生"
-            "频率，不能直接作为四等级风险区划或工程治理设计依据。"
-        ),
-    )
-    limitations = [
-        "缺少不少于连续10年降雨资料或地震工况资料，未开展危险性评价。",
-        "缺少受威胁人员和承灾体资产调查，未开展易损性评价。",
-        "未完成危险性与易损性叠加，未形成极高、高、中、低四级风险区划。",
-        "区域栅格结果尚未经过区划边界、风险异常区和重点地段的野外核查。",
-        "滑坡编目完整性和代表性直接影响样本质量及模型外推能力。",
+    _add_heading(doc, "6  结论、局限性与防灾建议", 1)
+    narrative = payload.get("narrative") or {}
+    conclusions = narrative.get("conclusions") or []
+    if conclusions:
+        for item in conclusions:
+            _add_body(doc, str(item).replace("**", ""))
+    else:
+        metrics = payload["model"]["metrics"]
+        roc = metrics.get("roc_auc") or {}
+        _add_body(
+            doc,
+            f"已完成一般调查区滑坡易发性评价，空间交叉验证平均 ROC-AUC 为 {_number(roc.get('mean'))}。",
+        )
+
+    if payload.get("report_mode") != "dual_risk":
+        _add_body(
+            doc,
+            "局限性说明：当前阶段尚未接入连续多年降雨重现期与承灾体调查数据，结果反映观测条件下的相对易发性，后续补充承灾体图层后可在本双模式模板中自动扩展完成 Risk=H×V 综合风险评价。",
+        )
+
+    _add_heading(doc, "参考文献", 1)
+    refs = [
+        "[1] Breiman L. Random forests[J]. Machine Learning, 2001, 45(1): 5-32.",
+        "[2] Lundberg S M, Lee S I. A unified approach to interpreting model predictions[C]//Advances in Neural Information Processing Systems (NeurIPS), 2017, 30: 4765-4774.",
+        "[3] DeLong E R, DeLong D M, Clarke-Pearson D L. Comparing the areas under two or more correlated receiver operating characteristic curves: a nonparametric approach[J]. Biometrics, 1988, 44(3): 837-845.",
+        "[4] Sun X, Xu W. Fast implementation of DeLong's algorithm for comparing the areas under correlated receiver operating characteristic curves[J]. IEEE Signal Processing Letters, 2014, 21(11): 1389-1393.",
+        "[5] 中华人民共和国自然资源部. 地质灾害风险调查评价技术要求（1:50000）: DD 2019-08[S]. 北京: 中国标准出版社, 2019.",
     ]
-    for index, item in enumerate(limitations, start=1):
-        _add_body(doc, f"（{index}）{item}")
+    for ref in refs:
+        p = doc.add_paragraph()
+        p.paragraph_format.first_line_indent = Cm(0)
+        p.paragraph_format.left_indent = Cm(0.74)
+        p.paragraph_format.first_line_indent = Cm(-0.74)
+        p.paragraph_format.space_before = Pt(2)
+        p.paragraph_format.space_after = Pt(2)
+        r = p.add_run(ref)
+        _set_run_font(r, chinese="宋体", latin="Times New Roman", size=9.5)
 
 
 def _add_appendix_section(
@@ -1659,7 +2129,6 @@ def generate_docx_report(
     _add_model_section(doc, payload)
     _add_susceptibility_section(doc, payload)
     _add_risk_standard_section(doc, payload)
-    _add_figures_section(doc, payload)
     _add_conclusion_section(doc, payload)
     _add_appendix_section(doc, payload)
 

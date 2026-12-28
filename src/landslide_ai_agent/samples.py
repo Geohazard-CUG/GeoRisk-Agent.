@@ -225,6 +225,21 @@ def build_samples(
 
     positive_mask = valid & (labels == 1.0)
     negative_mask = valid & (labels == 0.0)
+    buffer_m = float(getattr(config, "negative_buffer_m", 0.0) or 0.0)
+    if buffer_m > 0.0 and positive_mask.any():
+        from scipy.ndimage import distance_transform_edt
+
+        tf = rasterio.Affine(*reference["transform"])
+        px_x = abs(float(tf.a))
+        px_y = abs(float(tf.e))
+        # Convert degrees to approx meters if geographic CRS
+        if px_x < 1.0 and px_y < 1.0:
+            px_x *= 111_320.0
+            px_y *= 111_320.0
+        dist_m = distance_transform_edt(~positive_mask, sampling=(px_y, px_x))
+        buffered_neg = negative_mask & (dist_m >= buffer_m)
+        if buffered_neg.any():
+            negative_mask = buffered_neg
     n_positive = int(positive_mask.sum())
     n_negative_available = int(negative_mask.sum())
     if n_positive == 0:
