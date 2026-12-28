@@ -9,11 +9,31 @@ from ..db import get_db
 from .parser import parse_document
 from .store import KBStore, PostgresKBStore
 
-LIBRARY_DESCRIPTIONS: dict[str, tuple[str, str]] = {
-    "standards": ("规范与团体标准库", "国标、行业标准、团体标准（如 DZ/T、T/CAGHP）与技术细则"),
-    "projects": ("工程项目资料库", "按项目/示范区组织的地质勘查、监测、评估与验收历史报告"),
-    "general": ("地灾通用知识库", "地质灾害机理、易发性/风险评价方法、教材与研究论文"),
+PUBLIC_LIBRARIES: dict[str, tuple[str, str]] = {
+    "standards": ("公共规范与标准库", "国标、行业标准、团体标准（如 DZ/T、T/CAGHP）与技术细则（系统管理员维护，全员只读）"),
+    "general": ("地灾通用知识库", "地质灾害机理、易发性/风险评价方法、教材与研究论文（系统管理员维护，全员只读）"),
 }
+
+LEGACY_LIBRARIES: dict[str, tuple[str, str]] = {
+    "projects": ("历史共享资料库（兼容）", "早期未绑定项目的历史资料目录（仅系统管理员可见）"),
+}
+
+LIBRARY_DESCRIPTIONS: dict[str, tuple[str, str]] = {
+    **PUBLIC_LIBRARIES,
+    **LEGACY_LIBRARIES,
+}
+
+
+def is_public_kb(kb_id: str) -> bool:
+    return kb_id in PUBLIC_LIBRARIES
+
+
+def parse_project_kb_id(kb_id: str) -> str | None:
+    if isinstance(kb_id, str) and kb_id.startswith("project:"):
+        pid = kb_id.split(":", 1)[1].strip()
+        if pid and "/" not in pid and "\\" not in pid and ".." not in pid:
+            return pid
+    return None
 
 
 class KBService:
@@ -28,15 +48,28 @@ class KBService:
         )
 
     def _lib_root(self, kb_id: str) -> Path:
+        pid = parse_project_kb_id(kb_id)
+        if pid is not None:
+            pdir = (self.settings.projects_root / pid).resolve()
+            if not pdir.is_dir():
+                raise FileNotFoundError(f"项目不存在：{pid}")
+            path = (pdir / "kb").resolve()
+            path.mkdir(parents=True, exist_ok=True)
+            return path
         if kb_id not in LIBRARY_DESCRIPTIONS:
-            raise ValueError(f"未知知识库 '{kb_id}'，可选值：{list(LIBRARY_DESCRIPTIONS)}")
+            raise ValueError(f"未知知识库 '{kb_id}'，可选值：{list(PUBLIC_LIBRARIES)} 或 project:<project_id>")
         path = (self.settings.kb_root / kb_id).resolve()
         path.mkdir(parents=True, exist_ok=True)
         return path
 
-    def sync(self, kb_id: str | None = None) -> dict[str, Any]:
+    def sync(self, kb_id: str | None = None, *, project_id: str | None = None) -> dict[str, Any]:
         """Scan KB folders and index new or modified files."""
-        targets = [kb_id] if kb_id else list(LIBRARY_DESCRIPTIONS)
+        if kb_id:
+            targets = [kb_id]
+        else:
+            targets = list(PUBLIC_LIBRARIES)
+            if project_id:
+                targets.append(f"project:{project_id}")
         summary: dict[str, Any] = {}
         for lib in targets:
             root = self._lib_root(lib)
@@ -93,21 +126,75 @@ class KBService:
             }
         return summary
 
-    def kb_list(self) -> dict[str, Any]:
-        self.sync()
+    def kb_list(
+        self,
+        *,
+        project_id: str | None = None,
+        is_sys_admin: bool = False,
+        can_write_project: bool = False,
+    ) -> dict[str, Any]:
+        self.sync(project_id=project_id)
         libraries = []
-        for kb_id, (title, desc) in LIBRARY_DESCRIPTIONS.items():
+        if project_id:
+            pkb = f"project:{project_id}"
+            pstats = self.store.library_stats(pkb)
+            libraries.append(
+                {
+                    "kb_id": pkb,
+                    "scope": "project",
+                    "project_id": project_id,
+                    "title": "当前项目私有资料库",
+                    "description": "仅本项目成员可见的勘查报告、监测数据说明与评价底稿（项目编辑/负责人可上传）",
+                    "can_write": bool(is_sys_admin or can_write_project),
+                    "root_dir": str(self._lib_root(pkb)),
+                    **pstats,
+                }
+            )
+        for kb_id, (title, desc) in PUBLIC_LIBRARIES.items():
             stats = self.store.library_stats(kb_id)
             libraries.append(
                 {
                     "kb_id": kb_id,
+                    "scope": "public",
+                    "project_id": None,
                     "title": title,
                     "description": desc,
+                    "can_write": bool(is_sys_admin),
                     "root_dir": str(self._lib_root(kb_id)),
                     **stats,
                 }
             )
         return {"libraries": libraries}
+
+    def kb_search_scoped(
+        self,
+        query: str,
+        *,
+        kb_id: str | None = None,
+        project_id: str | None = None,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        """Search within public libraries + current project's private library only."""
+        if kb_id:
+            return self.kb_search(kb_id, query, limit=limit)
+        targets = list(PUBLIC_LIBRARIES)
+        if project_id:
+            targets.insert(0, f"project:{project_id}")
+        merged: list[dict[str, Any]] = []
+        for lib in targets:
+            try:
+                res = self.kb_search(lib, query, limit=limit)
+                for h in (res.get("hits") or res.get("results") or []):
+                    merged.append({**h, "kb_id": lib})
+            except Exception:
+                continue
+        merged.sort(key=lambda x: float(x.get("score") or 0.0), reverse=True)
+        return {
+            "query": query,
+            "searched_libraries": targets,
+            "hits": merged[:limit],
+            "total": len(merged[:limit]),
+        }
 
     def kb_ls(self, kb_id: str, dir_path: str = "") -> dict[str, Any]:
         self.sync(kb_id)

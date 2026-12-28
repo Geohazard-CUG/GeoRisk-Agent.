@@ -1845,7 +1845,7 @@
       return { ...(live || {}), ...it, candidate_id: id, review_status: (live && live.review_status) || it.review_status || "pending" };
     });
 
-    const projectId = (host && typeof host.getProjectId === "function" && host.getProjectId()) || "demo_zigui";
+    const projectId = (host && typeof host.getProjectId === "function" && host.getProjectId()) || "";
 
     wrap.innerHTML = items.map((c, idx) => {
       const st = statusMeta(c.review_status);

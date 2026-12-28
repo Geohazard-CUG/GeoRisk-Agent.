@@ -16,6 +16,7 @@ from .config import GeoRiskSettings
 from .deliverables import DeliverablesService, FIGURE_LABELS, parse_docx_blocks
 from .insar_detect import InSARLandslideEngine
 from .kb import KBService
+from .kb.service import PUBLIC_LIBRARIES, is_public_kb, parse_project_kb_id
 from .project_store import ProjectStore
 from .risk_wrapper import RiskAssessmentWrapper
 from .risk_wrapper.engine import render_raster_to_overlay_png
@@ -56,6 +57,11 @@ class ActiveProjectPayload(BaseModel):
     project_id: str
 
 
+class ProjectMemberPayload(BaseModel):
+    username: str
+    role: str = "editor"
+
+
 class DeclareArtifactPayload(BaseModel):
     title: str
     kind: str | None = None
@@ -85,13 +91,29 @@ class RenameArtifactPayload(BaseModel):
     description: str | None = None
 
 
-def _actor_name(request: Request, fallback: str = "团队成员") -> str:
+def _actor_name(request: Request, fallback: str = "") -> str:
     val = (request.headers.get("x-georisk-user") or "").strip()
     return val or fallback
 
 
 def _actor_role(request: Request) -> str:
-    return (request.headers.get("x-georisk-role") or "user").strip().lower()
+    raw = (request.headers.get("x-georisk-role") or "").strip().lower()
+    if raw in {"admin", "sys_admin", "superadmin"}:
+        return "sys_admin"
+    if raw:
+        return "member"
+    # Direct localhost/unit-test calls without proxy headers default to local sys_admin
+    if request.headers.get("x-georisk-auth-enforced") != "1" and not _actor_name(request, ""):
+        return "sys_admin"
+    return "member"
+
+
+def _actor_identity(request: Request) -> tuple[str, str]:
+    uname = _actor_name(request, "")
+    srole = _actor_role(request)
+    if request.headers.get("x-georisk-auth-enforced") == "1" and not uname:
+        raise HTTPException(status_code=401, detail="请先登录后再访问")
+    return (uname or "system", srole)
 
 
 def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
@@ -119,6 +141,33 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     _report_preview_cache: dict[str, tuple[str, dict[str, Any]]] = {}
     _insar_grid_cache: dict[str, tuple[str, dict[str, Any]]] = {}
     _kb_last_sync: dict[str, float] = {}
+
+    def _require_project(request: Request, project_id: str, min_role: str = "viewer") -> tuple[str, str, str]:
+        """Enforce two-tier RBAC on project endpoints. Returns (username, system_role, effective_project_role)."""
+        uname, srole = _actor_identity(request)
+        try:
+            eff = store.check_project_permission(project_id, uname, srole, min_role=min_role)
+            return uname, srole, eff
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    def _require_kb_access(request: Request, kb_id: str, *, write: bool = False) -> tuple[str, str]:
+        """Enforce public-vs-project KB isolation."""
+        uname, srole = _actor_identity(request)
+        pid = parse_project_kb_id(kb_id)
+        if pid is not None:
+            _require_project(request, pid, min_role="editor" if write else "viewer")
+            return uname, srole
+        if is_public_kb(kb_id):
+            if write and srole != "sys_admin":
+                raise HTTPException(status_code=403, detail="公共规范库与通用库仅系统管理员可维护，普通成员只读")
+            return uname, srole
+        # Legacy 'projects' global KB restricted to sys_admin
+        if srole != "sys_admin":
+            raise HTTPException(status_code=403, detail="无权访问该知识库分区")
+        return uname, srole
 
     def _dir_signature(pdir: Path) -> str:
         parts: list[str] = []
@@ -154,51 +203,113 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         }
 
     @app.get("/api/projects")
-    def list_projects() -> dict[str, Any]:
+    def list_projects(request: Request) -> dict[str, Any]:
+        uname, srole = _actor_identity(request)
+        visible = store.list_projects_for_user(uname, srole)
+        active = store.get_user_last_project(uname, srole)
         return {
-            "default_project": cfg.default_project,
-            "active_project": store.get_active_project(),
-            "projects": store.list_projects(),
+            "default_project": active or "",
+            "active_project": active or "",
+            "actor": {
+                "username": uname,
+                "system_role": srole,
+                "is_sys_admin": srole == "sys_admin",
+            },
+            "projects": visible,
         }
 
     @app.post("/api/projects")
     def create_project(body: CreateProjectPayload, request: Request) -> dict[str, Any]:
+        uname, srole = _actor_identity(request)
         try:
             meta = store.create_project(
                 name=body.name,
                 project_id=body.project_id,
                 region=body.region,
                 description=body.description,
-                created_by=_actor_name(request),
+                created_by=uname,
             )
+            meta["my_role"] = "owner"
+            meta["member_count"] = 1
+            meta["can_edit"] = True
+            meta["can_manage"] = True
             return {"ok": True, "project": meta}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/projects/active")
-    def set_active_project(body: ActiveProjectPayload) -> dict[str, Any]:
+    def set_active_project(body: ActiveProjectPayload, request: Request) -> dict[str, Any]:
+        uname, srole = _actor_identity(request)
         try:
-            pid = store.set_active_project(body.project_id)
+            pid = store.set_user_last_project(uname, body.project_id, srole)
             return {"ok": True, "active_project": pid}
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.delete("/api/projects/{project_id}")
     def delete_project(project_id: str, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="owner")
         try:
-            meta = store.get_project_meta(project_id)
-            actor = _actor_name(request, "")
-            role = _actor_role(request)
-            if role != "admin" and meta.get("created_by") and actor and meta.get("created_by") != actor:
-                raise HTTPException(status_code=403, detail="仅管理员或创建人可删除研究区")
             return store.delete_project(project_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @app.get("/api/projects/{project_id}/members")
+    def list_project_members(project_id: str, request: Request) -> dict[str, Any]:
+        uname, srole, eff = _require_project(request, project_id, min_role="viewer")
+        return {
+            "project_id": project_id,
+            "my_role": eff,
+            "can_manage": srole == "sys_admin" or eff == "owner",
+            "members": store.list_project_members(project_id),
+        }
+
+    @app.post("/api/projects/{project_id}/members")
+    def upsert_project_member(
+        project_id: str,
+        body: ProjectMemberPayload,
+        request: Request,
+    ) -> dict[str, Any]:
+        uname, _, _ = _require_project(request, project_id, min_role="owner")
+        try:
+            rec = store.upsert_project_member(
+                project_id,
+                username=body.username,
+                role=body.role,
+                added_by=uname,
+            )
+            return {"ok": True, "member": rec, "members": store.list_project_members(project_id)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.delete("/api/projects/{project_id}/members/{username}")
+    def remove_project_member(
+        project_id: str,
+        username: str,
+        request: Request,
+    ) -> dict[str, Any]:
+        _, srole, _ = _require_project(request, project_id, min_role="owner")
+        try:
+            res = store.remove_project_member(
+                project_id,
+                username,
+                allow_remove_last_owner=(srole == "sys_admin"),
+            )
+            return {**res, "members": store.list_project_members(project_id)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.get("/api/projects/{project_id}/inventory")
-    def project_inventory(project_id: str) -> dict[str, Any]:
+    def project_inventory(project_id: str, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="viewer")
         try:
             pdir = store.project_dir(project_id)
             sig = _dir_signature(pdir)
@@ -219,6 +330,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         layer_id: str = Query(...),
         filename: str = Query(default=""),
     ) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="editor")
         raw_bytes = await request.body()
         try:
             res = store.save_uploaded_layer(
@@ -246,6 +358,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         filename: str = Query(default="bundle.zip"),
         auto_align: bool = Query(default=True),
     ) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="editor")
         raw_bytes = await request.body()
         try:
             res = store.import_zip_bundle(
@@ -268,7 +381,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.delete("/api/projects/{project_id}/layers/{category}/{layer_id}")
-    def delete_project_layer(project_id: str, category: str, layer_id: str) -> dict[str, Any]:
+    def delete_project_layer(project_id: str, category: str, layer_id: str, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="editor")
         try:
             return store.delete_layer(project_id, category, layer_id)
         except FileNotFoundError as exc:
@@ -277,23 +391,25 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/layers")
-    def list_layers(project_id: str) -> dict[str, Any]:
+    def list_layers(project_id: str, request: Request) -> dict[str, Any]:
+        _, _, eff = _require_project(request, project_id, min_role="viewer")
         try:
             pdir = store.project_dir(project_id)
             sig = _dir_signature(pdir)
             hit = _layers_cache.get(project_id)
             if hit and hit[0] == sig:
-                return hit[1]
+                return {**hit[1], "my_role": eff}
             meta = store.get_project_meta(project_id)
             layers = stats.list_layers(project_id)
             layers["project"] = meta
             _layers_cache[project_id] = (sig, layers)
-            return layers
+            return {**layers, "my_role": eff}
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/geojson/{layer_id:path}")
-    def get_geojson(project_id: str, layer_id: str) -> JSONResponse:
+    def get_geojson(project_id: str, layer_id: str, request: Request) -> JSONResponse:
+        _require_project(request, project_id, min_role="viewer")
         pdir = store.project_dir(project_id)
         if layer_id.startswith("output:"):
             name = layer_id.split(":", 1)[1]
@@ -342,7 +458,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         return meta, png_path, (webp_path if webp_path.is_file() else None)
 
     @app.get("/api/projects/{project_id}/overlay/{layer_id}.webp")
-    def get_overlay_webp(project_id: str, layer_id: str) -> FileResponse:
+    def get_overlay_webp(project_id: str, layer_id: str, request: Request) -> FileResponse:
+        _require_project(request, project_id, min_role="viewer")
         _, png_path, webp_path = _ensure_overlay(project_id, layer_id)
         target = webp_path if webp_path and webp_path.is_file() else png_path
         mt = "image/webp" if target.suffix == ".webp" else "image/png"
@@ -354,6 +471,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
 
     @app.get("/api/projects/{project_id}/overlay/{layer_id}.png")
     def get_overlay_png(project_id: str, layer_id: str, request: Request) -> FileResponse:
+        _require_project(request, project_id, min_role="viewer")
         _, png_path, webp_path = _ensure_overlay(project_id, layer_id)
         accept = (request.headers.get("accept") or "").lower()
         if "image/webp" in accept and webp_path and webp_path.is_file():
@@ -369,13 +487,15 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         )
 
     @app.get("/api/projects/{project_id}/overlay/{layer_id}")
-    def get_overlay_meta(project_id: str, layer_id: str) -> dict[str, Any]:
+    def get_overlay_meta(project_id: str, layer_id: str, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="viewer")
         meta, _, _ = _ensure_overlay(project_id, layer_id)
         return meta
 
     @app.get("/api/projects/{project_id}/insar-grid")
-    def get_insar_grid(project_id: str) -> JSONResponse:
+    def get_insar_grid(project_id: str, request: Request) -> JSONResponse:
         """Lightweight quantized InSAR LOS velocity grid (0.1 mm/yr units) for 60fps cursor readout."""
+        _require_project(request, project_id, min_role="viewer")
         import numpy as np
         import rasterio
         from rasterio.warp import transform_bounds
@@ -411,7 +531,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         return JSONResponse(content=payload, headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/api/projects/{project_id}/chips/{filename}")
-    def get_candidate_chip(project_id: str, filename: str) -> FileResponse:
+    def get_candidate_chip(project_id: str, filename: str, request: Request) -> FileResponse:
+        _require_project(request, project_id, min_role="viewer")
         pdir = store.project_dir(project_id)
         if "/" in filename or "\\" in filename or ".." in filename:
             raise HTTPException(status_code=400, detail="非法文件名")
@@ -421,7 +542,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         return FileResponse(chip_path, media_type="image/png")
 
     @app.get("/api/projects/{project_id}/candidates")
-    def get_candidates(project_id: str) -> dict[str, Any]:
+    def get_candidates(project_id: str, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="viewer")
         pdir = store.project_dir(project_id)
         cand_path = pdir / "outputs" / "insar_candidates.geojson"
         if not cand_path.is_file():
@@ -429,7 +551,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         return json.loads(cand_path.read_text(encoding="utf-8"))
 
     @app.get("/api/projects/{project_id}/candidates/{candidate_id}/timeseries")
-    def get_candidate_timeseries(project_id: str, candidate_id: str) -> dict[str, Any]:
+    def get_candidate_timeseries(project_id: str, candidate_id: str, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="viewer")
         try:
             return insar.get_candidate_timeseries(project_id, candidate_id=candidate_id)
         except (FileNotFoundError, ValueError) as exc:
@@ -437,8 +560,9 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
 
     @app.post("/api/projects/{project_id}/review")
     def post_review(project_id: str, body: ReviewPayload, request: Request) -> dict[str, Any]:
+        uname, _, _ = _require_project(request, project_id, min_role="editor")
         try:
-            reviewer = body.reviewer.strip() or _actor_name(request, "专家复核")
+            reviewer = body.reviewer.strip() or uname or "专家复核"
             return insar.submit_review(
                 project_id,
                 candidate_id=body.candidate_id,
@@ -450,21 +574,25 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/roi")
-    def get_roi(project_id: str) -> dict[str, Any]:
+    def get_roi(project_id: str, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="viewer")
         saved = store.get_roi(project_id)
         return saved or {"saved_at": None, "geojson": None}
 
     @app.post("/api/projects/{project_id}/roi")
-    def post_roi(project_id: str, body: ROIPayload) -> dict[str, Any]:
+    def post_roi(project_id: str, body: ROIPayload, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="editor")
         return store.save_roi(project_id, body.geojson)
 
     @app.delete("/api/projects/{project_id}/roi")
-    def delete_roi(project_id: str) -> dict[str, Any]:
+    def delete_roi(project_id: str, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="editor")
         store.clear_roi(project_id)
         return {"ok": True}
 
     @app.post("/api/projects/{project_id}/quick-stats")
-    def quick_stats(project_id: str, body: QuickStatsPayload | None = None) -> dict[str, Any]:
+    def quick_stats(project_id: str, request: Request, body: QuickStatsPayload | None = None) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="viewer")
         roi_geojson = body.geojson if body else None
         use_saved = bool(body.use_saved_roi) if body else False
         try:
@@ -480,54 +608,99 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
                     return stats.joint_stats(project_id, roi_geojson=None, use_saved_map_roi=False)
                 raise HTTPException(
                     status_code=400,
-                    detail="框选区域未与示范区栅格重叠，请在虚线研究区边界内重新框选。",
+                    detail="框选区域未与项目栅格重叠，请在研究区边界内重新框选。",
                 ) from exc
             raise HTTPException(status_code=400, detail=msg) from exc
 
     @app.get("/api/projects/{project_id}/events")
-    def get_events(project_id: str, since: int = Query(default=0)) -> dict[str, Any]:
+    def get_events(project_id: str, request: Request, since: int = Query(default=0)) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="viewer")
         return {"events": store.get_map_events(project_id, since_seq=since)}
 
     @app.get("/api/kb/libraries")
-    def kb_libraries() -> dict[str, Any]:
-        return kb.kb_list()
+    def kb_libraries(request: Request, project_id: str | None = None) -> dict[str, Any]:
+        uname, srole = _actor_identity(request)
+        can_write_proj = False
+        pid_clean = (project_id or "").strip() or None
+        if pid_clean:
+            _, _, eff = _require_project(request, pid_clean, min_role="viewer")
+            can_write_proj = store._role_rank(eff) >= 2
+        return kb.kb_list(
+            project_id=pid_clean,
+            is_sys_admin=(srole == "sys_admin"),
+            can_write_project=can_write_proj,
+        )
 
     @app.get("/api/kb/documents")
-    def kb_documents(kb_id: str | None = None) -> dict[str, Any]:
-        sync_key = kb_id or "__all__"
+    def kb_documents(
+        request: Request,
+        kb_id: str | None = None,
+        project_id: str | None = None,
+    ) -> dict[str, Any]:
+        _, srole = _actor_identity(request)
+        pid_clean = (project_id or "").strip() or None
+        if kb_id:
+            _require_kb_access(request, kb_id, write=False)
+            libs = [kb_id]
+        else:
+            libs = list(PUBLIC_LIBRARIES)
+            if pid_clean:
+                _require_project(request, pid_clean, min_role="viewer")
+                libs.insert(0, f"project:{pid_clean}")
+
         now = time.monotonic()
-        if now - _kb_last_sync.get(sync_key, 0.0) > 10.0:
-            kb.sync(kb_id)
-            _kb_last_sync[sync_key] = now
-        libs = [kb_id] if kb_id else ["standards", "projects", "general"]
         docs: list[dict[str, Any]] = []
         for lib in libs:
+            if now - _kb_last_sync.get(lib, 0.0) > 10.0:
+                try:
+                    kb.sync(lib)
+                    _kb_last_sync[lib] = now
+                except Exception:
+                    continue
             try:
+                lib_pid = parse_project_kb_id(lib)
+                can_del = (srole == "sys_admin")
+                if lib_pid is not None and not can_del:
+                    uname, _ = _actor_identity(request)
+                    eff = store.get_user_project_role(lib_pid, uname, srole)
+                    can_del = store._role_rank(eff) >= 2
                 for d in kb.store.list_documents_in_kb(lib):
-                    docs.append({**d, "kb_id": lib})
+                    docs.append({
+                        **d,
+                        "kb_id": lib,
+                        "scope": "project" if lib_pid else "public",
+                        "project_id": lib_pid,
+                        "can_delete": can_del,
+                    })
             except Exception:
                 continue
         return {"documents": docs}
 
     @app.get("/api/kb/documents/{doc_id}")
-    def kb_read_document(doc_id: str, start_page: int | None = None) -> dict[str, Any]:
+    def kb_read_document(doc_id: str, request: Request, start_page: int | None = None) -> dict[str, Any]:
+        meta = kb.store.get_document_by_id(doc_id)
+        if not meta:
+            raise HTTPException(status_code=404, detail="文档不存在")
+        _require_kb_access(request, meta["kb_id"], write=False)
         try:
             return kb.kb_read(doc_id, start_page=start_page, max_chars=30_000)
         except Exception as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/kb/upload")
-    def kb_upload(body: KBUploadPayload) -> dict[str, Any]:
+    def kb_upload(body: KBUploadPayload, request: Request) -> dict[str, Any]:
         import base64
-        if body.kb_id not in {"standards", "projects", "general"}:
-            raise HTTPException(status_code=400, detail="未知知识库分区")
+        _require_kb_access(request, body.kb_id, write=True)
         clean_name = Path(body.filename).name.strip()
         if not clean_name or clean_name in {".", ".."} or "/" in clean_name or "\\" in clean_name:
             raise HTTPException(status_code=400, detail="文件名非法")
         raw_bytes = base64.b64decode(body.content_base64, validate=False)
         if len(raw_bytes) > 25 * 1024 * 1024:
             raise HTTPException(status_code=400, detail="单文件不能超过 25 MB")
-        root = (cfg.kb_root / body.kb_id).resolve()
+        try:
+            root = kb._lib_root(body.kb_id)
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         sub = body.subdir.strip().strip("/")
         dest_dir = (root / sub).resolve() if sub else root
         if not str(dest_dir).startswith(str(root)):
@@ -536,16 +709,18 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         dest_file = dest_dir / clean_name
         dest_file.write_bytes(raw_bytes)
         sync_res = kb.sync(body.kb_id)
+        _kb_last_sync[body.kb_id] = time.monotonic()
         rel = dest_file.relative_to(root).as_posix()
         meta = kb.store.get_document_meta(body.kb_id, rel)
         return {"ok": True, "document": meta, "sync": sync_res.get(body.kb_id, {})}
 
     @app.delete("/api/kb/documents/{doc_id}")
-    def kb_delete_document(doc_id: str) -> dict[str, Any]:
+    def kb_delete_document(doc_id: str, request: Request) -> dict[str, Any]:
         meta = kb.store.get_document_by_id(doc_id)
         if not meta:
             raise HTTPException(status_code=404, detail="文档不存在")
-        root = (cfg.kb_root / meta["kb_id"]).resolve()
+        _require_kb_access(request, meta["kb_id"], write=True)
+        root = kb._lib_root(meta["kb_id"])
         target = (root / meta["rel_path"]).resolve()
         if not str(target).startswith(str(root)):
             raise HTTPException(status_code=400, detail="非法文档路径")
@@ -556,35 +731,59 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         return {"ok": True, "deleted_doc_id": doc_id, "filename": meta["filename"]}
 
     @app.post("/api/kb/sync")
-    def kb_sync_endpoint(kb_id: str | None = None) -> dict[str, Any]:
-        res = kb.sync(kb_id)
+    def kb_sync_endpoint(request: Request, kb_id: str | None = None, project_id: str | None = None) -> dict[str, Any]:
+        if kb_id:
+            _require_kb_access(request, kb_id, write=True)
+            res = kb.sync(kb_id)
+        elif project_id:
+            _require_project(request, project_id, min_role="editor")
+            res = kb.sync(f"project:{project_id}")
+        else:
+            _, srole = _actor_identity(request)
+            if srole != "sys_admin":
+                raise HTTPException(status_code=403, detail="全局重建公共知识库索引仅系统管理员可执行")
+            res = kb.sync(None)
         _kb_last_sync.clear()
         return {"ok": True, "sync": res}
 
     @app.get("/api/kb/search")
-    def kb_search(kb_id: str, q: str, limit: int = 10) -> dict[str, Any]:
+    def kb_search(
+        request: Request,
+        q: str,
+        kb_id: str | None = None,
+        project_id: str | None = None,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        if kb_id:
+            _require_kb_access(request, kb_id, write=False)
+        elif project_id:
+            _require_project(request, project_id, min_role="viewer")
+        else:
+            _actor_identity(request)
         try:
-            return kb.kb_search(kb_id, q, limit=limit)
+            return kb.kb_search_scoped(q, kb_id=kb_id, project_id=project_id, limit=limit)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/kb/file/{doc_id}")
-    def kb_file(doc_id: str) -> FileResponse:
+    def kb_file(doc_id: str, request: Request) -> FileResponse:
         meta = kb.store.get_document_by_id(doc_id)
         if not meta:
             raise HTTPException(status_code=404, detail="文档不存在")
-        path = (cfg.kb_root / meta["kb_id"] / meta["rel_path"]).resolve()
+        _require_kb_access(request, meta["kb_id"], write=False)
+        path = (kb._lib_root(meta["kb_id"]) / meta["rel_path"]).resolve()
         if not path.is_file():
             raise HTTPException(status_code=404, detail="原文件不存在")
         return FileResponse(path, filename=meta["filename"])
 
     @app.get("/api/kb/raw/{doc_id}")
-    def kb_raw_file(doc_id: str) -> FileResponse:
+    def kb_raw_file(doc_id: str, request: Request) -> FileResponse:
         import mimetypes
         meta = kb.store.get_document_by_id(doc_id)
         if not meta:
             raise HTTPException(status_code=404, detail="文档不存在")
-        path = (cfg.kb_root / meta["kb_id"] / meta["rel_path"]).resolve()
+        _require_kb_access(request, meta["kb_id"], write=False)
+        path = (kb._lib_root(meta["kb_id"]) / meta["rel_path"]).resolve()
         if not path.is_file():
             raise HTTPException(status_code=404, detail="原文件不存在")
         ext = path.suffix.lower()
@@ -602,13 +801,14 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         return FileResponse(path, media_type=mt, headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/api/kb/preview/{doc_id}")
-    def kb_preview_document(doc_id: str) -> dict[str, Any]:
+    def kb_preview_document(doc_id: str, request: Request) -> dict[str, Any]:
         import csv as _csv
         import io as _io
         meta = kb.store.get_document_by_id(doc_id)
         if not meta:
             raise HTTPException(status_code=404, detail="文档不存在")
-        path = (cfg.kb_root / meta["kb_id"] / meta["rel_path"]).resolve()
+        _require_kb_access(request, meta["kb_id"], write=False)
+        path = (kb._lib_root(meta["kb_id"]) / meta["rel_path"]).resolve()
         if not path.is_file():
             raise HTTPException(status_code=404, detail="原文件不存在")
         ext = path.suffix.lower()
@@ -666,7 +866,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         return deliverables.find_latest_report(project_id)
 
     @app.get("/api/projects/{project_id}/figures/{filename}")
-    def get_project_figure(project_id: str, filename: str) -> FileResponse:
+    def get_project_figure(project_id: str, filename: str, request: Request) -> FileResponse:
+        _require_project(request, project_id, min_role="viewer")
         if "/" in filename or "\\" in filename or ".." in filename:
             raise HTTPException(status_code=400, detail="非法文件名")
         pdir = store.project_dir(project_id)
@@ -676,7 +877,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         return FileResponse(fig, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/api/projects/{project_id}/report-preview")
-    def report_preview(project_id: str) -> dict[str, Any]:
+    def report_preview(project_id: str, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="viewer")
         pdir = store.project_dir(project_id)
         report_docx = _find_latest_report(project_id)
         eval_path = pdir / "outputs" / "susceptibility_run" / "reports" / "evaluation_summary.json"
@@ -726,6 +928,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     @app.get("/api/projects/{project_id}/deliverables")
     def list_project_artifacts(
         project_id: str,
+        request: Request,
         q: str = Query(default=""),
         kind: str = Query(default="all"),
         created_by: str = Query(default="all"),
@@ -734,6 +937,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         page: int = Query(default=1, ge=1),
         page_size: int = Query(default=20, ge=1, le=100),
     ) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="viewer")
         try:
             return deliverables.list_artifacts(
                 project_id,
@@ -755,8 +959,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         request: Request,
     ) -> dict[str, Any]:
         import base64
+        actor, _, _ = _require_project(request, project_id, min_role="editor")
         try:
-            actor = _actor_name(request)
             if body.source_key:
                 return deliverables.declare_from_output_snapshot(
                     project_id,
@@ -799,8 +1003,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         request: Request,
     ) -> dict[str, Any]:
         import base64
+        actor, _, _ = _require_project(request, project_id, min_role="editor")
         try:
-            actor = _actor_name(request)
             if body.source_key:
                 return deliverables.declare_from_output_snapshot(
                     project_id,
@@ -835,7 +1039,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/artifacts/{artifact_id}")
-    def get_project_artifact(project_id: str, artifact_id: str) -> dict[str, Any]:
+    def get_project_artifact(project_id: str, artifact_id: str, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="viewer")
         try:
             return {"artifact": deliverables.get_artifact(project_id, artifact_id)}
         except FileNotFoundError as exc:
@@ -846,7 +1051,9 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         project_id: str,
         artifact_id: str,
         body: RenameArtifactPayload,
+        request: Request,
     ) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="editor")
         try:
             return deliverables.rename_artifact(
                 project_id,
@@ -860,7 +1067,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/artifacts/{artifact_id}/v{version}/preview")
-    def preview_project_artifact(project_id: str, artifact_id: str, version: int) -> dict[str, Any]:
+    def preview_project_artifact(project_id: str, artifact_id: str, version: int, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="viewer")
         try:
             return deliverables.preview_artifact(project_id, artifact_id, version)
         except FileNotFoundError as exc:
@@ -871,10 +1079,12 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         project_id: str,
         artifact_id: str,
         version: int,
+        request: Request,
         format: str = Query(default=""),
     ) -> FileResponse:
         from .risk_wrapper.engine import convert_docx_to_pdf
 
+        _require_project(request, project_id, min_role="viewer")
         try:
             fp, dl_name, mt = deliverables.get_version_file(project_id, artifact_id, version)
             if format.strip().lower() == "pdf" and fp.suffix.lower() == ".docx":
@@ -887,7 +1097,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/artifacts/{artifact_id}/v{version}/raw")
-    def raw_project_artifact(project_id: str, artifact_id: str, version: int) -> FileResponse:
+    def raw_project_artifact(project_id: str, artifact_id: str, version: int, request: Request) -> FileResponse:
+        _require_project(request, project_id, min_role="viewer")
         try:
             fp, _, mt = deliverables.get_version_file(project_id, artifact_id, version)
             return FileResponse(fp, media_type=mt, headers={"Cache-Control": "private, max-age=3600"})
@@ -895,7 +1106,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/artifacts/{artifact_id}/v{version}/figures/{filename}")
-    def get_artifact_figure(project_id: str, artifact_id: str, version: int, filename: str) -> FileResponse:
+    def get_artifact_figure(project_id: str, artifact_id: str, version: int, filename: str, request: Request) -> FileResponse:
+        _require_project(request, project_id, min_role="viewer")
         try:
             fp = deliverables.get_version_figure(project_id, artifact_id, version, filename)
             return FileResponse(fp, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
@@ -903,21 +1115,24 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.delete("/api/projects/{project_id}/artifacts/{artifact_id}")
-    def delete_project_artifact_all(project_id: str, artifact_id: str) -> dict[str, Any]:
+    def delete_project_artifact_all(project_id: str, artifact_id: str, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="editor")
         try:
             return deliverables.delete_artifact(project_id, artifact_id, version=None)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.delete("/api/projects/{project_id}/artifacts/{artifact_id}/v{version}")
-    def delete_project_artifact_version(project_id: str, artifact_id: str, version: int) -> dict[str, Any]:
+    def delete_project_artifact_version(project_id: str, artifact_id: str, version: int, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="editor")
         try:
             return deliverables.delete_artifact(project_id, artifact_id, version=version)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/report-status")
-    def report_status(project_id: str) -> dict[str, Any]:
+    def report_status(project_id: str, request: Request) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="viewer")
         report_docx = _find_latest_report(project_id)
         return {
             "exists": report_docx is not None,
@@ -931,9 +1146,10 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         }
 
     @app.get("/api/projects/{project_id}/report-download")
-    def report_download(project_id: str, format: str = Query(default="")) -> FileResponse:
+    def report_download(project_id: str, request: Request, format: str = Query(default="")) -> FileResponse:
         from .risk_wrapper.engine import convert_docx_to_pdf
 
+        _require_project(request, project_id, min_role="viewer")
         report_docx = _find_latest_report(project_id)
         if report_docx is None:
             raise HTTPException(status_code=404, detail="尚未生成评估报告")
@@ -956,6 +1172,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         filename: str = Query(..., min_length=1),
         mime_type: str = Query(default=""),
     ) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="editor")
         import csv as _csv
         import io as _io
         import mimetypes
@@ -1095,8 +1312,9 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         return {"ok": True, "attachment": meta}
 
     @app.get("/api/projects/{project_id}/chat-attachments/{filename}")
-    def get_chat_attachment(project_id: str, filename: str) -> FileResponse:
+    def get_chat_attachment(project_id: str, filename: str, request: Request) -> FileResponse:
         import mimetypes
+        _require_project(request, project_id, min_role="viewer")
         if "/" in filename or "\\" in filename or ".." in filename:
             raise HTTPException(status_code=400, detail="非法文件名")
         pdir = store.project_dir(project_id)

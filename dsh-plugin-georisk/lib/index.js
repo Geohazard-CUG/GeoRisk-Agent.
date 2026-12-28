@@ -190,9 +190,10 @@ function proxyToTileServer(req, res, host, port, targetPath, actor = null) {
   const fwdHeaders = { ...req.headers, host: `${host}:${port}` };
   delete fwdHeaders["x-georisk-user"];
   delete fwdHeaders["x-georisk-role"];
+  fwdHeaders["x-georisk-auth-enforced"] = "1";
   if (actor && actor.authenticated && actor.name) {
     fwdHeaders["x-georisk-user"] = String(actor.name);
-    fwdHeaders["x-georisk-role"] = String(actor.role || "user");
+    fwdHeaders["x-georisk-role"] = String(actor.role || "user").toLowerCase() === "admin" ? "sys_admin" : "member";
   }
   const upstream = http.request(
     {
@@ -991,7 +992,7 @@ export async function apply(ctx, config = {}) {
       ur.monthCostCny += sMonthCost;
       ur.totalCostCny += costCny;
 
-      const pid = meta.projectId || "demo_zigui";
+      const pid = meta.projectId || "unassigned";
       const pr = byProject[pid] || (byProject[pid] = { projectId: pid, sessions: 0, totalTokens: 0, totalCostCny: 0 });
       pr.sessions++;
       pr.totalTokens += u.totalTokens;
@@ -1481,6 +1482,43 @@ export async function apply(ctx, config = {}) {
               return;
             }
 
+            // ===== ACTIVE USER DIRECTORY (for project owners to assign team members; non-secret only) =====
+            if (sub === "/users/directory" && req.method === "GET") {
+              try {
+                const yamlPath = path.join(dshHome, "auth", "users.yaml");
+                const users = [];
+                if (fs.existsSync(yamlPath)) {
+                  const text = fs.readFileSync(yamlPath, "utf-8");
+                  let cur = null;
+                  for (const rawLine of text.split(/\r?\n/)) {
+                    const line = rawLine.replace(/\s+#.*$/, "");
+                    const mName = line.match(/^\s*-\s*name\s*:\s*["']?([^"'\s]+)["']?/);
+                    const mKey = !mName && line.match(/^\s{2}([A-Za-z0-9][A-Za-z0-9._-]{1,31})\s*:\s*$/);
+                    if (mName) {
+                      if (cur && cur.name && !cur.disabled) users.push({ username: cur.name, role: cur.role });
+                      cur = { name: mName[1], role: "member", disabled: false };
+                    } else if (mKey) {
+                      if (cur && cur.name && !cur.disabled) users.push({ username: cur.name, role: cur.role });
+                      cur = { name: mKey[1], role: "member", disabled: false };
+                    } else if (cur) {
+                      const mRole = line.match(/^\s*role\s*:\s*["']?([A-Za-z0-9_-]+)["']?/);
+                      const mDis = line.match(/^\s*disabled\s*:\s*(true|false)/i);
+                      if (mRole) cur.role = mRole[1].toLowerCase() === "admin" ? "sys_admin" : "member";
+                      if (mDis) cur.disabled = mDis[1].toLowerCase() === "true";
+                    }
+                  }
+                  if (cur && cur.name && !cur.disabled) users.push({ username: cur.name, role: cur.role });
+                }
+                if (!users.some((u) => u.username === actor.name) && actor.name) {
+                  users.push({ username: actor.name, role: actor.role === "admin" ? "sys_admin" : "member" });
+                }
+                sendJson(res, 200, { users });
+              } catch (err) {
+                sendJson(res, 200, { users: actor.name ? [{ username: actor.name, role: actor.role === "admin" ? "sys_admin" : "member" }] : [] });
+              }
+              return;
+            }
+
             // ===== ADMIN USER MANAGEMENT (admin-only, backed by official dsh-auth-gate) =====
             if (sub === "/admin/users" && req.method === "GET") {
               if (actor.role !== "admin") {
@@ -1701,6 +1739,7 @@ export async function apply(ctx, config = {}) {
 
             if (sub === "/sessions" && req.method === "GET") {
               const scope = parsed.searchParams.get("scope") === "all" && actor.role === "admin" ? "all" : "mine";
+              const projectFilter = (parsed.searchParams.get("projectId") || "").trim();
               const list = await listSessionsCached(ac.signal);
               const allMeta = readSessionMeta();
               const rawItems = list.sessions || list.items || [];
@@ -1708,6 +1747,7 @@ export async function apply(ctx, config = {}) {
                 const sid = item.sessionId || item.id;
                 const m = allMeta[sid] || {};
                 if (m.hidden) return false;
+                if (projectFilter && m.projectId && m.projectId !== projectFilter) return false;
                 if (scope === "all") return true;
                 if (m.owner) return m.owner === actor.name;
                 // Legacy unowned sessions stay visible only to admin
@@ -1791,7 +1831,7 @@ export async function apply(ctx, config = {}) {
                 all[sid] = {
                   ...(all[sid] || {}),
                   owner: actor.name,
-                  projectId: typeof body.projectId === "string" ? body.projectId : "demo_zigui",
+                  projectId: typeof body.projectId === "string" ? body.projectId.trim() : "",
                   updatedAt: Date.now(),
                 };
                 writeSessionMeta(all);
@@ -1839,16 +1879,6 @@ export async function apply(ctx, config = {}) {
               }
               const projectId = typeof body.projectId === "string" && body.projectId.trim() ? body.projectId.trim() : "";
               const projectName = typeof body.projectName === "string" && body.projectName.trim() ? body.projectName.trim() : projectId;
-              if (projectId && /^[A-Za-z0-9][A-Za-z0-9_-]{1,62}$/.test(projectId)) {
-                try {
-                  const activeFile = path.join(repoRoot, "data", "projects", ".active_project");
-                  if (fs.existsSync(path.join(repoRoot, "data", "projects", projectId))) {
-                    fs.writeFileSync(activeFile, projectId, "utf-8");
-                  }
-                } catch {
-                  // ignore best-effort active project sync
-                }
-              }
               try {
                 const ctxFile = path.join(repoRoot, "data", "projects", ".active_context.json");
                 const sessionTitle = allMeta?.[sessionId]?.title || rawText.replace(/\s+/g, " ").slice(0, 50);
@@ -1856,11 +1886,11 @@ export async function apply(ctx, config = {}) {
                   ctxFile,
                   JSON.stringify(
                     {
-                      project_id: projectId || "demo_zigui",
+                      project_id: projectId,
                       project_name: projectName || "",
                       session_id: sessionId,
                       session_title: sessionTitle,
-                      actor: actor.username || "Agent",
+                      actor: actor.name || "Agent",
                       updated_at: Math.floor(Date.now() / 1000),
                     },
                     null,

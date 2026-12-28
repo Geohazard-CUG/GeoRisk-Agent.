@@ -58,7 +58,7 @@ class GeoRiskSettings:
             projects_root=projects_root,
             kb_root=kb_root,
             kb_db_path=kb_db_path,
-            default_project=os.environ.get("GEORISK_DEFAULT_PROJECT", "demo_zigui"),
+            default_project=os.environ.get("GEORISK_DEFAULT_PROJECT", "").strip(),
             tile_host=os.environ.get("GEORISK_TILE_HOST", "127.0.0.1"),
             tile_port=int(os.environ.get("GEORISK_TILE_PORT", "18765")),
             docling_url=os.environ.get("GEORISK_DOCLING_URL") or None,

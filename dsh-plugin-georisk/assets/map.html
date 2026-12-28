@@ -195,7 +195,7 @@ canvas.dragging{cursor:grabbing}
 (function(){
   const API = "/georisk/api";
   const state = {
-    projectId: "demo_zigui",
+    projectId: new URLSearchParams(location.search).get("project") || "",
     project: null,
     bounds: [110.66, 30.82, 110.86, 30.98],
     view: { cx: 110.76, cy: 30.90, scale: 1.0 },
@@ -595,7 +595,7 @@ canvas.dragging{cursor:grabbing}
       const pr = await fetch(`${API}/projects`);
       if(pr.ok){
         const pd = await pr.json();
-        state.projectId = pd.default_project || "demo_zigui";
+        state.projectId = pd.active_project || pd.default_project || (pd.projects?.[0]?.project_id || "");
       }
       const lr = await fetch(`${API}/projects/${state.projectId}/layers`);
       if(lr.ok){

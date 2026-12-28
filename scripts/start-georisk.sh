@@ -25,8 +25,8 @@ echo "[GeoRisk-Agent v0.1.0] Repo: $REPO_ROOT"
 echo "[GeoRisk-Agent v0.1.0] DSH_BIN: $DSH_BIN ($("$DSH_BIN" --version))"
 echo "[GeoRisk-Agent v0.1.0] DSH_HOME: $DSH_HOME_DIR"
 
-# 1. Ensure demo dataset & KB index exist
-"$REPO_ROOT/.venv/bin/python" -m georisk_core.demo_data >/dev/null
+# 1. Ensure runtime directories & PostgreSQL schema exist (no synthetic demo auto-seeding)
+"$REPO_ROOT/.venv/bin/python" -c "from georisk_core.config import GeoRiskSettings; GeoRiskSettings.from_env().ensure_dirs()" >/dev/null
 
 # 2. Initialize isolated georisk profile from shipped web template if needed
 export DSH_HOME="$DSH_HOME_DIR"

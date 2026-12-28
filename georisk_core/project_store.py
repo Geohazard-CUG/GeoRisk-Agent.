@@ -125,36 +125,311 @@ class ProjectStore:
                     ),
                 )
                 self.db.sync_project_geom(conn, d.name, meta.get("bounds"))
+                creator = str(meta.get("created_by") or "").strip()
+                if creator and creator.lower() not in {"system", "agent", "系统示范"}:
+                    conn.execute(
+                        """
+                        INSERT INTO project_members (project_id, username, role, added_by, created_at)
+                        VALUES (%s, %s, 'owner', 'system_migration', %s)
+                        ON CONFLICT (project_id, username) DO NOTHING
+                        """,
+                        (d.name, creator, str(meta.get("created_at") or datetime.now(timezone.utc).isoformat())),
+                    )
+
+    @staticmethod
+    def normalize_system_role(role: str | None) -> str:
+        r = (role or "").strip().lower()
+        return "sys_admin" if r in {"admin", "sys_admin", "superadmin"} else "member"
+
+    @staticmethod
+    def _role_rank(role: str | None) -> int:
+        return {"viewer": 1, "editor": 2, "owner": 3, "sys_admin": 4}.get((role or "").strip().lower(), 0)
+
+    def _members_file(self, pdir: Path) -> Path:
+        return pdir / "members.json"
+
+    def _read_disk_members(self, pdir: Path) -> list[dict[str, Any]]:
+        fp = self._members_file(pdir)
+        if fp.is_file():
+            try:
+                data = json.loads(fp.read_text(encoding="utf-8"))
+                if isinstance(data, list):
+                    return data
+            except Exception:
+                pass
+        meta_file = pdir / "project.json"
+        if meta_file.is_file():
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                creator = str(meta.get("created_by") or "").strip()
+                if creator and creator.lower() not in {"system", "agent", "系统示范"}:
+                    return [{
+                        "project_id": pdir.name,
+                        "username": creator,
+                        "role": "owner",
+                        "added_by": "system",
+                        "created_at": str(meta.get("created_at") or datetime.now(timezone.utc).isoformat()),
+                    }]
+            except Exception:
+                pass
+        return []
+
+    def _write_disk_members(self, pdir: Path, rows: list[dict[str, Any]]) -> None:
+        self._members_file(pdir).write_text(
+            json.dumps(rows, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    def list_project_members(self, project_id: str) -> list[dict[str, Any]]:
+        pdir = self.project_dir(project_id)
+        if not pdir.is_dir():
+            raise FileNotFoundError(f"项目不存在：{project_id}")
+        if self.db is not None:
+            with self.db.connection() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT project_id, username, role, added_by, created_at
+                    FROM project_members
+                    WHERE project_id = %s
+                    ORDER BY CASE role WHEN 'owner' THEN 1 WHEN 'editor' THEN 2 ELSE 3 END, username ASC
+                    """,
+                    (pdir.name,),
+                ).fetchall()
+            return [dict(r) for r in rows]
+        rows = self._read_disk_members(pdir)
+        order = {"owner": 1, "editor": 2, "viewer": 3}
+        return sorted(rows, key=lambda r: (order.get(r.get("role", "viewer"), 9), r.get("username", "")))
+
+    def upsert_project_member(
+        self,
+        project_id: str,
+        *,
+        username: str,
+        role: str,
+        added_by: str = "admin",
+    ) -> dict[str, Any]:
+        pdir = self.project_dir(project_id)
+        if not pdir.is_dir():
+            raise FileNotFoundError(f"项目不存在：{project_id}")
+        uname = username.strip()
+        clean_role = role.strip().lower()
+        if not uname:
+            raise ValueError("用户名不能为空")
+        if clean_role not in {"owner", "editor", "viewer"}:
+            raise ValueError("项目角色必须为 owner / editor / viewer")
+        now_iso = datetime.now(timezone.utc).isoformat()
+        if self.db is not None:
+            with self.db.connection() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO project_members (project_id, username, role, added_by, created_at)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (project_id, username) DO UPDATE SET
+                        role = EXCLUDED.role,
+                        added_by = EXCLUDED.added_by
+                    """,
+                    (pdir.name, uname, clean_role, added_by, now_iso),
+                )
+        else:
+            rows = [r for r in self._read_disk_members(pdir) if r.get("username") != uname]
+            rows.append({
+                "project_id": pdir.name,
+                "username": uname,
+                "role": clean_role,
+                "added_by": added_by,
+                "created_at": now_iso,
+            })
+            self._write_disk_members(pdir, rows)
+        return {"project_id": pdir.name, "username": uname, "role": clean_role, "added_by": added_by}
+
+    def remove_project_member(
+        self,
+        project_id: str,
+        username: str,
+        *,
+        allow_remove_last_owner: bool = False,
+    ) -> dict[str, Any]:
+        pdir = self.project_dir(project_id)
+        if not pdir.is_dir():
+            raise FileNotFoundError(f"项目不存在：{project_id}")
+        uname = username.strip()
+        members = self.list_project_members(pdir.name)
+        target = next((m for m in members if m["username"] == uname), None)
+        if target is None:
+            raise FileNotFoundError(f"成员不在当前项目中：{uname}")
+        owners = [m for m in members if m["role"] == "owner"]
+        if target["role"] == "owner" and len(owners) <= 1 and not allow_remove_last_owner:
+            raise ValueError("至少需要保留一名项目负责人（owner），请先指定新负责人后再移除")
+        if self.db is not None:
+            with self.db.connection() as conn:
+                conn.execute(
+                    "DELETE FROM project_members WHERE project_id = %s AND username = %s",
+                    (pdir.name, uname),
+                )
+        else:
+            rows = [r for r in members if r["username"] != uname]
+            self._write_disk_members(pdir, rows)
+        return {"ok": True, "project_id": pdir.name, "removed": uname}
+
+    def get_user_project_role(
+        self,
+        project_id: str,
+        username: str,
+        system_role: str = "member",
+    ) -> str | None:
+        pdir = self.project_dir(project_id)
+        if not pdir.is_dir():
+            return None
+        sys_role = self.normalize_system_role(system_role)
+        uname = (username or "").strip()
+        member_role: str | None = None
+        if uname:
+            if self.db is not None:
+                with self.db.connection() as conn:
+                    row = conn.execute(
+                        "SELECT role FROM project_members WHERE project_id = %s AND username = %s",
+                        (pdir.name, uname),
+                    ).fetchone()
+                if row:
+                    member_role = str(row["role"])
+            else:
+                for m in self._read_disk_members(pdir):
+                    if m.get("username") == uname:
+                        member_role = str(m.get("role"))
+                        break
+        if sys_role == "sys_admin":
+            return member_role or "sys_admin"
+        return member_role
+
+    def check_project_permission(
+        self,
+        project_id: str,
+        username: str,
+        system_role: str = "member",
+        *,
+        min_role: str = "viewer",
+    ) -> str:
+        pdir = self.project_dir(project_id)
+        if not pdir.is_dir():
+            raise FileNotFoundError(f"项目不存在：{project_id}")
+        sys_role = self.normalize_system_role(system_role)
+        if sys_role == "sys_admin":
+            return self.get_user_project_role(pdir.name, username, sys_role) or "sys_admin"
+        actual = self.get_user_project_role(pdir.name, username, sys_role)
+        if self._role_rank(actual) < self._role_rank(min_role):
+            role_cn = {"viewer": "只读成员", "editor": "项目编辑", "owner": "项目负责人"}.get(min_role, min_role)
+            raise PermissionError(f"无权访问项目 {pdir.name}（需要「{role_cn}」及以上权限）")
+        return actual or "viewer"
+
+    def list_projects_for_user(
+        self,
+        username: str,
+        system_role: str = "member",
+    ) -> list[dict[str, Any]]:
+        all_projects = self.list_projects()
+        sys_role = self.normalize_system_role(system_role)
+        uname = (username or "").strip()
+
+        member_counts: dict[str, int] = {}
+        user_roles: dict[str, str] = {}
+        if self.db is not None:
+            with self.db.connection() as conn:
+                for row in conn.execute(
+                    "SELECT project_id, COUNT(*) AS cnt FROM project_members GROUP BY project_id"
+                ).fetchall():
+                    member_counts[str(row["project_id"])] = int(row["cnt"])
+                if uname:
+                    for row in conn.execute(
+                        "SELECT project_id, role FROM project_members WHERE username = %s",
+                        (uname,),
+                    ).fetchall():
+                        user_roles[str(row["project_id"])] = str(row["role"])
+        else:
+            for p in all_projects:
+                pid = str(p["project_id"])
+                ms = self._read_disk_members(self.settings.projects_root / pid)
+                member_counts[pid] = len(ms)
+                for m in ms:
+                    if m.get("username") == uname:
+                        user_roles[pid] = str(m.get("role"))
+
+        visible: list[dict[str, Any]] = []
+        for p in all_projects:
+            pid = str(p["project_id"])
+            my_role = user_roles.get(pid)
+            if sys_role == "sys_admin":
+                eff_role = my_role or "sys_admin"
+            else:
+                if not my_role:
+                    continue
+                eff_role = my_role
+            visible.append({
+                **p,
+                "my_role": eff_role,
+                "member_count": member_counts.get(pid, 0),
+                "can_edit": self._role_rank(eff_role) >= 2,
+                "can_manage": self._role_rank(eff_role) >= 3,
+            })
+        return visible
+
+    def get_user_last_project(
+        self,
+        username: str,
+        system_role: str = "member",
+    ) -> str | None:
+        visible = self.list_projects_for_user(username, system_role)
+        visible_ids = [str(p["project_id"]) for p in visible]
+        if not visible_ids:
+            return None
+        uname = (username or "").strip()
+        if uname and self.db is not None:
+            with self.db.connection() as conn:
+                row = conn.execute(
+                    "SELECT last_project_id FROM user_project_prefs WHERE username = %s",
+                    (uname,),
+                ).fetchone()
+            if row and row["last_project_id"] in visible_ids:
+                return str(row["last_project_id"])
+        return visible_ids[0]
+
+    def set_user_last_project(
+        self,
+        username: str,
+        project_id: str,
+        system_role: str = "member",
+    ) -> str:
+        self.check_project_permission(project_id, username, system_role, min_role="viewer")
+        uname = (username or "").strip()
+        if uname and self.db is not None:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            with self.db.connection() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO user_project_prefs (username, last_project_id, updated_at)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (username) DO UPDATE SET
+                        last_project_id = EXCLUDED.last_project_id,
+                        updated_at = EXCLUDED.updated_at
+                    """,
+                    (uname, project_id, now_iso),
+                )
+        return project_id
 
     def _active_project_file(self) -> Path:
         return self.settings.projects_root / ".active_project"
 
     def get_active_project(self) -> str:
-        if self.db is not None:
-            with self.db.connection() as conn:
-                row = conn.execute(
-                    "SELECT project_id FROM projects WHERE is_active = TRUE LIMIT 1"
-                ).fetchone()
-                if row:
-                    pid = str(row["project_id"])
-                    if (self.settings.projects_root / pid).is_dir():
-                        return pid
-        af = self._active_project_file()
-        if af.is_file():
-            pid = af.read_text(encoding="utf-8").strip()
-            if pid and (self.settings.projects_root / pid).is_dir():
-                return pid
+        all_p = self.list_projects()
+        if self.settings.default_project and any(p["project_id"] == self.settings.default_project for p in all_p):
+            return self.settings.default_project
+        if all_p:
+            return str(all_p[0]["project_id"])
         return self.settings.default_project
 
     def set_active_project(self, project_id: str) -> str:
         pdir = self.project_dir(project_id)
         if not pdir.is_dir():
             raise FileNotFoundError(f"项目不存在：{project_id}")
-        if self.db is not None:
-            with self.db.connection() as conn:
-                conn.execute("UPDATE projects SET is_active = FALSE WHERE is_active = TRUE")
-                conn.execute("UPDATE projects SET is_active = TRUE WHERE project_id = %s", (pdir.name,))
-        self._active_project_file().write_text(pdir.name, encoding="utf-8")
         return pdir.name
 
     def project_dir(self, project_id: str | None = None) -> Path:
@@ -305,6 +580,7 @@ class ProjectStore:
         (pdir / "rasters").mkdir(parents=True, exist_ok=True)
         (pdir / "vectors").mkdir(parents=True, exist_ok=True)
         (pdir / "outputs").mkdir(parents=True, exist_ok=True)
+        (pdir / "kb").mkdir(parents=True, exist_ok=True)
         meta = {
             "project_id": pid,
             "name": clean_name,
@@ -318,18 +594,22 @@ class ProjectStore:
             "synthetic": False,
         }
         self._write_project_meta(pdir, meta)
+        if created_by and created_by.strip().lower() not in {"system", "agent", "系统示范"}:
+            self.upsert_project_member(pid, username=created_by.strip(), role="owner", added_by=created_by.strip())
+            self.set_user_last_project(created_by.strip(), pid, system_role="sys_admin")
         return meta
 
     def delete_project(self, project_id: str) -> dict[str, Any]:
         pid = project_id.strip()
-        if pid == self.settings.default_project:
-            raise ValueError("内置示范区项目不可删除")
         pdir = self.project_dir(pid)
         if not pdir.is_dir():
             raise FileNotFoundError(f"项目不存在：{pid}")
         shutil.rmtree(pdir)
         if self.db is not None:
             with self.db.connection() as conn:
+                conn.execute("DELETE FROM kb_documents WHERE kb_id = %s", (f"project:{pid}",))
+                conn.execute("DELETE FROM project_members WHERE project_id = %s", (pid,))
+                conn.execute("UPDATE user_project_prefs SET last_project_id = NULL WHERE last_project_id = %s", (pid,))
                 conn.execute("DELETE FROM landslide_reviews WHERE project_id = %s", (pid,))
                 conn.execute("DELETE FROM artifacts WHERE project_id = %s", (pid,))
                 conn.execute("DELETE FROM map_events WHERE project_id = %s", (pid,))

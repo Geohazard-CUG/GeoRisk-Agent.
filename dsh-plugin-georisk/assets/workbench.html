@@ -1708,11 +1708,11 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       <div class="proj-row">
         <div class="proj-sel">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-          <select id="projSelect" aria-label="切换研究区项目">
-            <option value="demo_zigui">三峡库区秭归示范区</option>
+          <select id="projSelect" aria-label="切换项目">
+            <option value="">加载项目列表…</option>
           </select>
         </div>
-        <button type="button" class="proj-add-btn" id="btnManageProjects" title="新建研究区与导入空间数据">
+        <button type="button" class="proj-add-btn" id="btnManageProjects" title="项目管理、成员权限与空间数据">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 5v14M5 12h14"/></svg>
         </button>
       </div>
@@ -1892,9 +1892,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           <div class="toolbar">
             <div class="tab-pills" id="kbTabs">
               <button type="button" class="tp active" data-kb="all">全部</button>
-              <button type="button" class="tp" data-kb="standards">规范标准</button>
-              <button type="button" class="tp" data-kb="projects">项目资料</button>
-              <button type="button" class="tp" data-kb="general">通用知识</button>
+              <button type="button" class="tp" data-kb="project">当前项目资料</button>
+              <button type="button" class="tp" data-kb="standards">公共规范标准</button>
+              <button type="button" class="tp" data-kb="general">地灾通用知识</button>
             </div>
             <input class="search-in" id="kbSearch" placeholder="按文件名筛选…" autocomplete="off">
           </div>
@@ -2208,14 +2208,15 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   <div class="modal wide" role="dialog" aria-modal="true">
     <div class="modal-head">
       <div>
-        <h3 style="margin-bottom:2px">研究区与空间数据管理</h3>
-        <p style="margin-bottom:0" id="projModalSub">管理当前研究区栅格/矢量数据，或新建独立研究区项目</p>
+        <h3 style="margin-bottom:2px">项目、成员权限与空间数据管理</h3>
+        <p style="margin-bottom:0" id="projModalSub">按项目隔离空间数据、私有知识库与成员权限</p>
       </div>
       <button type="button" class="icon-btn" id="btnCloseProjectModal">✕</button>
     </div>
     <div class="modal-tabs">
-      <button type="button" class="tp active" data-pmtab="data">当前研究区数据导入</button>
-      <button type="button" class="tp" data-pmtab="list">全部研究区 / 新建</button>
+      <button type="button" class="tp active" data-pmtab="data">当前项目数据导入</button>
+      <button type="button" class="tp" data-pmtab="members">成员与权限</button>
+      <button type="button" class="tp" data-pmtab="list">我的项目 / 新建</button>
     </div>
     <div class="modal-body">
       <div id="pmTabData">
@@ -2253,11 +2254,35 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         </div>
       </div>
 
+      <div id="pmTabMembers" class="hidden">
+        <div id="pmMemberAddCard" style="padding:12px 14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:14px">
+          <div style="font-size:12.5px;font-weight:700;margin-bottom:6px">添加或调整项目成员角色</div>
+          <div style="font-size:11.5px;color:var(--ink-3);margin-bottom:8px">项目角色说明：<b>负责人 (owner)</b> 可管理成员与删除项目；<b>编辑者 (editor)</b> 可导入数据、建模与维护项目资料；<b>只读 (viewer)</b> 仅可浏览地图与下载成果。</div>
+          <div style="display:grid;grid-template-columns:1.2fr 160px auto;gap:8px;align-items:center">
+            <input id="memUserInput" class="note-in" list="memUserDatalist" placeholder="选择或输入团队账号名" autocomplete="off">
+            <datalist id="memUserDatalist"></datalist>
+            <select id="memRoleSelect" style="height:34px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);padding:0 8px;font-size:12px">
+              <option value="editor">编辑者 (editor)</option>
+              <option value="viewer">只读成员 (viewer)</option>
+              <option value="owner">负责人 (owner)</option>
+            </select>
+            <button type="button" class="ghost-btn primary" id="btnAddProjectMember">添加 / 更新</button>
+          </div>
+          <div id="memActionMsg" style="font-size:11.8px;color:var(--accent-ink);margin-top:6px;min-height:16px"></div>
+        </div>
+        <div class="list-card">
+          <table class="list-table">
+            <thead><tr><th>成员账号</th><th>项目角色</th><th>添加人</th><th style="text-align:right">操作</th></tr></thead>
+            <tbody id="projMembersBody"></tbody>
+          </table>
+        </div>
+      </div>
+
       <div id="pmTabList" class="hidden">
         <div style="padding:12px 14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:14px">
-          <div style="font-size:12.5px;font-weight:700;margin-bottom:8px">新建空白研究区</div>
+          <div style="font-size:12.5px;font-weight:700;margin-bottom:8px">新建项目</div>
           <div style="display:grid;grid-template-columns:1.2fr 1fr 1fr auto;gap:8px;align-items:center">
-            <input id="newProjName" class="note-in" placeholder="研究区名称（如：巴东县城滑坡区）" autocomplete="off">
+            <input id="newProjName" class="note-in" placeholder="项目名称（如：巴东县城滑坡评估）" autocomplete="off">
             <input id="newProjRegion" class="note-in" placeholder="所在区域（选填）" autocomplete="off">
             <input id="newProjDesc" class="note-in" placeholder="项目说明（选填）" autocomplete="off">
             <button type="button" class="ghost-btn primary" id="btnCreateProj">创建并进入</button>
@@ -2266,7 +2291,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         </div>
         <div class="list-card">
           <table class="list-table">
-            <thead><tr><th>研究区名称</th><th>空间数据</th><th>创建人</th><th style="text-align:right">操作</th></tr></thead>
+            <thead><tr><th>项目名称</th><th>我的角色 / 成员</th><th>空间数据</th><th style="text-align:right">操作</th></tr></thead>
             <tbody id="projListBody"></tbody>
           </table>
         </div>
@@ -2488,9 +2513,19 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   };
   const LITH_MAP = { 1: "泥岩/页岩软岩组", 2: "砂岩/泥岩互层", 3: "灰岩碳酸盐岩", 4: "花岗岩/变质硬岩" };
   const KB_CAT_META = {
-    standards: { name: "规范标准", cls: "ct-sky" },
-    projects:  { name: "项目资料", cls: "ct-teal" },
-    general:   { name: "通用知识", cls: "ct-amber" },
+    standards: { name: "公共规范", cls: "ct-sky" },
+    general:   { name: "公共通用", cls: "ct-amber" },
+    projects:  { name: "历史资料", cls: "ct-teal" },
+  };
+  function kbCatInfo(kbId){
+    if(String(kbId || "").startsWith("project:")) return { name: "项目私有", cls: "ct-teal" };
+    return KB_CAT_META[kbId] || { name: kbId, cls: "ct-teal" };
+  }
+  const ROLE_LABEL_MAP = {
+    sys_admin: { text: "系统管理员", cls: "ct-rose" },
+    owner:     { text: "负责人", cls: "ct-sky" },
+    editor:    { text: "编辑者", cls: "ct-teal" },
+    viewer:    { text: "只读", cls: "ct-amber" },
   };
   const TOOL_LABELS = {
     kb_list: "浏览知识库",
@@ -2523,8 +2558,11 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   const S = {
     theme: initTheme,
     nav: "chat",            // chat | map | kb | deliverables
-    projectId: new URLSearchParams(location.search).get("project") || "demo_zigui",
-    projectName: "三峡库区秭归示范区",
+    projectId: new URLSearchParams(location.search).get("project") || "",
+    projectName: "加载中…",
+    myProjectRole: null,
+    isSysAdmin: false,
+    kbLibraries: [],
     bounds: [110.66, 30.82, 110.86, 30.98],
     center: [30.90, 110.76],
     zoom: 12.1,
@@ -3946,7 +3984,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }
     const docId = S.activeDocId;
     const renderDocObj = async (d) => {
-      const cat = KB_CAT_META[d.kb_id] || { name: d.kb_id, cls: "ct-teal" };
+      const cat = kbCatInfo(d.kb_id);
       const fname = d.filename || d.rel_path || "知识库文档";
       const sizeStr = d.size_bytes >= 1024 * 1024
         ? `${(d.size_bytes / 1024 / 1024).toFixed(2)} MB`
@@ -4383,7 +4421,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   function buildRouteUrl(){
     let pathname = "/";
     const sp = new URLSearchParams();
-    if(S.projectId && S.projectId !== "demo_zigui"){
+    if(S.projectId){
       sp.set("project", S.projectId);
     }
     if(S.nav === "map"){
@@ -4568,25 +4606,53 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   const MORE_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>`;
 
   /* ---------- Knowledge Base & Deliverables Views ---------- */
+  function syncKbUploadOptions(){
+    const sel = document.getElementById("upKbLib");
+    if(!sel) return;
+    const writable = (S.kbLibraries || []).filter(lib => lib.can_write);
+    const btnUp = document.getElementById("btnOpenUpload");
+    if(btnUp) btnUp.disabled = !writable.length;
+    if(!writable.length){
+      sel.innerHTML = `<option value="">当前无上传权限（公共库需系统管理员，项目库需编辑及以上）</option>`;
+      return;
+    }
+    sel.innerHTML = writable.map(lib =>
+      `<option value="${escHtml(lib.kb_id)}">${escHtml(lib.title)}${lib.scope === "public" ? "（公共）" : "（项目私有）"}</option>`
+    ).join("");
+  }
+
   async function refreshKbDocs(){
     try{
-      const r = await fetch(`${API}/kb/documents`);
-      if(!r.ok) return;
-      S.kbDocs = (await r.json()).documents || [];
+      const qs = S.projectId ? `?project_id=${encodeURIComponent(S.projectId)}` : "";
+      const [dr, lr] = await Promise.all([
+        fetch(`${API}/kb/documents${qs}`),
+        fetch(`${API}/kb/libraries${qs}`),
+      ]);
+      if(lr.ok){
+        S.kbLibraries = (await lr.json()).libraries || [];
+        syncKbUploadOptions();
+      }
+      if(!dr.ok) return;
+      S.kbDocs = (await dr.json()).documents || [];
       document.getElementById("kbCountBadge").textContent = String(S.kbDocs.length);
       renderKbTable();
     }catch{}
   }
   function renderKbTable(){
     const q = (document.getElementById("kbSearch").value || "").trim().toLowerCase();
-    const rows = S.kbDocs.filter(d => (S.kbCat === "all" || d.kb_id === S.kbCat) && (!q || String(d.filename || "").toLowerCase().includes(q)));
+    const rows = S.kbDocs.filter(d => {
+      const catOk = S.kbCat === "all"
+        || (S.kbCat === "project" && String(d.kb_id || "").startsWith("project:"))
+        || d.kb_id === S.kbCat;
+      return catOk && (!q || String(d.filename || "").toLowerCase().includes(q));
+    });
     const tb = document.getElementById("kbTableBody");
     if(!rows.length){
       tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:24px">暂无匹配文档</td></tr>`;
       return;
     }
     tb.innerHTML = rows.map(d => {
-      const c = KB_CAT_META[d.kb_id] || { name: d.kb_id, cls: "ct-teal" };
+      const c = kbCatInfo(d.kb_id);
       const sz = d.size_bytes ? `${Math.max(1, Math.round(d.size_bytes / 1024))} KB` : "";
       const warnTag = d.status === "indexing"
         ? `<span class="chip-tag ct-amber" style="margin-left:6px">解析中</span>`
@@ -4624,24 +4690,26 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           },
         },
         { label: "下载原件", href: `${API}/kb/file/${encodeURIComponent(doc.doc_id)}` },
-        { sep: true },
-        {
-          label: "删除文档",
-          danger: true,
-          onClick: async () => {
-            if(!confirm(`确认从知识库永久删除《${doc.filename}》吗？`)) return;
-            const r = await fetch(`${API}/kb/documents/${encodeURIComponent(doc.doc_id)}`, { method: "DELETE" });
-            if(r.ok){
-              S.kbDocCache.delete(doc.doc_id);
-              if(S.activeDocId === doc.doc_id){ S.activeDocId = null; closeRightPanel(); }
-              await refreshKbDocs();
-              showToast(`已删除《${doc.filename}》`);
-            } else {
-              const err = await r.json().catch(() => ({}));
-              showToast(err.detail || "删除失败");
-            }
+        ...(doc.can_delete ? [
+          { sep: true },
+          {
+            label: "删除文档",
+            danger: true,
+            onClick: async () => {
+              if(!confirm(`确认从知识库永久删除《${doc.filename}》吗？`)) return;
+              const r = await fetch(`${API}/kb/documents/${encodeURIComponent(doc.doc_id)}`, { method: "DELETE" });
+              if(r.ok){
+                S.kbDocCache.delete(doc.doc_id);
+                if(S.activeDocId === doc.doc_id){ S.activeDocId = null; closeRightPanel(); }
+                await refreshKbDocs();
+                showToast(`已删除《${doc.filename}》`);
+              } else {
+                const err = await r.json().catch(() => ({}));
+                showToast(err.detail || "删除失败");
+              }
+            },
           },
-        },
+        ] : []),
       ]);
     }));
   }
@@ -4724,6 +4792,14 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   }
 
   async function refreshDeliverables(){
+    if(!S.projectId){
+      S.artifacts = [];
+      S.artifactsMeta = { total: 0, total_all: 0, page: 1, page_size: 20, total_pages: 1, counts_by_kind: {}, authors: [] };
+      const b = document.getElementById("delivCountBadge");
+      if(b) b.textContent = "0";
+      if(typeof renderDeliverables === "function") renderDeliverables();
+      return;
+    }
     try{
       const qs = new URLSearchParams({
         q: S.artQuery || "",
@@ -6482,25 +6558,42 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
   async function refreshSpatial({ loadHeavyAssets = true } = {}){
     try{
-      const [lr, rr, pr] = await Promise.all([
-        fetch(`${API}/projects/${S.projectId}/layers`),
-        fetch(`${API}/projects/${S.projectId}/report-status`),
-        fetch(`${API}/projects`),
-      ]);
+      const pr = await fetch(`${API}/projects`);
       if(pr.ok){
         const pd = await pr.json();
         S.projectsList = pd.projects || [];
+        S.isSysAdmin = Boolean(pd.actor?.is_sys_admin);
+        const ids = S.projectsList.map(p => p.project_id);
         const sel = document.getElementById("projSelect");
-        if(pd.projects?.length){
-          sel.innerHTML = pd.projects.map(p => {
-            const label = (p.name || p.project_id).replace(/\s*[（(].*?[）)]/g, "");
-            if(p.project_id === S.projectId) S.projectName = label;
-            return `<option value="${escHtml(p.project_id)}" ${p.project_id === S.projectId ? "selected" : ""}>${escHtml(label)}</option>`;
-          }).join("");
+        if(!ids.length){
+          S.projectId = "";
+          S.projectName = "暂无已加入项目";
+          S.myProjectRole = null;
+          S.projectHasData = false;
+          sel.innerHTML = `<option value="">暂无项目（点击 + 新建）</option>`;
+          buildLayerControls(); updateMapBadges(); updateLegend(); scheduleRender();
+          return;
         }
+        if(!S.projectId || !ids.includes(S.projectId)){
+          S.projectId = (pd.active_project && ids.includes(pd.active_project)) ? pd.active_project : ids[0];
+        }
+        sel.innerHTML = S.projectsList.map(p => {
+          const label = (p.name || p.project_id).replace(/\s*[（(].*?[）)]/g, "");
+          if(p.project_id === S.projectId){
+            S.projectName = label;
+            S.myProjectRole = p.my_role || null;
+          }
+          return `<option value="${escHtml(p.project_id)}" ${p.project_id === S.projectId ? "selected" : ""}>${escHtml(label)}</option>`;
+        }).join("");
       }
+      if(!S.projectId) return;
+      const [lr, rr] = await Promise.all([
+        fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/layers`),
+        fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/report-status`),
+      ]);
       if(lr.ok){
         const ld = await lr.json();
+        if(ld.my_role) S.myProjectRole = ld.my_role;
         const b = ld.project?.bounds_wgs84 || ld.project?.bounds;
         S.projectHasData = Boolean((ld.rasters?.length || 0) + (ld.vectors?.length || 0));
         if(Array.isArray(b) && b.length === 4) S.bounds = b;
@@ -6519,16 +6612,18 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   }
 
   async function initEventCursor(){
+    if(!S.projectId) return;
     try{
-      const r = await fetch(`${API}/projects/${S.projectId}/events?since=0`);
+      const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/events?since=0`);
       if(!r.ok) return;
       const evs = (await r.json()).events || [];
       if(evs.length) S.lastEventSeq = evs[evs.length - 1].seq;
     }catch{}
   }
   async function pollEvents(){
+    if(!S.projectId) return;
     try{
-      const r = await fetch(`${API}/projects/${S.projectId}/events?since=${S.lastEventSeq}`);
+      const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/events?since=${S.lastEventSeq}`);
       if(!r.ok) return;
       const evs = (await r.json()).events || [];
       if(!evs.length) return;
@@ -6686,6 +6781,15 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     scheduleRender({ overlay: true });
   });
   async function switchProject(pid){
+    if(!pid){
+      S.projectId = "";
+      S.projectName = "暂无已加入项目";
+      S.myProjectRole = null;
+      await refreshSpatial({ loadHeavyAssets: false });
+      await refreshKbDocs();
+      syncUrl({ replace: true });
+      return;
+    }
     S.projectId = pid; S.savedRoi = null; S.lastStats = null; S.insarGrid = null; S.reportPreview = null;
     S.activeArtifactId = null; S.activeArtifactVersion = null; S.artPage = 1;
     document.getElementById("ctxBar").classList.remove("show");
@@ -6698,7 +6802,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     await refreshSpatial();
     fitBounds(S.bounds);
     if(!S.hasMessages) renderEmptyHome();
-    await refreshDeliverables();
+    await Promise.all([refreshDeliverables(), refreshKbDocs()]);
     syncUrl({ replace: true });
   }
   document.getElementById("projSelect").addEventListener("change", (e) => switchProject(e.target.value));
@@ -6742,7 +6846,14 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   document.getElementById("upLayerCat").addEventListener("change", syncLayerSlotOptions);
 
   async function loadProjectInventory(){
-    document.getElementById("projModalSub").textContent = `当前研究区：${S.projectName}（ID: ${S.projectId}）`;
+    if(!S.projectId){
+      document.getElementById("projModalSub").textContent = "当前尚未选择项目，请先在「我的项目 / 新建」中创建项目";
+      document.getElementById("projReadyGrid").innerHTML = "";
+      document.getElementById("projInventoryBody").innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">请先创建或加入一个项目后再导入空间数据</td></tr>`;
+      return;
+    }
+    const roleMeta = ROLE_LABEL_MAP[S.myProjectRole] || { text: S.myProjectRole || "成员" };
+    document.getElementById("projModalSub").textContent = `当前项目：${S.projectName}（${S.projectId} · 我的角色：${roleMeta.text}）`;
     const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/inventory`);
     if(!r.ok) return;
     const d = await r.json();
@@ -6779,21 +6890,113 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }
   }
 
+  async function loadProjectMembersTab(){
+    const tb = document.getElementById("projMembersBody");
+    const addCard = document.getElementById("pmMemberAddCard");
+    const msgEl = document.getElementById("memActionMsg");
+    if(msgEl) msgEl.textContent = "";
+    if(!S.projectId){
+      if(addCard) addCard.classList.add("hidden");
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">请先创建或选择一个项目</td></tr>`;
+      return;
+    }
+    const [mr, ur] = await Promise.all([
+      fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/members`),
+      fetch(`${DSH}/users/directory`).catch(() => null),
+    ]);
+    if(ur && ur.ok){
+      const ud = await ur.json().catch(() => ({}));
+      const dl = document.getElementById("memUserDatalist");
+      if(dl) dl.innerHTML = (ud.users || []).map(u => `<option value="${escHtml(u.username)}">${escHtml(u.username)} (${u.role === "sys_admin" ? "系统管理员" : "成员"})</option>`).join("");
+    }
+    if(!mr.ok){
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">无法加载项目成员</td></tr>`;
+      return;
+    }
+    const md = await mr.json();
+    const canManage = Boolean(md.can_manage);
+    if(addCard) addCard.classList.toggle("hidden", !canManage);
+    const members = md.members || [];
+    if(!members.length){
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">暂无项目成员记录（系统管理员可添加成员）</td></tr>`;
+      return;
+    }
+    tb.innerHTML = members.map(m => {
+      const rm = ROLE_LABEL_MAP[m.role] || { text: m.role, cls: "ct-teal" };
+      return `<tr>
+        <td><b>${escHtml(m.username)}</b></td>
+        <td><span class="chip-tag ${rm.cls}">${escHtml(rm.text)}</span></td>
+        <td style="font-size:12px;color:var(--ink-3)">${escHtml(m.added_by || "system")}</td>
+        <td style="text-align:right;white-space:nowrap">
+          ${canManage ? `
+            <select data-mem-role="${escHtml(m.username)}" style="height:26px;border-radius:6px;border:1px solid var(--border);background:var(--bg-elev);font-size:11.5px;margin-right:4px">
+              <option value="owner" ${m.role === "owner" ? "selected" : ""}>负责人</option>
+              <option value="editor" ${m.role === "editor" ? "selected" : ""}>编辑者</option>
+              <option value="viewer" ${m.role === "viewer" ? "selected" : ""}>只读</option>
+            </select>
+            <button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" data-del-mem="${escHtml(m.username)}">移除</button>
+          ` : `<span style="font-size:11.5px;color:var(--ink-3)">只读</span>`}
+        </td>
+      </tr>`;
+    }).join("");
+    tb.querySelectorAll("[data-mem-role]").forEach(sel => sel.addEventListener("change", async () => {
+      const uname = sel.dataset.memRole;
+      const rr = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/members`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: uname, role: sel.value }),
+      });
+      if(rr.ok){ showToast(`已调整 ${uname} 为 ${sel.value}`); await loadProjectMembersTab(); }
+      else { const err = await rr.json().catch(() => ({})); showToast(err.detail || "调整失败"); await loadProjectMembersTab(); }
+    }));
+    tb.querySelectorAll("[data-del-mem]").forEach(b => b.addEventListener("click", async () => {
+      const uname = b.dataset.delMem;
+      if(!confirm(`确认将 ${uname} 移出当前项目吗？`)) return;
+      const dr = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/members/${encodeURIComponent(uname)}`, { method: "DELETE" });
+      if(dr.ok){ showToast(`已移除成员 ${uname}`); await loadProjectMembersTab(); }
+      else { const err = await dr.json().catch(() => ({})); showToast(err.detail || "移除失败"); }
+    }));
+  }
+
+  document.getElementById("btnAddProjectMember").addEventListener("click", async () => {
+    const uname = document.getElementById("memUserInput").value.trim();
+    const role = document.getElementById("memRoleSelect").value;
+    const msgEl = document.getElementById("memActionMsg");
+    if(!uname){ msgEl.textContent = "请输入或选择成员账号"; return; }
+    const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/members`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: uname, role }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if(r.ok){
+      document.getElementById("memUserInput").value = "";
+      msgEl.textContent = `已将 ${uname} 设为 ${role}`;
+      await loadProjectMembersTab();
+    } else {
+      msgEl.textContent = d.detail || "操作失败";
+    }
+  });
+
   async function loadProjectListTab(){
     const r = await fetch(`${API}/projects`);
     if(!r.ok) return;
     const d = await r.json();
     const tb = document.getElementById("projListBody");
-    tb.innerHTML = (d.projects || []).map(p => {
+    const list = d.projects || [];
+    if(!list.length){
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">您尚未加入任何项目，请在上方新建项目或联系项目负责人将您加入</td></tr>`;
+      return;
+    }
+    tb.innerHTML = list.map(p => {
       const isCur = p.project_id === S.projectId;
-      const isDefault = p.project_id === d.default_project;
+      const rm = ROLE_LABEL_MAP[p.my_role] || { text: p.my_role || "成员", cls: "ct-teal" };
+      const canDel = Boolean(p.can_manage);
       return `<tr class="${isCur ? "row-active" : ""}">
         <td><b>${escHtml(p.name || p.project_id)}</b><div style="font-size:11px;color:var(--ink-3)">${escHtml(p.project_id)}${p.region ? ` · ${escHtml(p.region)}` : ""}</div></td>
+        <td><span class="chip-tag ${rm.cls}">${escHtml(rm.text)}</span> <span style="font-size:11.5px;color:var(--ink-3);margin-left:4px">${p.member_count || 0} 人</span></td>
         <td style="font-size:12px;color:var(--ink-2)">栅格 ${p.raster_count || 0} · 矢量 ${p.vector_count || 0}</td>
-        <td style="font-size:12px;color:var(--ink-3)">${escHtml(p.created_by || "系统示范")}</td>
         <td style="text-align:right;white-space:nowrap">
           ${isCur ? `<span class="chip-tag ct-teal" style="margin-right:4px">当前</span>` : `<button type="button" class="ghost-btn" style="height:26px;padding:0 9px;font-size:11.5px;margin-right:4px" data-sw-proj="${escHtml(p.project_id)}">切换</button>`}
-          ${!isDefault ? `<button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" data-del-proj="${escHtml(p.project_id)}" data-del-pname="${escHtml(p.name || p.project_id)}">删除</button>` : ""}
+          ${canDel ? `<button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" data-del-proj="${escHtml(p.project_id)}" data-del-pname="${escHtml(p.name || p.project_id)}">删除</button>` : ""}
         </td>
       </tr>`;
     }).join("");
@@ -6801,17 +7004,20 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       await switchProject(b.dataset.swProj);
       await loadProjectInventory();
       await loadProjectListTab();
-      showToast(`已切换研究区：${S.projectName}`);
+      showToast(`已切换项目：${S.projectName}`);
     }));
     tb.querySelectorAll("[data-del-proj]").forEach(b => b.addEventListener("click", async () => {
       const pid = b.dataset.delProj, pname = b.dataset.delPname;
-      if(!confirm(`确认永久删除研究区「${pname}」及其所有数据与成果吗？`)) return;
+      if(!confirm(`确认永久删除项目「${pname}」及其所有数据、私有知识库与成果吗？`)) return;
       const dr = await fetch(`${API}/projects/${encodeURIComponent(pid)}`, { method: "DELETE" });
       if(dr.ok){
-        if(S.projectId === pid) await switchProject("demo_zigui");
-        await refreshSpatial();
+        if(S.projectId === pid){
+          const next = (S.projectsList || []).find(x => x.project_id !== pid);
+          await switchProject(next ? next.project_id : "");
+        }
+        await refreshSpatial({ loadHeavyAssets: false });
         await loadProjectListTab();
-        showToast(`已删除研究区「${pname}」`);
+        showToast(`已删除项目「${pname}」`);
       } else {
         const err = await dr.json().catch(() => ({}));
         showToast(err.detail || "删除失败");
@@ -6822,8 +7028,10 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   function switchProjModalTab(tab){
     document.querySelectorAll("[data-pmtab]").forEach(x => x.classList.toggle("active", x.dataset.pmtab === tab));
     document.getElementById("pmTabData").classList.toggle("hidden", tab !== "data");
+    document.getElementById("pmTabMembers").classList.toggle("hidden", tab !== "members");
     document.getElementById("pmTabList").classList.toggle("hidden", tab !== "list");
     if(tab === "data") loadProjectInventory();
+    else if(tab === "members") loadProjectMembersTab();
     else loadProjectListTab();
   }
   document.querySelectorAll("[data-pmtab]").forEach(b => b.addEventListener("click", () => switchProjModalTab(b.dataset.pmtab)));

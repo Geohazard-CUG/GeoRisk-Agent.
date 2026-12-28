@@ -131,6 +131,23 @@ CREATE TABLE IF NOT EXISTS landslide_reviews (
 );
 
 CREATE INDEX IF NOT EXISTS idx_landslide_reviews_proj ON landslide_reviews (project_id);
+
+CREATE TABLE IF NOT EXISTS project_members (
+    project_id TEXT NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+    username TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('owner', 'editor', 'viewer')),
+    added_by TEXT NOT NULL DEFAULT 'system',
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, username)
+);
+
+CREATE INDEX IF NOT EXISTS idx_project_members_user ON project_members (username);
+
+CREATE TABLE IF NOT EXISTS user_project_prefs (
+    username TEXT PRIMARY KEY,
+    last_project_id TEXT,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -193,7 +210,7 @@ class GeoRiskDB:
         parsed = urlparse(self.database_url)
         counts: dict[str, int] = {}
         with self.connection() as conn:
-            for tbl in ("kb_documents", "kb_chunks", "projects", "artifacts", "landslide_reviews"):
+            for tbl in ("kb_documents", "kb_chunks", "projects", "project_members", "artifacts", "landslide_reviews"):
                 r = conn.execute(f"SELECT COUNT(*) AS cnt FROM {tbl}").fetchone()
                 counts[tbl] = int(r["cnt"]) if r else 0
         return {
