@@ -185,18 +185,111 @@ input:-webkit-autofill,textarea:-webkit-autofill{
 .icon-btn svg{width:16px;height:16px}
 
 .rail-proj{padding:10px 10px 8px;flex-shrink:0}
-.proj-row{display:flex;align-items:center;gap:6px}
-.proj-sel{
-  flex:1;min-width:0;display:flex;align-items:center;gap:7px;height:34px;padding:0 9px;border-radius:9px;
-  background:var(--bg-soft);border:1px solid var(--border-soft);
+.proj-switcher-btn{
+  appearance:none;width:100%;display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:10px;
+  background:var(--bg-soft);border:1px solid var(--border-soft);color:var(--ink);cursor:pointer;
+  text-align:left;transition:all .14s;
 }
-.proj-add-btn{
-  appearance:none;border:1px solid var(--border-soft);background:var(--bg-soft);color:var(--ink-2);
-  width:34px;height:34px;border-radius:9px;cursor:pointer;flex-shrink:0;
-  display:inline-flex;align-items:center;justify-content:center;transition:all .14s;
+.proj-switcher-btn:hover,.proj-switcher-btn[aria-expanded="true"]{
+  background:var(--bg-hover);border-color:var(--border-hi);
 }
-.proj-add-btn:hover{border-color:var(--border-hi);background:var(--accent-bg);color:var(--accent-ink)}
-.proj-add-btn svg{width:15px;height:15px}
+.proj-sw-icon{
+  width:28px;height:28px;border-radius:8px;flex-shrink:0;
+  background:linear-gradient(135deg,rgba(13,148,136,.16),rgba(2,132,199,.18));
+  color:var(--accent-ink);font:750 13px/1 var(--sans);
+  display:flex;align-items:center;justify-content:center;
+}
+.proj-sw-meta{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.proj-sw-name{font-size:12.6px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.proj-sw-sub{font:500 10.5px/1.2 var(--mono);color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.proj-sw-chev{width:14px;height:14px;color:var(--ink-3);flex-shrink:0;transition:transform .15s}
+.proj-switcher-btn[aria-expanded="true"] .proj-sw-chev{transform:rotate(180deg)}
+
+.proj-pop{
+  position:fixed;z-index:120;width:276px;max-height:420px;display:none;flex-direction:column;
+  background:var(--bg-elev);border:1px solid var(--border);border-radius:12px;
+  box-shadow:0 16px 40px rgba(15,23,42,.16),0 2px 6px rgba(15,23,42,.08);overflow:hidden;
+}
+.proj-pop.open{display:flex}
+.proj-pop-hd{padding:9px 10px;border-bottom:1px solid var(--border-soft)}
+.proj-pop-search{
+  width:100%;height:30px;border-radius:7px;border:1px solid var(--border);
+  background:var(--bg-soft);color:var(--ink);padding:0 9px;font-size:12px;outline:none;
+}
+.proj-pop-search:focus{border-color:var(--accent)}
+.proj-pop-list{overflow-y:auto;padding:5px;display:flex;flex-direction:column;gap:2px;max-height:280px}
+.proj-pop-item{
+  appearance:none;border:0;background:transparent;width:100%;padding:8px 9px;border-radius:8px;
+  display:flex;align-items:center;gap:9px;cursor:pointer;text-align:left;color:var(--ink);transition:background .12s;
+}
+.proj-pop-item:hover{background:var(--bg-hover)}
+.proj-pop-item.active{background:var(--accent-bg)}
+.proj-pop-ft{padding:6px;border-top:1px solid var(--border-soft);background:var(--bg-soft)}
+.proj-pop-new{
+  appearance:none;border:1px dashed var(--border-hi);background:transparent;color:var(--accent-ink);
+  width:100%;height:33px;border-radius:8px;font:650 12.2px var(--sans);cursor:pointer;
+  display:flex;align-items:center;justify-content:center;gap:6px;transition:all .14s;
+}
+.proj-pop-new:hover{background:var(--accent-bg);border-style:solid}
+
+/* Dropzone for Data Workspace */
+.dropzone-card{
+  border:1.5px dashed var(--border-hi);border-radius:14px;padding:24px 20px;text-align:center;
+  background:linear-gradient(135deg,rgba(14,165,233,.04),rgba(13,148,136,.05));
+  cursor:pointer;transition:all .16s;margin-bottom:16px;
+}
+.dropzone-card:hover,.dropzone-card.dragover{
+  border-color:var(--accent);background:linear-gradient(135deg,rgba(14,165,233,.09),rgba(13,148,136,.10));
+  transform:translateY(-1px);
+}
+.dropzone-icon{
+  width:42px;height:42px;border-radius:12px;margin:0 auto 10px;
+  background:var(--accent-bg);color:var(--accent-ink);
+  display:flex;align-items:center;justify-content:center;
+}
+.dropzone-title{font-size:14px;font-weight:700;color:var(--ink);margin-bottom:4px}
+.dropzone-sub{font-size:12px;color:var(--ink-3);max-width:560px;margin:0 auto 10px;line-height:1.5}
+.dropzone-bar{display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink-2)}
+
+/* Settings 2-column Linear Layout */
+.settings-layout{display:grid;grid-template-columns:196px minmax(0,1fr);gap:22px;align-items:start}
+@media(max-width:860px){.settings-layout{grid-template-columns:1fr}}
+.settings-nav{display:flex;flex-direction:column;gap:3px;position:sticky;top:0}
+.settings-nav-btn{
+  appearance:none;border:0;background:transparent;color:var(--ink-2);text-align:left;
+  height:36px;padding:0 12px;border-radius:9px;font:550 13px var(--sans);cursor:pointer;
+  display:flex;align-items:center;gap:9px;transition:all .13s;
+}
+.settings-nav-btn:hover{background:var(--bg-hover);color:var(--ink)}
+.settings-nav-btn.active{background:var(--bg-active);color:var(--ink);font-weight:680}
+.settings-nav-btn.danger-nav{color:#dc2626}
+.settings-nav-btn.danger-nav.active{background:rgba(220,38,38,.09);color:#dc2626}
+.settings-card{
+  background:var(--bg-elev);border:1px solid var(--border);border-radius:14px;padding:20px 22px;margin-bottom:16px;
+}
+.settings-card h4{margin:0 0 4px;font-size:15px;font-weight:720;color:var(--ink)}
+.settings-card p.sub{margin:0 0 16px;font-size:12.5px;color:var(--ink-3);line-height:1.5}
+.settings-card.danger-card{border-color:rgba(220,38,38,.32);background:rgba(220,38,38,.025)}
+.form-stack{display:flex;flex-direction:column;gap:14px;max-width:560px}
+.form-row label{display:block;font-size:12.2px;font-weight:650;color:var(--ink-2);margin-bottom:5px}
+.form-row input,.form-row textarea,.form-row select{
+  width:100%;border-radius:9px;border:1px solid var(--border);background:var(--bg-soft);
+  color:var(--ink);padding:8px 11px;font:500 13px var(--sans);outline:none;transition:border-color .14s;
+}
+.form-row input:focus,.form-row textarea:focus,.form-row select:focus{border-color:var(--accent);background:var(--bg-elev)}
+.slug-input-wrap{display:flex;align-items:center;border:1px solid var(--border);border-radius:9px;background:var(--bg-soft);overflow:hidden}
+.slug-input-wrap span{padding:0 10px;font:600 12px var(--mono);color:var(--ink-3);background:var(--bg-hover);height:36px;display:flex;align-items:center;border-right:1px solid var(--border-soft)}
+.slug-input-wrap input{border:0;border-radius:0;background:transparent;height:36px;font-family:var(--mono)}
+.role-guide{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:16px}
+@media(max-width:720px){.role-guide{grid-template-columns:1fr}}
+.role-guide-item{padding:10px 12px;border-radius:10px;background:var(--bg-soft);border:1px solid var(--border-soft)}
+.role-guide-item b{font-size:12.2px;display:block;margin-bottom:2px}
+.role-guide-item span{font-size:11.5px;color:var(--ink-3);line-height:1.4;display:block}
+.mem-av{
+  width:28px;height:28px;border-radius:50%;flex-shrink:0;
+  background:linear-gradient(135deg,#0D9488,#0284C7);color:#fff;
+  font:700 11.5px/1 var(--sans);display:inline-flex;align-items:center;justify-content:center;
+}
 .hist-scope-bar{
   display:flex;align-items:center;justify-content:space-between;gap:6px;padding:8px 12px 2px;flex-shrink:0;
 }
@@ -1705,17 +1798,14 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     </div>
 
     <div class="rail-proj hide-col">
-      <div class="proj-row">
-        <div class="proj-sel">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-          <select id="projSelect" aria-label="切换项目">
-            <option value="">加载项目列表…</option>
-          </select>
-        </div>
-        <button type="button" class="proj-add-btn" id="btnManageProjects" title="项目管理、成员权限与空间数据">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 5v14M5 12h14"/></svg>
-        </button>
-      </div>
+      <button type="button" class="proj-switcher-btn" id="btnProjSwitcher" aria-haspopup="menu" aria-expanded="false" title="切换或新建项目">
+        <span class="proj-sw-icon" id="projSwIcon">G</span>
+        <span class="proj-sw-meta">
+          <span class="proj-sw-name" id="projSwName">加载项目中…</span>
+          <span class="proj-sw-sub" id="projSwSub">/p/…</span>
+        </span>
+        <svg class="proj-sw-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
     </div>
 
     <div class="rail-actions">
@@ -1731,6 +1821,13 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           <span class="hide-col">地图</span>
         </span>
       </button>
+      <button type="button" class="nav-btn" data-nav="data" aria-label="空间数据" data-tip="空间数据">
+        <span class="nav-l">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+          <span class="hide-col">数据</span>
+        </span>
+        <span class="nav-badge hide-col" id="dataCountBadge">0</span>
+      </button>
       <button type="button" class="nav-btn" data-nav="kb" aria-label="知识库" data-tip="知识库">
         <span class="nav-l">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
@@ -1744,6 +1841,12 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           <span class="hide-col">成果</span>
         </span>
         <span class="nav-badge hide-col" id="delivCountBadge">0</span>
+      </button>
+      <button type="button" class="nav-btn" data-nav="settings" aria-label="项目设置" data-tip="项目设置">
+        <span class="nav-l">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span class="hide-col">项目设置</span>
+        </span>
       </button>
       <button type="button" class="nav-btn" data-nav="cost" aria-label="成本与用量" data-tip="成本与用量">
         <span class="nav-l">
@@ -1783,6 +1886,18 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   <div class="mob-scrim" id="mobScrim"></div>
   <div class="rail-tip" id="railTip" role="tooltip" aria-hidden="true"></div>
   <div class="cost-pop" id="sessionCostPop" role="dialog" aria-label="本会话费用明细"></div>
+  <div class="proj-pop" id="projPopover" role="menu" aria-label="项目列表">
+    <div class="proj-pop-hd">
+      <input class="proj-pop-search" id="projPopSearch" placeholder="搜索我的项目…" autocomplete="off">
+    </div>
+    <div class="proj-pop-list" id="projPopList"></div>
+    <div class="proj-pop-ft">
+      <button type="button" class="proj-pop-new" id="btnPopCreateProject">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M12 5v14M5 12h14"/></svg>
+        新建项目
+      </button>
+    </div>
+  </div>
   <div class="row-menu" id="rowActionMenu" role="menu"></div>
   <div class="img-lightbox" id="imgLightbox"><img id="imgLightboxPic" alt="图片预览"></div>
   <div class="iui-expand-modal" id="iuiExpandModal" role="dialog" aria-modal="true" aria-label="交互视图展开">
@@ -2058,6 +2173,191 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       </div>
     </section>
 
+    <!-- VIEW 6: SPATIAL DATA WORKSPACE (/p/:slug/data) -->
+    <section class="view" id="view-data">
+      <header class="topbar">
+        <div class="tb-l">
+          <button type="button" class="icon-btn mob-menu-btn" data-open-rail aria-label="打开菜单">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <span class="tb-title">空间数据</span>
+          <span class="chip-tag ct-sky" id="dataProjBadge">加载中</span>
+        </div>
+        <div class="tb-r">
+          <button type="button" class="ghost-btn" onclick="switchNav('map')">在地图中查看</button>
+          <button type="button" class="ghost-btn primary" id="btnPickDropFiles">+ 上传文件 / ZIP</button>
+        </div>
+      </header>
+      <div class="page-body">
+        <div class="page-inner">
+          <div id="dataUploadWrap">
+            <div class="dropzone-card" id="smartDropzone" tabindex="0" role="button" aria-label="拖拽或点击上传空间数据">
+              <input id="smartFileInput" type="file" multiple accept=".zip,.tif,.tiff,.geojson,.json,.kml,.kmz" style="display:none">
+              <div class="dropzone-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              </div>
+              <div class="dropzone-title">拖拽文件到这里，或点击批量选择上传</div>
+              <div class="dropzone-sub">自动识别 <code>.zip</code> 因子包（含重采样对齐、滑坡矢量自动栅格化与自定义因子入模）以及单个/多个 GeoTIFF 栅格（自动按文件名匹配高程/坡度/岩性/滑坡等槽位）和 GeoJSON / KML 矢量。</div>
+              <div class="dropzone-bar" onclick="event.stopPropagation()">
+                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+                  <input id="upZipAlign" type="checkbox" checked> ZIP 导入时自动重采样对齐到统一网格
+                </label>
+              </div>
+              <div id="smartUploadStatus" style="font-size:12.2px;font-weight:600;color:var(--accent-ink);margin-top:10px;min-height:18px"></div>
+            </div>
+
+            <details style="margin-bottom:16px">
+              <summary style="font-size:12px;color:var(--ink-3);cursor:pointer;user-select:none;padding:2px 0">高级选项：手动指定图层槽位上传单文件</summary>
+              <div style="margin-top:8px;padding:12px 14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft)">
+                <div style="display:grid;grid-template-columns:150px 1fr 1fr auto;gap:8px;align-items:center">
+                  <select id="upLayerCat" style="height:34px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);padding:0 8px;font-size:12px">
+                    <option value="raster">栅格 (.tif)</option>
+                    <option value="vector">矢量 (.geojson/.zip/.kml)</option>
+                  </select>
+                  <select id="upLayerSlot" style="height:34px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);padding:0 8px;font-size:12px"></select>
+                  <input id="upLayerFile" type="file" accept=".tif,.tiff,.geojson,.json,.zip,.kml,.kmz" style="font-size:12px;width:100%">
+                  <button type="button" class="ghost-btn primary" id="btnUploadLayer">导入</button>
+                </div>
+                <div id="upLayerMsg" style="font-size:11.8px;color:var(--accent-ink);margin-top:6px;min-height:16px"></div>
+              </div>
+            </details>
+          </div>
+
+          <div class="ready-grid" id="projReadyGrid" style="margin-bottom:16px"></div>
+
+          <div class="toolbar">
+            <div class="tab-pills" id="dataFilterTabs">
+              <button type="button" class="tp active" data-df="all">全部图层</button>
+              <button type="button" class="tp" data-df="raster">栅格 (.tif)</button>
+              <button type="button" class="tp" data-df="vector">矢量</button>
+            </div>
+            <input class="search-in" id="dataLayerSearch" placeholder="按图层文件名筛选…" autocomplete="off">
+          </div>
+          <div class="list-card">
+            <table class="list-table">
+              <thead><tr><th>图层文件</th><th>类别</th><th>坐标系 / 网格规模</th><th style="text-align:right">操作</th></tr></thead>
+              <tbody id="projInventoryBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 7: PROJECT SETTINGS WORKSPACE (/p/:slug/settings) -->
+    <section class="view" id="view-settings">
+      <header class="topbar">
+        <div class="tb-l">
+          <button type="button" class="icon-btn mob-menu-btn" data-open-rail aria-label="打开菜单">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <span class="tb-title">项目设置</span>
+          <span class="chip-tag ct-teal" id="settingsRoleBadge">成员</span>
+        </div>
+      </header>
+      <div class="page-body">
+        <div class="page-inner">
+          <div class="settings-layout">
+            <nav class="settings-nav" aria-label="项目设置导航">
+              <button type="button" class="settings-nav-btn active" data-stab="general">常规与路由</button>
+              <button type="button" class="settings-nav-btn" data-stab="members">成员与权限</button>
+              <button type="button" class="settings-nav-btn" data-stab="audit">审计日志</button>
+              <button type="button" class="settings-nav-btn danger-nav" data-stab="danger">危险操作</button>
+            </nav>
+
+            <div>
+              <div id="stabGeneral">
+                <div class="settings-card">
+                  <h4>常规信息与路径路由</h4>
+                  <p class="sub">每个项目拥有独立路径前缀 <code>/p/{slug}/...</code>；修改 URL 路径标识不影响底层数据、历史成果与分享外键。</p>
+                  <div class="form-stack">
+                    <div class="form-row">
+                      <label for="editProjName">项目名称</label>
+                      <input id="editProjName" placeholder="例如：秭归县滑坡风险评估" autocomplete="off">
+                    </div>
+                    <div class="form-row">
+                      <label for="editProjSlug">URL 路径标识（Slug）</label>
+                      <div class="slug-input-wrap">
+                        <span>/p/</span>
+                        <input id="editProjSlug" placeholder="zigui" autocomplete="off">
+                      </div>
+                    </div>
+                    <div class="form-row">
+                      <label for="editProjRegion">所在区域</label>
+                      <input id="editProjRegion" placeholder="例如：湖北省宜昌市" autocomplete="off">
+                    </div>
+                    <div class="form-row">
+                      <label for="editProjDesc">项目说明</label>
+                      <textarea id="editProjDesc" rows="3" placeholder="简述研究区范围、任务目标或数据来源…"></textarea>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:12px">
+                      <button type="button" class="ghost-btn primary" id="btnSaveProjMeta">保存更改</button>
+                      <span id="editProjMsg" style="font-size:12.2px;color:var(--accent-ink)"></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="stabMembers" class="hidden">
+                <div class="settings-card">
+                  <h4>项目成员与角色权限</h4>
+                  <p class="sub">采用「系统角色 + 项目成员角色」两级隔离：仅加入项目的成员与系统管理员可访问本项目数据、私有知识库与成果。</p>
+                  <div class="role-guide">
+                    <div class="role-guide-item"><b>负责人（owner）</b><span>可管理项目成员、修改名称/路由、导入数据建模及删除项目</span></div>
+                    <div class="role-guide-item"><b>编辑者（editor）</b><span>可上传空间图层与项目私有资料、运行建模出报告及提交复核</span></div>
+                    <div class="role-guide-item"><b>只读（viewer）</b><span>仅可浏览地图图层、检索知识库、预览与下载报告成果</span></div>
+                  </div>
+                  <div id="pmMemberAddCard" style="padding:14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:16px">
+                    <div style="font-size:12.5px;font-weight:700;margin-bottom:8px">添加成员或调整权限</div>
+                    <div style="display:grid;grid-template-columns:1.3fr 180px auto;gap:8px;align-items:center">
+                      <input id="memUserInput" class="note-in" list="memUserDatalist" placeholder="选择或输入团队账号名…" autocomplete="off">
+                      <datalist id="memUserDatalist"></datalist>
+                      <select id="memRoleSelect" style="height:34px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);padding:0 8px;font-size:12.2px">
+                        <option value="editor">编辑者 (editor)</option>
+                        <option value="viewer">只读成员 (viewer)</option>
+                        <option value="owner">负责人 (owner)</option>
+                      </select>
+                      <button type="button" class="ghost-btn primary" id="btnAddProjectMember">添加 / 更新</button>
+                    </div>
+                    <div id="memActionMsg" style="font-size:12px;color:var(--accent-ink);margin-top:6px;min-height:16px"></div>
+                  </div>
+                  <div class="list-card">
+                    <table class="list-table">
+                      <thead><tr><th>成员账号</th><th>项目角色</th><th>添加人</th><th style="text-align:right">操作</th></tr></thead>
+                      <tbody id="projMembersBody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <div id="stabAudit" class="hidden">
+                <div class="settings-card">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px">
+                    <h4>项目操作审计日志</h4>
+                    <button type="button" class="ghost-btn" style="height:28px;padding:0 10px;font-size:12px" id="btnRefreshAudit">刷新</button>
+                  </div>
+                  <p class="sub">记录本项目的设置变更、成员授权、空间数据导入删除、私有知识库与成果修订（仅项目负责人与系统管理员可见）。</p>
+                  <div class="list-card">
+                    <table class="list-table">
+                      <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th></tr></thead>
+                      <tbody id="projAuditBody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <div id="stabDanger" class="hidden">
+                <div class="settings-card danger-card">
+                  <h4 style="color:#dc2626">删除当前项目</h4>
+                  <p class="sub">永久删除本项目及其所有栅格/矢量数据、项目私有知识库文档、成员授权和全部成果快照，此操作不可恢复（仅项目负责人与系统管理员可执行）。</p>
+                  <button type="button" class="ghost-btn danger" id="btnDeleteCurrentProject">永久删除该项目</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     </div>
 
     <div class="pane-resizer" id="splitResizer" role="separator" aria-orientation="vertical" title="拖动调整左右面板宽度（双击恢复默认）"></div>
@@ -2203,119 +2503,42 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   </div>
 </div>
 
-<!-- Study Area & Spatial Data Manager Modal -->
-<div class="modal-bg" id="projectModal">
-  <div class="modal wide" role="dialog" aria-modal="true">
+<!-- Focused Vertical Create Project Modal -->
+<div class="modal-bg" id="createProjectModal">
+  <div class="modal" role="dialog" aria-modal="true" style="max-width:460px">
     <div class="modal-head">
       <div>
-        <h3 style="margin-bottom:2px">项目、成员权限与空间数据管理</h3>
-        <p style="margin-bottom:0" id="projModalSub">按项目隔离空间数据、私有知识库与成员权限</p>
+        <h3 style="margin-bottom:2px">新建项目</h3>
+        <p style="margin-bottom:0">创建独立评估项目后，您将自动成为该项目负责人（owner）</p>
       </div>
-      <button type="button" class="icon-btn" id="btnCloseProjectModal">✕</button>
+      <button type="button" class="icon-btn" id="btnCloseCreateProj">✕</button>
     </div>
-    <div class="modal-tabs">
-      <button type="button" class="tp active" data-pmtab="data">当前项目数据导入</button>
-      <button type="button" class="tp" data-pmtab="members">成员与设置</button>
-      <button type="button" class="tp" data-pmtab="audit">审计日志</button>
-      <button type="button" class="tp" data-pmtab="list">我的项目 / 新建</button>
-    </div>
-    <div class="modal-body">
-      <div id="pmTabData">
-        <div class="ready-grid" id="projReadyGrid"></div>
-        <div style="padding:12px 14px;border-radius:12px;background:linear-gradient(135deg,rgba(14,165,233,.06),rgba(16,185,129,.06));border:1px solid var(--border);margin-bottom:12px">
-          <div style="font-size:12.5px;font-weight:700;margin-bottom:4px">一键 ZIP 批量导入（推荐 · 自动网格对齐 + 滑坡矢量栅格化 + 自定义因子自动入模）</div>
-          <div style="font-size:11.5px;color:var(--ink-3);margin-bottom:8px">将多个因子 GeoTIFF（含已对齐或未对齐栅格、自定义因子）及滑坡/边界矢量打包为一个 <code>.zip</code> 上传（≤ 300 MB），系统自动识别角色、重采样对齐并生成 <code>dataset_manifest.json</code>。</div>
-          <div style="display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center">
-            <input id="upZipFile" type="file" accept=".zip" style="font-size:12px;width:100%">
-            <label style="display:flex;align-items:center;gap:5px;font-size:11.8px;color:var(--ink-2);white-space:nowrap;cursor:pointer">
-              <input id="upZipAlign" type="checkbox" checked> 自动重采样对齐
-            </label>
-            <button type="button" class="ghost-btn primary" id="btnUploadZip">批量导入 ZIP</button>
-          </div>
-          <div id="upZipMsg" style="font-size:11.8px;color:var(--accent-ink);margin-top:6px;min-height:16px"></div>
+    <div class="modal-body" style="padding-top:14px">
+      <div class="form-stack">
+        <div class="form-row">
+          <label for="newProjName">项目名称 <span style="color:#dc2626">*</span></label>
+          <input id="newProjName" placeholder="例如：巴东县城滑坡风险评估" autocomplete="off">
         </div>
-        <div style="padding:12px 14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:14px">
-          <div style="font-size:12.5px;font-weight:700;margin-bottom:8px">单图层导入（支持 GeoTIFF 栅格 / GeoJSON・Shapefile(.zip)・KML・KMZ 矢量，自动转 WGS84，≤ 100 MB）</div>
-          <div style="display:grid;grid-template-columns:160px 1fr 1fr auto;gap:8px;align-items:center">
-            <select id="upLayerCat" style="height:34px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);padding:0 8px;font-size:12px">
-              <option value="raster">栅格 (.tif)</option>
-              <option value="vector">矢量 (.geojson/.zip/.kml)</option>
-            </select>
-            <select id="upLayerSlot" style="height:34px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);padding:0 8px;font-size:12px"></select>
-            <input id="upLayerFile" type="file" accept=".tif,.tiff,.geojson,.json,.zip,.kml,.kmz" style="font-size:12px;width:100%">
-            <button type="button" class="ghost-btn primary" id="btnUploadLayer">导入</button>
+        <div class="form-row">
+          <label for="newProjSlug">访问路径（选填，留空自动生成）</label>
+          <div class="slug-input-wrap">
+            <span>/p/</span>
+            <input id="newProjSlug" placeholder="badong-landslide" autocomplete="off">
           </div>
-          <div id="upLayerMsg" style="font-size:11.8px;color:var(--accent-ink);margin-top:6px;min-height:16px"></div>
         </div>
-        <div class="list-card">
-          <table class="list-table">
-            <thead><tr><th>已导入图层</th><th>类别</th><th>坐标系 / 规模</th><th style="text-align:right">操作</th></tr></thead>
-            <tbody id="projInventoryBody"></tbody>
-          </table>
+        <div class="form-row">
+          <label for="newProjRegion">所在区域（选填）</label>
+          <input id="newProjRegion" placeholder="例如：湖北省恩施州巴东县" autocomplete="off">
+        </div>
+        <div class="form-row">
+          <label for="newProjDesc">项目说明（选填）</label>
+          <textarea id="newProjDesc" rows="2" placeholder="简述评估目标、尺度或数据情况…"></textarea>
         </div>
       </div>
-
-      <div id="pmTabMembers" class="hidden">
-        <div id="pmSlugCard" style="padding:12px 14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:12px">
-          <div style="font-size:12.5px;font-weight:700;margin-bottom:6px">项目基本信息与路径路由（<code>/p/{slug}/...</code>）</div>
-          <div style="display:grid;grid-template-columns:1.2fr 1fr 1fr auto;gap:8px;align-items:center">
-            <input id="editProjName" class="note-in" placeholder="项目名称" autocomplete="off">
-            <input id="editProjSlug" class="note-in" placeholder="URL Slug（如 zigui）" autocomplete="off">
-            <input id="editProjRegion" class="note-in" placeholder="所在区域" autocomplete="off">
-            <button type="button" class="ghost-btn primary" id="btnSaveProjMeta">保存设置</button>
-          </div>
-          <div id="editProjMsg" style="font-size:11.8px;color:var(--accent-ink);margin-top:6px;min-height:16px"></div>
-        </div>
-        <div id="pmMemberAddCard" style="padding:12px 14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:14px">
-          <div style="font-size:12.5px;font-weight:700;margin-bottom:6px">添加或调整项目成员角色</div>
-          <div style="font-size:11.5px;color:var(--ink-3);margin-bottom:8px">项目角色说明：<b>负责人 (owner)</b> 可管理成员与删除项目；<b>编辑者 (editor)</b> 可导入数据、建模与维护项目资料；<b>只读 (viewer)</b> 仅可浏览地图与下载成果。</div>
-          <div style="display:grid;grid-template-columns:1.2fr 160px auto;gap:8px;align-items:center">
-            <input id="memUserInput" class="note-in" list="memUserDatalist" placeholder="选择或输入团队账号名" autocomplete="off">
-            <datalist id="memUserDatalist"></datalist>
-            <select id="memRoleSelect" style="height:34px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);padding:0 8px;font-size:12px">
-              <option value="editor">编辑者 (editor)</option>
-              <option value="viewer">只读成员 (viewer)</option>
-              <option value="owner">负责人 (owner)</option>
-            </select>
-            <button type="button" class="ghost-btn primary" id="btnAddProjectMember">添加 / 更新</button>
-          </div>
-          <div id="memActionMsg" style="font-size:11.8px;color:var(--accent-ink);margin-top:6px;min-height:16px"></div>
-        </div>
-        <div class="list-card">
-          <table class="list-table">
-            <thead><tr><th>成员账号</th><th>项目角色</th><th>添加人</th><th style="text-align:right">操作</th></tr></thead>
-            <tbody id="projMembersBody"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <div id="pmTabAudit" class="hidden">
-        <div style="font-size:12px;color:var(--ink-3);margin-bottom:10px">记录本项目的创建/设置变更、成员权限调整、图层导入删除、私有知识库及成果变更（仅项目负责人与系统管理员可见）。</div>
-        <div class="list-card">
-          <table class="list-table">
-            <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th></tr></thead>
-            <tbody id="projAuditBody"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <div id="pmTabList" class="hidden">
-        <div style="padding:12px 14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:14px">
-          <div style="font-size:12.5px;font-weight:700;margin-bottom:8px">新建项目</div>
-          <div style="display:grid;grid-template-columns:1.2fr 1fr 1fr auto;gap:8px;align-items:center">
-            <input id="newProjName" class="note-in" placeholder="项目名称（如：巴东县城滑坡评估）" autocomplete="off">
-            <input id="newProjRegion" class="note-in" placeholder="所在区域（选填）" autocomplete="off">
-            <input id="newProjDesc" class="note-in" placeholder="项目说明（选填）" autocomplete="off">
-            <button type="button" class="ghost-btn primary" id="btnCreateProj">创建并进入</button>
-          </div>
-          <div id="newProjMsg" style="font-size:11.8px;color:var(--accent-ink);margin-top:6px;min-height:16px"></div>
-        </div>
-        <div class="list-card">
-          <table class="list-table">
-            <thead><tr><th>项目名称</th><th>我的角色 / 成员</th><th>空间数据</th><th style="text-align:right">操作</th></tr></thead>
-            <tbody id="projListBody"></tbody>
-          </table>
-        </div>
+      <div id="newProjMsg" style="font-size:12px;color:var(--accent-ink);min-height:18px;margin-top:10px"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+        <button type="button" class="ghost-btn" id="btnCancelCreateProj">取消</button>
+        <button type="button" class="ghost-btn primary" id="btnCreateProj">创建并进入</button>
       </div>
     </div>
   </div>
@@ -4414,6 +4637,8 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     const version = verRaw && /^\d+$/.test(verRaw) ? Number(verRaw) : null;
 
     if(p === "/map") return { nav: "map", sessionId: null, panel: null, docId: null, artifactId: null, version: null, project };
+    if(p === "/data") return { nav: "data", sessionId: null, panel: null, docId: null, artifactId: null, version: null, project };
+    if(p === "/settings") return { nav: "settings", sessionId: null, panel: null, docId: null, artifactId: null, version: null, project };
     if(p === "/cost") return { nav: "cost", sessionId: null, panel: null, docId: null, artifactId: null, version: null, project };
     if(p === "/kb" || p.startsWith("/kb/")){
       const docId = p.startsWith("/kb/") ? decodeURIComponent(p.slice(4)) : null;
@@ -4456,6 +4681,10 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     let pathname = prefix || "/";
     if(S.nav === "map"){
       pathname = `${prefix}/map`;
+    } else if(S.nav === "data"){
+      pathname = `${prefix}/data`;
+    } else if(S.nav === "settings"){
+      pathname = `${prefix}/settings`;
     } else if(S.nav === "kb"){
       pathname = (S.panelTab === "doc" && S.activeDocId) ? `${prefix}/kb/${encodeURIComponent(S.activeDocId)}` : `${prefix}/kb`;
     } else if(S.nav === "deliverables"){
@@ -4481,7 +4710,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   }
 
   function syncDocumentTitle(){
-    if(S.nav === "map") document.title = "地图 · GeoRisk";
+    if(S.nav === "map") document.title = `${S.projectName || "项目"} · 地图 · GeoRisk`;
+    else if(S.nav === "data") document.title = `${S.projectName || "项目"} · 空间数据 · GeoRisk`;
+    else if(S.nav === "settings") document.title = `${S.projectName || "项目"} · 项目设置 · GeoRisk`;
     else if(S.nav === "kb") document.title = "知识库 · GeoRisk";
     else if(S.nav === "deliverables") document.title = "成果 · GeoRisk";
     else if(S.nav === "cost") document.title = "成本 · GeoRisk";
@@ -4529,6 +4760,10 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         }
       } else if(r.nav === "map"){
         switchNav("map");
+      } else if(r.nav === "data"){
+        switchNav("data");
+      } else if(r.nav === "settings"){
+        switchNav("settings");
       } else if(r.nav === "kb"){
         switchNav("kb", { keepPanel: Boolean(r.docId) });
         if(r.docId){
@@ -4570,6 +4805,10 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       ensureSpatialAssetsLoaded();
       mountMapTo(document.getElementById("standaloneMapSlot"));
       setTimeout(() => fitBounds(S.bounds, false), 60);
+    } else if(nav === "data"){
+      loadProjectInventory();
+    } else if(nav === "settings"){
+      loadProjectSettingsView();
     } else if(nav === "kb"){
       refreshKbDocs();
     } else if(nav === "deliverables"){
@@ -5617,7 +5856,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     document.getElementById("chatInner").innerHTML = `
       <div class="home-empty">
         <div class="home-badge-wrap">
-          <button type="button" class="home-region-pill" onclick="openProjectModal(${S.projectHasData === false ? "'data'" : "'list'"})" title="切换或管理研究区">
+          <button type="button" class="home-region-pill" onclick="${S.projectHasData === false ? "switchNav('data')" : "toggleProjPopover(event)"}" title="${S.projectHasData === false ? "前往导入研究区空间图层" : "切换或新建研究区项目"}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
             <span>${escHtml(S.projectName)}</span>
             ${S.projectHasData === false ? `<i class="dot-amber"></i><span style="color:var(--amber)">待导入图层</span>` : ""}
@@ -6595,18 +6834,16 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         S.projectsList = pd.projects || [];
         S.isSysAdmin = Boolean(pd.actor?.is_sys_admin);
         const ids = S.projectsList.map(p => p.project_id);
-        const sel = document.getElementById("projSelect");
         if(!ids.length){
           S.projectId = "";
           S.projectSlug = "";
           S.projectName = "暂无已加入项目";
           S.myProjectRole = null;
           S.projectHasData = false;
-          sel.innerHTML = `<option value="">暂无项目（点击 + 新建）</option>`;
+          renderProjectSwitcher();
           buildLayerControls(); updateMapBadges(); updateLegend(); scheduleRender();
           return;
         }
-        // Resolve S.projectId by either exact project_id or human-readable slug
         const ref = (S.projectId || "").trim();
         const matched = S.projectsList.find(p => p.project_id === ref || (p.slug && p.slug.toLowerCase() === ref.toLowerCase()));
         if(matched){
@@ -6618,15 +6855,13 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           S.projectId = fbObj.project_id;
           S.projectSlug = fbObj.slug || fbObj.project_id;
         }
-        sel.innerHTML = S.projectsList.map(p => {
-          const label = (p.name || p.project_id).replace(/\s*[（(].*?[）)]/g, "");
-          if(p.project_id === S.projectId){
-            S.projectName = label;
-            S.projectSlug = p.slug || p.project_id;
-            S.myProjectRole = p.my_role || null;
-          }
-          return `<option value="${escHtml(p.project_id)}" ${p.project_id === S.projectId ? "selected" : ""}>${escHtml(label)}</option>`;
-        }).join("");
+        const curObj = S.projectsList.find(p => p.project_id === S.projectId) || S.projectsList[0];
+        S.projectName = (curObj.name || curObj.project_id).replace(/\s*[（(].*?[）)]/g, "");
+        S.projectSlug = curObj.slug || curObj.project_id;
+        S.myProjectRole = curObj.my_role || null;
+        const dc = document.getElementById("dataCountBadge");
+        if(dc) dc.textContent = String((curObj.raster_count || 0) + (curObj.vector_count || 0));
+        renderProjectSwitcher();
         syncUrl({ replace: true });
         applySessionScopeView();
       }
@@ -6824,6 +7059,98 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     fetch(`${API}/projects/${S.projectId}/roi`, { method: "DELETE" }).catch(() => {});
     scheduleRender({ overlay: true });
   });
+  /* ---------- Linear-Style Project Switcher Popover & Create Modal ---------- */
+  const projPopover = document.getElementById("projPopover");
+  const btnProjSwitcher = document.getElementById("btnProjSwitcher");
+  const createProjectModal = document.getElementById("createProjectModal");
+
+  function closeProjPopover(){
+    projPopover.classList.remove("open");
+    btnProjSwitcher?.setAttribute("aria-expanded", "false");
+  }
+  function renderProjectSwitcher(){
+    const nameEl = document.getElementById("projSwName");
+    const subEl = document.getElementById("projSwSub");
+    const iconEl = document.getElementById("projSwIcon");
+    const rm = ROLE_LABEL_MAP[S.myProjectRole] || null;
+    if(nameEl) nameEl.textContent = S.projectName || "暂无项目";
+    if(subEl) subEl.textContent = S.projectId ? `/p/${S.projectSlug || S.projectId}${rm ? ` · ${rm.text}` : ""}` : "点击创建第一个项目";
+    if(iconEl) iconEl.textContent = (S.projectName || "G").trim().slice(0, 1).toUpperCase();
+    renderProjPopoverList();
+  }
+  function renderProjPopoverList(){
+    const listEl = document.getElementById("projPopList");
+    if(!listEl) return;
+    const q = (document.getElementById("projPopSearch")?.value || "").trim().toLowerCase();
+    const list = (S.projectsList || []).filter(p => !q || String(p.name || "").toLowerCase().includes(q) || String(p.slug || p.project_id || "").toLowerCase().includes(q));
+    if(!list.length){
+      listEl.innerHTML = `<div style="padding:16px 10px;text-align:center;font-size:12px;color:var(--ink-3)">暂无匹配项目</div>`;
+      return;
+    }
+    listEl.innerHTML = list.map(p => {
+      const active = p.project_id === S.projectId;
+      const rm = ROLE_LABEL_MAP[p.my_role] || { text: p.my_role || "成员", cls: "ct-teal" };
+      const label = (p.name || p.project_id).replace(/\s*[（(].*?[）)]/g, "");
+      const layers = (p.raster_count || 0) + (p.vector_count || 0);
+      return `<button type="button" class="proj-pop-item ${active ? "active" : ""}" data-pop-proj="${escHtml(p.project_id)}">
+        <span class="proj-sw-icon" style="width:26px;height:26px;font-size:12px">${escHtml(label.slice(0, 1).toUpperCase())}</span>
+        <span class="proj-sw-meta">
+          <span class="proj-sw-name">${escHtml(label)}</span>
+          <span class="proj-sw-sub">/p/${escHtml(p.slug || p.project_id)} · ${layers} 图层</span>
+        </span>
+        <span class="chip-tag ${rm.cls}" style="font-size:10px;padding:1px 6px">${escHtml(rm.text)}</span>
+      </button>`;
+    }).join("");
+    listEl.querySelectorAll("[data-pop-proj]").forEach(btn => btn.addEventListener("click", async () => {
+      const pid = btn.dataset.popProj;
+      closeProjPopover();
+      if(pid && pid !== S.projectId){
+        await switchProject(pid);
+        showToast(`已切换至项目「${S.projectName}」`);
+      }
+    }));
+  }
+  function toggleProjPopover(e){
+    if(e) e.stopPropagation();
+    const willOpen = !projPopover.classList.contains("open");
+    closeRowActionMenu();
+    userPop.classList.remove("open");
+    if(!willOpen){ closeProjPopover(); return; }
+    const rect = btnProjSwitcher.getBoundingClientRect();
+    projPopover.style.left = `${Math.round(rect.left)}px`;
+    projPopover.style.top = `${Math.round(rect.bottom + 6)}px`;
+    const searchEl = document.getElementById("projPopSearch");
+    if(searchEl) searchEl.value = "";
+    renderProjPopoverList();
+    projPopover.classList.add("open");
+    btnProjSwitcher.setAttribute("aria-expanded", "true");
+    if(searchEl && (S.projectsList || []).length >= 3) searchEl.focus();
+  }
+  window.toggleProjPopover = toggleProjPopover;
+  window.openCreateProjectModal = openCreateProjectModal;
+  btnProjSwitcher?.addEventListener("click", toggleProjPopover);
+  document.getElementById("projPopSearch")?.addEventListener("input", renderProjPopoverList);
+  document.addEventListener("click", (e) => {
+    if(projPopover.classList.contains("open") && !projPopover.contains(e.target) && !btnProjSwitcher.contains(e.target)){
+      closeProjPopover();
+    }
+  });
+
+  function openCreateProjectModal(){
+    closeProjPopover();
+    document.getElementById("newProjName").value = "";
+    document.getElementById("newProjSlug").value = "";
+    document.getElementById("newProjRegion").value = "";
+    document.getElementById("newProjDesc").value = "";
+    document.getElementById("newProjMsg").textContent = "";
+    createProjectModal.classList.add("open");
+    setTimeout(() => document.getElementById("newProjName")?.focus(), 40);
+  }
+  document.getElementById("btnPopCreateProject")?.addEventListener("click", openCreateProjectModal);
+  document.getElementById("btnCloseCreateProj")?.addEventListener("click", () => createProjectModal.classList.remove("open"));
+  document.getElementById("btnCancelCreateProj")?.addEventListener("click", () => createProjectModal.classList.remove("open"));
+  createProjectModal?.addEventListener("click", (e) => { if(e.target === createProjectModal) createProjectModal.classList.remove("open"); });
+
   async function switchProject(pid){
     if(!pid){
       S.projectId = "";
@@ -6833,6 +7160,8 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       await refreshSpatial({ loadHeavyAssets: false });
       await refreshKbDocs();
       applySessionScopeView();
+      if(S.nav === "data") await loadProjectInventory();
+      if(S.nav === "settings") await loadProjectSettingsView();
       syncUrl({ replace: true });
       return;
     }
@@ -6840,8 +7169,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     S.projectId = targetObj ? targetObj.project_id : pid;
     S.projectSlug = targetObj ? (targetObj.slug || targetObj.project_id) : pid;
     S.savedRoi = null; S.lastStats = null; S.insarGrid = null; S.reportPreview = null;
-    S.activeArtifactId = null; S.activeArtifactVersion = null; S.artPage = 1;
-    // Isolate chat view when switching away from current session's project
+    S.activeArtifactId = null; S.activeArtifactVersion = null; S.artPage = 1; S.activeDocId = null;
     if(S.sessionId){
       const curMeta = (S.sessionMetaAll || {})[S.sessionId];
       if(curMeta && curMeta.projectId && curMeta.projectId !== S.projectId){
@@ -6856,17 +7184,18 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ project_id: S.projectId }),
     }).catch(() => {});
-    await refreshSpatial();
+    await refreshSpatial({ loadHeavyAssets: S.nav === "map" || S.panelTab === "map" });
     fitBounds(S.bounds);
-    if(!S.hasMessages) renderEmptyHome();
+    if(S.nav === "chat" && !S.hasMessages) renderEmptyHome();
     applySessionScopeView();
-    await Promise.all([refreshDeliverables(), refreshKbDocs()]);
+    const tasks = [refreshDeliverables(), refreshKbDocs()];
+    if(S.nav === "data") tasks.push(loadProjectInventory());
+    if(S.nav === "settings") tasks.push(loadProjectSettingsView());
+    await Promise.all(tasks);
     syncUrl({ replace: true });
   }
-  document.getElementById("projSelect").addEventListener("change", (e) => switchProject(e.target.value));
 
-  /* ---------- Study Area & Spatial Data Manager ---------- */
-  const projectModal = document.getElementById("projectModal");
+  /* ---------- Full-Page Spatial Data Workspace (/p/:slug/data) ---------- */
   let projSpecsCache = {
     raster_specs: [
       { id: "elevation", label: "高程 DEM" },
@@ -6890,10 +7219,13 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       { id: "townships", label: "乡镇行政区界" },
     ],
   };
+  let dataInventoryCache = [];
+  let dataFilterCat = "all";
 
   function syncLayerSlotOptions(){
-    const cat = document.getElementById("upLayerCat").value;
+    const cat = document.getElementById("upLayerCat")?.value || "raster";
     const sel = document.getElementById("upLayerSlot");
+    if(!sel) return;
     const prev = sel.value;
     const specs = cat === "raster" ? projSpecsCache.raster_specs : projSpecsCache.vector_specs;
     sel.innerHTML = (specs || []).map(sp => `<option value="${escHtml(sp.id)}">${escHtml(sp.label)} (${escHtml(sp.id)})</option>`).join("")
@@ -6901,17 +7233,96 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     if(prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
   }
   syncLayerSlotOptions();
-  document.getElementById("upLayerCat").addEventListener("change", syncLayerSlotOptions);
+  document.getElementById("upLayerCat")?.addEventListener("change", syncLayerSlotOptions);
 
-  async function loadProjectInventory(){
-    if(!S.projectId){
-      document.getElementById("projModalSub").textContent = "当前尚未选择项目，请先在「我的项目 / 新建」中创建项目";
-      document.getElementById("projReadyGrid").innerHTML = "";
-      document.getElementById("projInventoryBody").innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">请先创建或加入一个项目后再导入空间数据</td></tr>`;
+  function autoDetectLayerTarget(filename){
+    const lower = filename.toLowerCase();
+    const stem = filename.replace(/\.[^.]+$/, "");
+    const cleanStem = stem.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "custom_layer";
+    const isVec = /\.(geojson|json|kml|kmz)$/i.test(lower);
+    if(isVec){
+      if(/landslide|滑坡|灾害点/.test(lower)) return { cat: "vector", id: "landslides", label: "历史滑坡矢量" };
+      if(/fault|断层|断裂/.test(lower)) return { cat: "vector", id: "faults", label: "断裂带矢量" };
+      if(/town|admin|乡镇|边界|county/.test(lower)) return { cat: "vector", id: "townships", label: "行政边界" };
+      return { cat: "vector", id: cleanStem, label: stem };
+    }
+    const rules = [
+      [/landslide|label|滑坡/, "landslide_locations", "历史滑坡标签"],
+      [/elev|dem|高程/, "elevation", "高程 DEM"],
+      [/slope_len|坡长/, "slope_length", "坡长"],
+      [/slope|坡度/, "slope", "坡度"],
+      [/aspect|坡向/, "aspect", "坡向"],
+      [/lith|岩性|地层/, "lithology", "地层岩性"],
+      [/land_?use|土地利用|lulc/, "land_use", "土地利用"],
+      [/fault|断层|构造/, "dist_to_fault", "距断层距离"],
+      [/river|water|水系|河流/, "dist_to_river", "距河流距离"],
+      [/road|道路/, "dist_to_road", "距道路距离"],
+      [/rain|precip|降雨/, "rainfall", "降雨量"],
+      [/ndvi|植被/, "ndvi", "NDVI"],
+      [/ndbi|建筑/, "ndbi", "NDBI"],
+      [/mndwi|水体/, "mndwi", "MNDWI"],
+      [/twi|湿度/, "twi", "地形湿度指数"],
+      [/spi|水流/, "spi", "水流强度指数"],
+      [/plan_?curv|平面曲率/, "plan_curvature", "平面曲率"],
+      [/prof(ile)?_?curv|剖面曲率/, "profile_curvature", "剖面曲率"],
+      [/insar.*vel|los_vel|形变/, "insar_los_vel", "InSAR 速率"],
+      [/coher|相干/, "insar_coherence", "InSAR 相干"],
+    ];
+    for(const [re, id, label] of rules){
+      if(re.test(lower)) return { cat: "raster", id, label };
+    }
+    return { cat: "raster", id: cleanStem, label: stem };
+  }
+
+  function renderInventoryTable(){
+    const tb = document.getElementById("projInventoryBody");
+    if(!tb) return;
+    const q = (document.getElementById("dataLayerSearch")?.value || "").trim().toLowerCase();
+    const canEdit = S.isSysAdmin || S.myProjectRole === "owner" || S.myProjectRole === "editor";
+    const rows = dataInventoryCache.filter(row =>
+      (dataFilterCat === "all" || row.cat === dataFilterCat) &&
+      (!q || String(row.filename || "").toLowerCase().includes(q) || String(row.id || "").toLowerCase().includes(q))
+    );
+    if(!rows.length){
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:26px">${dataInventoryCache.length ? "暂无匹配图层" : "当前项目尚未导入空间图层，可直接拖拽 GeoTIFF / GeoJSON / ZIP 到上方区域"}</td></tr>`;
       return;
     }
-    const roleMeta = ROLE_LABEL_MAP[S.myProjectRole] || { text: S.myProjectRole || "成员" };
-    document.getElementById("projModalSub").textContent = `当前项目：${S.projectName}（${S.projectId} · 我的角色：${roleMeta.text}）`;
+    tb.innerHTML = rows.map(row => `<tr>
+      <td style="white-space:nowrap"><b>${escHtml(row.filename)}</b></td>
+      <td style="white-space:nowrap"><span class="chip-tag ${row.cat === "raster" ? "ct-sky" : "ct-teal"}">${row.catLabel}</span></td>
+      <td style="color:var(--ink-3);font-size:12px" title="${escHtml(row.fullInfo || row.info)}">${escHtml(row.info)}</td>
+      <td style="text-align:right;white-space:nowrap">${canEdit ? `<button type="button" class="ghost-btn danger" style="height:26px;padding:0 9px;font-size:11.5px" data-del-layer="${row.cat}:${escHtml(row.id)}">删除</button>` : `<span style="font-size:11.5px;color:var(--ink-3)">只读</span>`}</td>
+    </tr>`).join("");
+    tb.querySelectorAll("[data-del-layer]").forEach(b => b.addEventListener("click", async () => {
+      const [cat, lid] = b.dataset.delLayer.split(":");
+      if(!confirm(`确认删除图层 ${lid} 吗？`)) return;
+      const dr = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/layers/${cat}/${encodeURIComponent(lid)}`, { method: "DELETE" });
+      if(dr.ok){ await loadProjectInventory(); await refreshSpatial({ loadHeavyAssets: false }); showToast(`已删除图层 ${lid}`); }
+      else { const err = await dr.json().catch(() => ({})); showToast(err.detail || "删除失败"); }
+    }));
+  }
+  document.querySelectorAll("#dataFilterTabs .tp").forEach(b => b.addEventListener("click", () => {
+    dataFilterCat = b.dataset.df;
+    document.querySelectorAll("#dataFilterTabs .tp").forEach(x => x.classList.toggle("active", x === b));
+    renderInventoryTable();
+  }));
+  document.getElementById("dataLayerSearch")?.addEventListener("input", renderInventoryTable);
+
+  async function loadProjectInventory(){
+    const badge = document.getElementById("dataProjBadge");
+    const upWrap = document.getElementById("dataUploadWrap");
+    const btnPick = document.getElementById("btnPickDropFiles");
+    const canEdit = S.isSysAdmin || S.myProjectRole === "owner" || S.myProjectRole === "editor";
+    if(upWrap) upWrap.classList.toggle("hidden", !S.projectId || !canEdit);
+    if(btnPick) btnPick.classList.toggle("hidden", !S.projectId || !canEdit);
+    if(!S.projectId){
+      if(badge) badge.textContent = "未选择项目";
+      document.getElementById("projReadyGrid").innerHTML = "";
+      dataInventoryCache = [];
+      renderInventoryTable();
+      return;
+    }
+    if(badge) badge.textContent = `${S.projectName} · /p/${S.projectSlug || S.projectId}`;
     const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/inventory`);
     if(!r.ok) return;
     const d = await r.json();
@@ -6925,27 +7336,122 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       </div>
     `).join("");
 
-    const allRows = [
-      ...(d.rasters || []).map(x => ({ ...x, cat: "raster", catLabel: "栅格", info: x.valid ? `${x.crs} · ${x.width}×${x.height} · ${Math.max(1, Math.round(x.size_bytes/1024))} KB` : `解析异常: ${x.error}` })),
-      ...(d.vectors || []).map(x => ({ ...x, cat: "vector", catLabel: "矢量", info: x.valid ? `${x.feature_count} 个要素 · ${(x.geometry_types || []).join("/")} · ${Math.max(1, Math.round(x.size_bytes/1024))} KB` : `解析异常: ${x.error}` })),
-    ];
-    const tb = document.getElementById("projInventoryBody");
-    if(!allRows.length){
-      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">当前研究区尚未导入空间图层，请使用上方表单上传 GeoTIFF / GeoJSON</td></tr>`;
-    } else {
-      tb.innerHTML = allRows.map(row => `<tr>
-        <td><b>${escHtml(row.filename)}</b></td>
-        <td><span class="chip-tag ${row.cat === "raster" ? "ct-sky" : "ct-teal"}">${row.catLabel}</span></td>
-        <td style="color:var(--ink-3);font-size:12px">${escHtml(row.info)}</td>
-        <td style="text-align:right"><button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" data-del-layer="${row.cat}:${escHtml(row.id)}">删除</button></td>
-      </tr>`).join("");
-      tb.querySelectorAll("[data-del-layer]").forEach(b => b.addEventListener("click", async () => {
-        const [cat, lid] = b.dataset.delLayer.split(":");
-        if(!confirm(`确认删除图层 ${lid} 吗？`)) return;
-        const dr = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/layers/${cat}/${encodeURIComponent(lid)}`, { method: "DELETE" });
-        if(dr.ok){ await loadProjectInventory(); await refreshSpatial(); showToast(`已删除图层 ${lid}`); }
-      }));
+    function fmtShortCrs(raw){
+      const s = String(raw || "").trim();
+      if(!s) return "未知坐标系";
+      if(/^EPSG:\d+$/i.test(s)) return s.toUpperCase();
+      const m = s.match(/^(?:PROJCS|PROJCRS|GEOGCS|GEOGCRS)\["([^"]+)"/i);
+      if(m) return m[1].replace(/_/g, " ");
+      return s.length > 36 ? s.slice(0, 34) + "…" : s;
     }
+    function fmtBytes(n){
+      const b = Number(n || 0);
+      if(b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+      return `${Math.max(1, Math.round(b / 1024))} KB`;
+    }
+    dataInventoryCache = [
+      ...(d.rasters || []).map(x => ({
+        ...x, cat: "raster", catLabel: "栅格",
+        info: x.valid ? `${fmtShortCrs(x.crs)} · ${x.width}×${x.height} · ${fmtBytes(x.size_bytes)}` : `解析异常: ${x.error}`,
+        fullInfo: x.valid ? `${x.crs} · ${x.width}×${x.height} · ${fmtBytes(x.size_bytes)}` : `解析异常: ${x.error}`,
+      })),
+      ...(d.vectors || []).map(x => ({
+        ...x, cat: "vector", catLabel: "矢量",
+        info: x.valid ? `${x.feature_count} 个要素 · ${(x.geometry_types || []).join("/")} · ${fmtBytes(x.size_bytes)}` : `解析异常: ${x.error}`,
+        fullInfo: x.valid ? `${x.feature_count} 个要素 · ${(x.geometry_types || []).join("/")} · ${fmtBytes(x.size_bytes)}` : `解析异常: ${x.error}`,
+      })),
+    ];
+    const dc = document.getElementById("dataCountBadge");
+    if(dc) dc.textContent = String(dataInventoryCache.length);
+    renderInventoryTable();
+  }
+
+  async function handleSmartFileUpload(fileList){
+    if(!S.projectId || !fileList?.length) return;
+    const statusEl = document.getElementById("smartUploadStatus");
+    const align = document.getElementById("upZipAlign")?.checked ?? true;
+    const files = Array.from(fileList);
+    let okCount = 0;
+    const errors = [];
+    for(let i = 0; i < files.length; i++){
+      const file = files[i];
+      const lower = file.name.toLowerCase();
+      if(lower.endsWith(".zip")){
+        statusEl.textContent = `(${i + 1}/${files.length}) 正在导入 ZIP 包 ${file.name}（自动识别角色并重采样对齐）…`;
+        const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/upload-zip?filename=${encodeURIComponent(file.name)}&auto_align=${align ? "true" : "false"}`, {
+          method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+        });
+        const d = await r.json().catch(() => ({}));
+        if(r.ok) okCount += (d.imported_rasters?.length || 0) + (d.imported_vectors?.length || 0) || 1;
+        else errors.push(`${file.name}: ${d.detail || "导入失败"}`);
+      } else {
+        const det = autoDetectLayerTarget(file.name);
+        statusEl.textContent = `(${i + 1}/${files.length}) 正在上传 ${file.name} → 自动识别为「${det.label}」…`;
+        const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/upload-layer?category=${encodeURIComponent(det.cat)}&layer_id=${encodeURIComponent(det.id)}&filename=${encodeURIComponent(file.name)}`, {
+          method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+        });
+        const d = await r.json().catch(() => ({}));
+        if(r.ok) okCount++;
+        else errors.push(`${file.name}: ${d.detail || "导入失败"}`);
+      }
+    }
+    statusEl.textContent = errors.length
+      ? `完成：成功 ${okCount} 项；失败 ${errors.length} 项（${errors[0]}）`
+      : `全部上传成功：共导入 ${okCount} 个图层，清单与数据就绪度已自动刷新`;
+    await loadProjectInventory();
+    await refreshSpatial({ loadHeavyAssets: false });
+    showToast(errors.length ? `上传完成（${errors.length} 项失败）` : `已成功导入 ${okCount} 个空间图层`);
+  }
+
+  const dropzoneEl = document.getElementById("smartDropzone");
+  const smartFileInput = document.getElementById("smartFileInput");
+  dropzoneEl?.addEventListener("click", () => smartFileInput?.click());
+  document.getElementById("btnPickDropFiles")?.addEventListener("click", () => smartFileInput?.click());
+  smartFileInput?.addEventListener("change", () => {
+    if(smartFileInput.files?.length){
+      handleSmartFileUpload(smartFileInput.files);
+      smartFileInput.value = "";
+    }
+  });
+  ["dragenter", "dragover"].forEach(ev => dropzoneEl?.addEventListener(ev, (e) => { e.preventDefault(); dropzoneEl.classList.add("dragover"); }));
+  ["dragleave", "drop"].forEach(ev => dropzoneEl?.addEventListener(ev, (e) => { e.preventDefault(); dropzoneEl.classList.remove("dragover"); }));
+  dropzoneEl?.addEventListener("drop", (e) => {
+    const fl = e.dataTransfer?.files;
+    if(fl?.length) handleSmartFileUpload(fl);
+  });
+
+  /* ---------- Full-Page Project Settings Workspace (/p/:slug/settings) ---------- */
+  let activeSettingsTab = "general";
+  function switchSettingsTab(tab){
+    activeSettingsTab = tab;
+    document.querySelectorAll("[data-stab]").forEach(b => b.classList.toggle("active", b.dataset.stab === tab));
+    document.getElementById("stabGeneral")?.classList.toggle("hidden", tab !== "general");
+    document.getElementById("stabMembers")?.classList.toggle("hidden", tab !== "members");
+    document.getElementById("stabAudit")?.classList.toggle("hidden", tab !== "audit");
+    document.getElementById("stabDanger")?.classList.toggle("hidden", tab !== "danger");
+    if(tab === "members") loadProjectMembersTab();
+    else if(tab === "audit") loadProjectAuditTab();
+  }
+  document.querySelectorAll("[data-stab]").forEach(b => b.addEventListener("click", () => switchSettingsTab(b.dataset.stab)));
+
+  async function loadProjectSettingsView(){
+    const roleBadge = document.getElementById("settingsRoleBadge");
+    const rm = ROLE_LABEL_MAP[S.myProjectRole] || { text: S.myProjectRole || "未加入", cls: "ct-amber" };
+    if(roleBadge){
+      roleBadge.textContent = S.projectId ? `${S.projectName} · ${rm.text}` : "未选择项目";
+      roleBadge.className = `chip-tag ${rm.cls}`;
+    }
+    const canManage = Boolean(S.projectId && (S.isSysAdmin || S.myProjectRole === "owner"));
+    const curProj = (S.projectsList || []).find(p => p.project_id === S.projectId) || {};
+    const en = document.getElementById("editProjName"); if(en){ en.value = curProj.name || S.projectName || ""; en.disabled = !canManage; }
+    const es = document.getElementById("editProjSlug"); if(es){ es.value = curProj.slug || S.projectSlug || ""; es.disabled = !canManage; }
+    const er = document.getElementById("editProjRegion"); if(er){ er.value = curProj.region || ""; er.disabled = !canManage; }
+    const ed = document.getElementById("editProjDesc"); if(ed){ ed.value = curProj.description || ""; ed.disabled = !canManage; }
+    const btnSave = document.getElementById("btnSaveProjMeta"); if(btnSave) btnSave.disabled = !canManage;
+    const btnDel = document.getElementById("btnDeleteCurrentProject"); if(btnDel) btnDel.disabled = !canManage;
+    const em = document.getElementById("editProjMsg"); if(em) em.textContent = canManage ? "" : "仅项目负责人（owner）或系统管理员可修改项目配置";
+    if(activeSettingsTab === "members") await loadProjectMembersTab();
+    else if(activeSettingsTab === "audit") await loadProjectAuditTab();
   }
 
   async function loadProjectMembersTab(){
@@ -6974,34 +7480,26 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     const md = await mr.json();
     const canManage = Boolean(md.can_manage);
     if(addCard) addCard.classList.toggle("hidden", !canManage);
-    const slugCard = document.getElementById("pmSlugCard");
-    if(slugCard){
-      slugCard.classList.toggle("hidden", !canManage);
-      const curProj = (S.projectsList || []).find(p => p.project_id === S.projectId) || {};
-      const en = document.getElementById("editProjName"); if(en) en.value = curProj.name || S.projectName || "";
-      const es = document.getElementById("editProjSlug"); if(es) es.value = curProj.slug || S.projectSlug || "";
-      const er = document.getElementById("editProjRegion"); if(er) er.value = curProj.region || "";
-      const em = document.getElementById("editProjMsg"); if(em) em.textContent = "";
-    }
     const members = md.members || [];
     if(!members.length){
-      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">暂无项目成员记录（系统管理员可添加成员）</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">暂无项目成员记录（系统管理员可在上方添加成员）</td></tr>`;
       return;
     }
     tb.innerHTML = members.map(m => {
       const rm = ROLE_LABEL_MAP[m.role] || { text: m.role, cls: "ct-teal" };
+      const initCh = String(m.username || "U").trim().slice(0, 1).toUpperCase();
       return `<tr>
-        <td><b>${escHtml(m.username)}</b></td>
+        <td><div style="display:flex;align-items:center;gap:9px"><span class="mem-av">${escHtml(initCh)}</span><b>${escHtml(m.username)}</b></div></td>
         <td><span class="chip-tag ${rm.cls}">${escHtml(rm.text)}</span></td>
         <td style="font-size:12px;color:var(--ink-3)">${escHtml(m.added_by || "system")}</td>
         <td style="text-align:right;white-space:nowrap">
           ${canManage ? `
-            <select data-mem-role="${escHtml(m.username)}" style="height:26px;border-radius:6px;border:1px solid var(--border);background:var(--bg-elev);font-size:11.5px;margin-right:4px">
-              <option value="owner" ${m.role === "owner" ? "selected" : ""}>负责人</option>
-              <option value="editor" ${m.role === "editor" ? "selected" : ""}>编辑者</option>
-              <option value="viewer" ${m.role === "viewer" ? "selected" : ""}>只读</option>
+            <select data-mem-role="${escHtml(m.username)}" style="height:28px;border-radius:7px;border:1px solid var(--border);background:var(--bg-elev);font-size:12px;margin-right:6px;padding:0 6px">
+              <option value="owner" ${m.role === "owner" ? "selected" : ""}>负责人 (owner)</option>
+              <option value="editor" ${m.role === "editor" ? "selected" : ""}>编辑者 (editor)</option>
+              <option value="viewer" ${m.role === "viewer" ? "selected" : ""}>只读 (viewer)</option>
             </select>
-            <button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" data-del-mem="${escHtml(m.username)}">移除</button>
+            <button type="button" class="ghost-btn danger" style="height:28px;padding:0 9px;font-size:12px" data-del-mem="${escHtml(m.username)}">移除</button>
           ` : `<span style="font-size:11.5px;color:var(--ink-3)">只读</span>`}
         </td>
       </tr>`;
@@ -7024,25 +7522,26 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }));
   }
 
-  document.getElementById("btnSaveProjMeta").addEventListener("click", async () => {
+  document.getElementById("btnSaveProjMeta")?.addEventListener("click", async () => {
     const msgEl = document.getElementById("editProjMsg");
     if(!S.projectId) return;
     const name = document.getElementById("editProjName").value.trim();
     const slug = document.getElementById("editProjSlug").value.trim().toLowerCase();
     const region = document.getElementById("editProjRegion").value.trim();
+    const description = document.getElementById("editProjDesc").value.trim();
     msgEl.textContent = "正在保存…";
     const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}`, {
       method: "PATCH", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, slug, region }),
+      body: JSON.stringify({ name, slug, region, description }),
     });
     const d = await r.json().catch(() => ({}));
     if(r.ok && d.project){
       S.projectName = d.project.name || S.projectName;
       S.projectSlug = d.project.slug || S.projectSlug;
-      msgEl.textContent = `已保存，路由已更新为 /p/${S.projectSlug}`;
+      msgEl.textContent = `已保存，访问路由：/p/${S.projectSlug}`;
       await refreshSpatial({ loadHeavyAssets: false });
       syncUrl({ replace: true });
-      showToast(`项目路由已更新：/p/${S.projectSlug}`);
+      showToast(`项目配置已更新：/p/${S.projectSlug}`);
     } else {
       msgEl.textContent = d.detail || "保存失败";
     }
@@ -7051,21 +7550,21 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   async function loadProjectAuditTab(){
     const tb = document.getElementById("projAuditBody");
     if(!S.projectId){
-      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">请先选择一个项目</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:24px">请先选择一个项目</td></tr>`;
       return;
     }
-    const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/audit-logs?limit=60`);
+    const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/audit-logs?limit=80`);
     if(r.status === 403){
-      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">仅项目负责人（owner）与系统管理员可查看项目审计日志</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:24px">仅项目负责人（owner）与系统管理员可查看项目审计日志</td></tr>`;
       return;
     }
     if(!r.ok){
-      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">加载审计日志失败</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:24px">加载审计日志失败</td></tr>`;
       return;
     }
     const logs = (await r.json()).logs || [];
     if(!logs.length){
-      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">暂无操作审计记录</td></tr>`;
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:24px">暂无操作审计记录</td></tr>`;
       return;
     }
     tb.innerHTML = logs.map(l => `<tr>
@@ -7075,8 +7574,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       <td style="font-size:12px;color:var(--ink-2)">${escHtml(l.target || "")}</td>
     </tr>`).join("");
   }
+  document.getElementById("btnRefreshAudit")?.addEventListener("click", loadProjectAuditTab);
 
-  document.getElementById("btnAddProjectMember").addEventListener("click", async () => {
+  document.getElementById("btnAddProjectMember")?.addEventListener("click", async () => {
     const uname = document.getElementById("memUserInput").value.trim();
     const role = document.getElementById("memRoleSelect").value;
     const msgEl = document.getElementById("memActionMsg");
@@ -7095,106 +7595,61 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }
   });
 
-  async function loadProjectListTab(){
-    const r = await fetch(`${API}/projects`);
-    if(!r.ok) return;
-    const d = await r.json();
-    const tb = document.getElementById("projListBody");
-    const list = d.projects || [];
-    if(!list.length){
-      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">您尚未加入任何项目，请在上方新建项目或联系项目负责人将您加入</td></tr>`;
+  document.getElementById("btnDeleteCurrentProject")?.addEventListener("click", async () => {
+    if(!S.projectId) return;
+    const pname = S.projectName || S.projectId;
+    if(!confirm(`确认永久删除项目「${pname}」及其全部栅格/矢量数据、私有知识库与成果快照吗？此操作不可撤销！`)) return;
+    const pid = S.projectId;
+    const dr = await fetch(`${API}/projects/${encodeURIComponent(pid)}`, { method: "DELETE" });
+    if(dr.ok){
+      const next = (S.projectsList || []).find(x => x.project_id !== pid);
+      await switchProject(next ? next.project_id : "");
+      switchNav("chat");
+      showToast(`已永久删除项目「${pname}」`);
+    } else {
+      const err = await dr.json().catch(() => ({}));
+      showToast(err.detail || "删除失败");
+    }
+  });
+
+  // Compatibility shim for inline links (e.g. home-region-pill)
+  window.openProjectModal = function(tab = "data"){
+    if(tab === "list"){ openCreateProjectModal(); return; }
+    if(tab === "members" || tab === "audit"){
+      switchNav("settings");
+      switchSettingsTab(tab);
       return;
     }
-    tb.innerHTML = list.map(p => {
-      const isCur = p.project_id === S.projectId;
-      const rm = ROLE_LABEL_MAP[p.my_role] || { text: p.my_role || "成员", cls: "ct-teal" };
-      const canDel = Boolean(p.can_manage);
-      return `<tr class="${isCur ? "row-active" : ""}">
-        <td><b>${escHtml(p.name || p.project_id)}</b><div style="font-size:11px;color:var(--ink-3)">${escHtml(p.project_id)}${p.region ? ` · ${escHtml(p.region)}` : ""}</div></td>
-        <td><span class="chip-tag ${rm.cls}">${escHtml(rm.text)}</span> <span style="font-size:11.5px;color:var(--ink-3);margin-left:4px">${p.member_count || 0} 人</span></td>
-        <td style="font-size:12px;color:var(--ink-2)">栅格 ${p.raster_count || 0} · 矢量 ${p.vector_count || 0}</td>
-        <td style="text-align:right;white-space:nowrap">
-          ${isCur ? `<span class="chip-tag ct-teal" style="margin-right:4px">当前</span>` : `<button type="button" class="ghost-btn" style="height:26px;padding:0 9px;font-size:11.5px;margin-right:4px" data-sw-proj="${escHtml(p.project_id)}">切换</button>`}
-          ${canDel ? `<button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" data-del-proj="${escHtml(p.project_id)}" data-del-pname="${escHtml(p.name || p.project_id)}">删除</button>` : ""}
-        </td>
-      </tr>`;
-    }).join("");
-    tb.querySelectorAll("[data-sw-proj]").forEach(b => b.addEventListener("click", async () => {
-      await switchProject(b.dataset.swProj);
-      await loadProjectInventory();
-      await loadProjectListTab();
-      showToast(`已切换项目：${S.projectName}`);
-    }));
-    tb.querySelectorAll("[data-del-proj]").forEach(b => b.addEventListener("click", async () => {
-      const pid = b.dataset.delProj, pname = b.dataset.delPname;
-      if(!confirm(`确认永久删除项目「${pname}」及其所有数据、私有知识库与成果吗？`)) return;
-      const dr = await fetch(`${API}/projects/${encodeURIComponent(pid)}`, { method: "DELETE" });
-      if(dr.ok){
-        if(S.projectId === pid){
-          const next = (S.projectsList || []).find(x => x.project_id !== pid);
-          await switchProject(next ? next.project_id : "");
-        }
-        await refreshSpatial({ loadHeavyAssets: false });
-        await loadProjectListTab();
-        showToast(`已删除项目「${pname}」`);
-      } else {
-        const err = await dr.json().catch(() => ({}));
-        showToast(err.detail || "删除失败");
-      }
-    }));
-  }
-
-  function switchProjModalTab(tab){
-    document.querySelectorAll("[data-pmtab]").forEach(x => x.classList.toggle("active", x.dataset.pmtab === tab));
-    document.getElementById("pmTabData").classList.toggle("hidden", tab !== "data");
-    document.getElementById("pmTabMembers").classList.toggle("hidden", tab !== "members");
-    document.getElementById("pmTabAudit").classList.toggle("hidden", tab !== "audit");
-    document.getElementById("pmTabList").classList.toggle("hidden", tab !== "list");
-    if(tab === "data") loadProjectInventory();
-    else if(tab === "members") loadProjectMembersTab();
-    else if(tab === "audit") loadProjectAuditTab();
-    else loadProjectListTab();
-  }
-  document.querySelectorAll("[data-pmtab]").forEach(b => b.addEventListener("click", () => switchProjModalTab(b.dataset.pmtab)));
-
-  window.openProjectModal = function(tab = "data"){
-    document.getElementById("upLayerMsg").textContent = "";
-    const zm = document.getElementById("upZipMsg");
-    if(zm) zm.textContent = "";
-    document.getElementById("newProjMsg").textContent = "";
-    projectModal.classList.add("open");
-    switchProjModalTab(tab);
+    switchNav("data");
   };
-  document.getElementById("btnManageProjects").addEventListener("click", () => openProjectModal("list"));
-  document.getElementById("btnCloseProjectModal").addEventListener("click", () => projectModal.classList.remove("open"));
-  projectModal.addEventListener("click", (e) => { if(e.target === projectModal) projectModal.classList.remove("open"); });
 
-  document.getElementById("btnCreateProj").addEventListener("click", async () => {
+  document.getElementById("btnCreateProj")?.addEventListener("click", async () => {
     const name = document.getElementById("newProjName").value.trim();
+    const slug = document.getElementById("newProjSlug").value.trim().toLowerCase();
     const region = document.getElementById("newProjRegion").value.trim();
     const description = document.getElementById("newProjDesc").value.trim();
     const msgEl = document.getElementById("newProjMsg");
-    if(!name){ msgEl.textContent = "请输入研究区名称"; return; }
+    if(!name){ msgEl.textContent = "请输入项目名称"; return; }
     msgEl.textContent = "正在创建…";
+    const body = { name, region, description };
+    if(slug) body.slug = slug;
     const r = await fetch(`${API}/projects`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, region, description }),
+      body: JSON.stringify(body),
     });
     const d = await r.json().catch(() => ({}));
     if(r.ok && d.project){
-      document.getElementById("newProjName").value = "";
-      document.getElementById("newProjRegion").value = "";
-      document.getElementById("newProjDesc").value = "";
-      msgEl.textContent = `已创建研究区「${d.project.name}」`;
+      createProjectModal.classList.remove("open");
+      await refreshSpatial({ loadHeavyAssets: false });
       await switchProject(d.project.project_id);
-      switchProjModalTab("data");
-      showToast(`已创建并进入「${d.project.name}」，可开始导入空间数据`);
+      switchNav("data");
+      showToast(`已创建并进入项目「${d.project.name}」，可开始拖拽导入空间数据`);
     } else {
       msgEl.textContent = d.detail || "创建失败";
     }
   });
 
-  document.getElementById("btnUploadLayer").addEventListener("click", async () => {
+  document.getElementById("btnUploadLayer")?.addEventListener("click", async () => {
     const cat = document.getElementById("upLayerCat").value;
     let lid = document.getElementById("upLayerSlot").value;
     const fInput = document.getElementById("upLayerFile");
@@ -7217,43 +7672,10 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       const extraInfo = d.crs ? ` (${d.crs}, ${d.width}×${d.height})` : ` (${d.feature_count} 个要素${d.reprojected_to_wgs84 ? "，已自动转 WGS84" : ""})`;
       msgEl.textContent = `导入成功：${d.filename}${extraInfo}`;
       await loadProjectInventory();
-      await refreshSpatial();
-      fitBounds(S.bounds);
+      await refreshSpatial({ loadHeavyAssets: false });
       showToast(`已导入图层 ${d.filename}`);
     } else {
       msgEl.textContent = d.detail || "导入失败";
-    }
-  });
-
-  document.getElementById("btnUploadZip")?.addEventListener("click", async () => {
-    const fInput = document.getElementById("upZipFile");
-    const file = fInput?.files?.[0];
-    const align = document.getElementById("upZipAlign")?.checked ?? true;
-    const msgEl = document.getElementById("upZipMsg");
-    if(!file){ msgEl.textContent = "请先选择包含因子栅格/矢量的 .zip 文件"; return; }
-    msgEl.textContent = `正在上传并自动对齐处理 ${file.name}…`;
-    const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/upload-zip?filename=${encodeURIComponent(file.name)}&auto_align=${align ? "true" : "false"}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/octet-stream" },
-      body: file,
-    });
-    const d = await r.json().catch(() => ({}));
-    if(r.ok){
-      fInput.value = "";
-      const parts = [
-        `导入栅格 ${(d.imported_rasters || []).length} 个`,
-        `矢量 ${(d.imported_vectors || []).length} 个`,
-      ];
-      if((d.reprojected_rasters || []).length) parts.push(`自动对齐 ${d.reprojected_rasters.length} 个`);
-      if(d.rasterized_label) parts.push("已自动栅格化滑坡标签");
-      if((d.custom_factors || []).length) parts.push(`自定义因子 ${d.custom_factors.join("/")}`);
-      msgEl.textContent = `批量导入成功：${parts.join(" · ")}（已自动生成 dataset_manifest.json）`;
-      await loadProjectInventory();
-      await refreshSpatial();
-      fitBounds(S.bounds);
-      showToast(`ZIP 批量导入完成：栅格 ${(d.imported_rasters || []).length} 个`);
-    } else {
-      msgEl.textContent = d.detail || "ZIP 批量导入失败";
     }
   });
 
@@ -7503,9 +7925,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
   window.addEventListener("keydown", (e) => {
     if(e.key === "Escape"){
-      layerPop.classList.remove("open"); userPop.classList.remove("open"); closeSessionCostPop(); closeRowActionMenu(); closeMobRail(); imgLightbox?.classList.remove("open");
+      layerPop.classList.remove("open"); userPop.classList.remove("open"); closeProjPopover(); closeSessionCostPop(); closeRowActionMenu(); closeMobRail(); imgLightbox?.classList.remove("open");
       settingsModal.classList.remove("open"); uploadModal.classList.remove("open");
-      projectModal.classList.remove("open"); adminUsersModal.classList.remove("open");
+      createProjectModal?.classList.remove("open"); adminUsersModal.classList.remove("open");
       changePwdModal.classList.remove("open"); resetUserPwdModal.classList.remove("open");
       document.getElementById("artifactModal").classList.remove("open");
       if(S.drawing){ S.drawing = false; S.drawRect = null; mapRoot.classList.remove("drawing"); document.getElementById("btnDraw").classList.remove("active"); scheduleRender({ overlay: true }); }

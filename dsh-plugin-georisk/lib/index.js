@@ -1252,7 +1252,7 @@ export async function apply(ctx, config = {}) {
     })
   );
 
-  for (const spaPrefix of ["/p", "/chat", "/map", "/kb", "/artifacts", "/cost"]) {
+  for (const spaPrefix of ["/p", "/chat", "/map", "/data", "/kb", "/artifacts", "/settings", "/cost"]) {
     ctx.effect(() =>
       ctx.webServer.register({
         kind: "prefix",
