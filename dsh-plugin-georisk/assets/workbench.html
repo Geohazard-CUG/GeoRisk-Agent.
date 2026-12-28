@@ -681,9 +681,32 @@ html[data-theme="dark"] .composer:focus-within{background:#141925;box-shadow:var
 .panel-body{flex:1;min-height:0;position:relative;overflow:hidden;display:flex;flex-direction:column}
 
 /* Document / Report / Charts inside Right Floating Card */
-.doc-wrap{flex:1;min-height:0;overflow-y:auto;padding:22px 28px}
+.doc-wrap{flex:1;min-height:0;overflow-y:auto;padding:18px 26px}
 .doc-wrap.bleed{padding:0;overflow:hidden;display:flex;flex-direction:column}
-.doc-wrap.docx-surface{background:#FFFFFF;color:#111827;padding:24px 32px}
+.doc-wrap.docx-surface{background:#FFFFFF;color:#111827;padding:14px 32px 28px}
+.doc-meta-strip{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  padding:0 0 10px;margin:0 0 14px;border-bottom:1px solid #E5E7EB;
+  font-size:12px;color:#64748B;line-height:1.4;
+}
+.doc-wrap:not(.docx-surface) .doc-meta-strip{border-bottom-color:var(--border-soft);color:var(--ink-3)}
+.doc-meta-left{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.doc-meta-metrics{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.doc-metric-item{display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap}
+.doc-metric-item span{font-size:11.5px;color:#64748B}
+.doc-metric-item strong{font-size:13px;font-weight:700;color:#0F172A}
+.doc-metric-item.accent strong{color:var(--accent-ink)}
+.doc-wrap:not(.docx-surface) .doc-metric-item strong{color:var(--ink)}
+.ver-select-inline{
+  height:24px;padding:0 20px 0 7px;border-radius:6px;font:600 11.5px var(--sans);
+  color:var(--accent-ink);background:var(--accent-bg);border:1px solid transparent;
+  cursor:pointer;outline:none;max-width:130px;flex-shrink:0;
+}
+.ver-select-inline:hover{border-color:var(--accent)}
+.row-menu-info{
+  padding:6px 10px 5px;font-size:11.2px;color:var(--ink-3);line-height:1.4;
+  white-space:nowrap;user-select:none;
+}
 .panel-doc-title{
   display:flex;align-items:center;gap:7px;min-width:0;
 }
@@ -1026,13 +1049,13 @@ html[data-theme="dark"] .composer:focus-within{background:#141925;box-shadow:var
   background:transparent!important;padding:0!important;align-items:stretch!important;
 }
 .docx-flow .docx-wrapper > section.docx{
-  width:100%!important;min-height:auto!important;padding:0!important;
+  width:100%!important;max-width:100%!important;min-height:auto!important;padding:0!important;
   margin:0 0 18px 0!important;box-shadow:none!important;border:0!important;
   border-radius:0!important;background:transparent!important;color:#111827!important;box-sizing:border-box!important;
 }
 .docx-flow table{max-width:100%!important;border-collapse:collapse}
 .docx-flow td,.docx-flow th{border:1px solid #E2E8F0;padding:6px 9px}
-.docx-flow img{max-width:100%!important;height:auto!important}
+.docx-flow img{max-width:100%!important;width:auto!important;height:auto!important;object-fit:contain}
 .xlsx-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .doc-crumb{
   display:flex;align-items:center;gap:7px;flex-wrap:wrap;
@@ -3840,6 +3863,18 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         renderHeaders: true,
         renderFooters: true,
       });
+      hostEl.querySelectorAll("img").forEach(img => {
+        img.style.maxWidth = "100%";
+        img.style.width = "auto";
+        img.style.height = "auto";
+        img.style.display = "block";
+        img.style.margin = "0 auto";
+        let p = img.parentElement;
+        for(let d = 0; d < 3 && p && p !== hostEl; d++, p = p.parentElement){
+          if(p.style.width){ p.style.maxWidth = "100%"; p.style.width = "100%"; }
+          if(p.style.height){ p.style.height = "auto"; }
+        }
+      });
     }catch(err){
       if(fallbackBlocks && fallbackBlocks.length){
         hostEl.classList.remove("docx-paper");
@@ -4034,18 +4069,11 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         bodyHtml = `<div class="doc-prose" id="artMdHost">${rich.html}</div>`;
         artUiSlots = rich.slots;
       } else if(d.preview_type === "docx"){
-        const m = d.evaluation?.models?.[0];
-        const kpiHtml = m ? `
-          <div class="kpi-row" style="margin:0 0 12px">
-            <div class="kpi"><span>空间 CV ROC-AUC</span><strong style="color:var(--accent-ink)">${Number(m.roc_auc_mean).toFixed(3)}</strong></div>
-            <div class="kpi"><span>PR-AUC</span><strong>${Number(m.average_precision_mean).toFixed(3)}</strong></div>
-            <div class="kpi"><span>Brier 分数</span><strong>${Number(m.calibrated_brier_mean).toFixed(3)}</strong></div>
-          </div>` : "";
         const figs = d.figures || [];
         const figsHtml = figs.length
-          ? `<div class="fig-grid" style="margin-top:14px">${figs.map(f => `<div class="fig-card"><div class="fig-cap">${escHtml(f.label)}</div><img src="${escHtml(f.url)}" alt="${escHtml(f.label)}"></div>`).join("")}</div>`
+          ? `<div class="fig-grid" style="margin-top:16px">${figs.map(f => `<div class="fig-card"><div class="fig-cap">${escHtml(f.label)}</div><img src="${escHtml(f.url)}" alt="${escHtml(f.label)}"></div>`).join("")}</div>`
           : "";
-        bodyHtml = kpiHtml + `<div class="docx-flow" id="artDocxHost"></div>` + figsHtml;
+        bodyHtml = `<div class="docx-flow" id="artDocxHost"></div>` + figsHtml;
       } else if(d.preview_type === "geojson"){
         const rows = d.rows || [];
         const cols = rows.length ? Object.keys(rows[0]).slice(0, 8) : [];
@@ -4073,70 +4101,63 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         bodyHtml = `<p style="color:var(--ink-3)">该格式暂不支持在线预览，请点击右上角下载原文件查看。</p>`;
       }
 
-      const sessLink = art.session_id
-        ? `<button type="button" class="ghost-btn" style="height:26px;padding:0 9px;font-size:11.5px" id="btnJumpArtSession">查看来源对话 →</button>`
-        : "";
-
       const pdfBtn = d.preview_type === "docx"
         ? `<a class="ghost-btn" style="height:28px;padding:0 9px;font-size:12px" href="${escHtml(d.download_url)}?format=pdf" download>导出 PDF</a>`
         : "";
+      const verHeaderEl = versions.length > 1
+        ? `<select id="artVerSelect" class="ver-select-inline" title="切换版本">${verOpts}</select>`
+        : `<span class="ver-badge">${escHtml(vObj.version_label || "v1")}</span>`;
       const merged = setSinglePanelHeader(
         `<div class="panel-doc-title" id="artPanelTitleBox" title="${escHtml(art.title || d.filename)}">
           <b id="artPanelTitleText">${escHtml(art.title || d.filename)}</b>
-          <span class="ver-badge">${escHtml(vObj.version_label || "v1")}</span>
+          ${verHeaderEl}
           <span class="chip-tag ${art.kind === "report" ? "ct-sky" : art.kind === "inventory" ? "ct-rose" : art.kind === "stats" ? "ct-amber" : "ct-teal"}" style="flex-shrink:0">${escHtml(art.kind_label || "分析文档")}</span>
         </div>`,
-        `${sessLink}
-         <button type="button" class="ghost-btn" style="height:28px;padding:0 9px;font-size:12px" id="btnRenameArt">重命名</button>
-         ${pdfBtn}
-         <a class="ghost-btn primary" style="height:28px;padding:0 10px;font-size:12px" href="${escHtml(d.download_url)}" download>下载</a>`
+        `${pdfBtn}
+         <a class="ghost-btn primary" style="height:28px;padding:0 10px;font-size:12px" href="${escHtml(d.download_url)}" download>下载</a>
+         <button type="button" class="ghost-btn row-more-btn" id="btnArtMore" style="width:28px;height:28px;padding:0;justify-content:center" title="更多操作" aria-label="更多操作">${MORE_SVG}</button>`
       );
       wrap.classList.toggle("docx-surface", d.preview_type === "docx");
-      wrap.classList.toggle("bleed", d.preview_type === "pdf" && merged && versions.length <= 1);
+      wrap.classList.toggle("bleed", d.preview_type === "pdf" && merged);
 
-      const topMetaStrip = merged ? `
-        <div class="art-ver-bar" style="margin-bottom:${d.preview_type === "pdf" ? "0" : "14px"};${d.preview_type === "pdf" ? "border-radius:0;border-left:0;border-right:0;border-top:0" : ""}">
-          <div class="art-ver-left">
-            <span style="color:var(--ink-3);white-space:nowrap;flex-shrink:0">${escHtml(vObj.created_by || art.created_by || "Agent")} · ${sizeStr}</span>
-            <select id="artVerSelect" class="art-sel" style="max-width:210px">${verOpts}</select>
+      const evalModel = d.preview_type === "docx" ? d.evaluation?.models?.[0] : null;
+      const inlineMetricsHtml = evalModel ? `
+        <div class="doc-meta-metrics">
+          <span class="doc-metric-item accent"><span>空间 CV ROC-AUC</span><strong>${Number(evalModel.roc_auc_mean).toFixed(3)}</strong></span>
+          <span class="doc-metric-item"><span>PR-AUC</span><strong>${Number(evalModel.average_precision_mean).toFixed(3)}</strong></span>
+          <span class="doc-metric-item"><span>Brier</span><strong>${Number(evalModel.calibrated_brier_mean).toFixed(3)}</strong></span>
+        </div>` : "";
+      const metaTextCompact = `${escHtml(vObj.created_by || art.created_by || "Agent")} · ${fmtTime(vObj.created_at || art.updated_at)} · ${sizeStr}`;
+
+      const topMetaStrip = merged ? (
+        d.preview_type === "pdf" ? "" : `
+        <div class="doc-meta-strip">
+          <div class="doc-meta-left">
+            <span>${metaTextCompact}${vObj.note ? ` · ${escHtml(vObj.note)}` : ""}</span>
           </div>
-          <div class="art-ver-right">
-            ${versions.length > 1 ? `<button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" id="btnDelArtVer">删除 ${escHtml(vObj.version_label)}</button>` : ""}
-            <button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" id="btnDelArtAll">删除</button>
-          </div>
-        </div>` : `
+          ${inlineMetricsHtml}
+        </div>`
+      ) : `
         <div class="sheet-hd">
           <div style="min-width:0">
             <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
               <h2 id="artPanelTitleText" style="margin:0">${escHtml(art.title || d.filename)}</h2>
-              <span class="ver-badge">${escHtml(vObj.version_label || "v1")}</span>
+              ${verHeaderEl}
               <span class="chip-tag ${art.kind === "report" ? "ct-sky" : art.kind === "inventory" ? "ct-rose" : art.kind === "stats" ? "ct-amber" : "ct-teal"}">${escHtml(art.kind_label || "分析文档")}</span>
             </div>
-            <div class="sheet-meta" style="margin-top:4px">
-              创建人：${escHtml(vObj.created_by || art.created_by || "Agent")} · ${fmtTime(vObj.created_at || art.updated_at)} · ${sizeStr}${vObj.note ? ` · ${escHtml(vObj.note)}` : ""}
-            </div>
+            <div class="sheet-meta" style="margin-top:4px">${metaTextCompact}${vObj.note ? ` · ${escHtml(vObj.note)}` : ""}</div>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0">
-            ${sessLink}
-            <button type="button" class="ghost-btn" style="height:28px;padding:0 10px;font-size:12px" id="btnRenameArt">重命名</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;align-items:center">
             ${pdfBtn}
             <a class="ghost-btn primary" style="height:28px;padding:0 11px;font-size:12px" href="${escHtml(d.download_url)}" download>下载</a>
+            <button type="button" class="ghost-btn row-more-btn" id="btnArtMore" style="width:28px;height:28px;padding:0;justify-content:center" title="更多操作" aria-label="更多操作">${MORE_SVG}</button>
           </div>
         </div>
-        <div class="art-ver-bar">
-          <div class="art-ver-left">
-            <span style="color:var(--ink-3);white-space:nowrap;flex-shrink:0">版本 (${versions.length})</span>
-            <select id="artVerSelect" class="art-sel">${verOpts}</select>
-          </div>
-          <div class="art-ver-right">
-            ${versions.length > 1 ? `<button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" id="btnDelArtVer">删除 ${escHtml(vObj.version_label)}</button>` : ""}
-            <button type="button" class="ghost-btn danger" style="height:26px;padding:0 8px;font-size:11.5px" id="btnDelArtAll">删除成果</button>
-          </div>
-        </div>`;
+        ${inlineMetricsHtml ? `<div class="doc-meta-strip">${inlineMetricsHtml}</div>` : ""}`;
 
       if(d.preview_type === "pdf" && merged){
         wrap.classList.add("bleed");
-        wrap.innerHTML = `${versions.length > 1 ? topMetaStrip : ""}<iframe class="native-pdf-frame" src="${escHtml(d.raw_url)}#view=FitH" title="${escHtml(art.title || d.filename)}"></iframe>`;
+        wrap.innerHTML = `<iframe class="native-pdf-frame" src="${escHtml(d.raw_url)}#view=FitH" title="${escHtml(art.title || d.filename)}"></iframe>`;
       } else {
         wrap.innerHTML = `<div class="sheet">${topMetaStrip}${bodyHtml}</div>`;
       }
@@ -4155,14 +4176,12 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       } else if(d.preview_type === "xlsx"){
         renderXlsxInto(document.getElementById("artXlsxHost"), d.sheets || []);
       }
-      document.getElementById("btnJumpArtSession")?.addEventListener("click", () => {
-        if(art.session_id) loadSession(art.session_id);
-      });
-      document.getElementById("btnRenameArt")?.addEventListener("click", () => {
+
+      const startInlineRename = () => {
         const h2 = document.getElementById("artPanelTitleText");
         if(!h2 || h2.querySelector("input")) return;
         const orig = art.title || "";
-        h2.innerHTML = `<input type="text" id="inlineRenameArtInput" value="${escHtml(orig)}" style="font:700 15px var(--sans);color:var(--ink);background:var(--bg-soft);border:1px solid var(--accent);border-radius:7px;padding:3px 8px;width:240px;max-width:100%;outline:none">`;
+        h2.innerHTML = `<input type="text" id="inlineRenameArtInput" value="${escHtml(orig)}" style="font:700 13.5px var(--sans);color:var(--ink);background:var(--bg-soft);border:1px solid var(--accent);border-radius:7px;padding:2px 8px;width:240px;max-width:100%;outline:none">`;
         const inp = document.getElementById("inlineRenameArtInput");
         inp.focus(); inp.select();
         let done = false;
@@ -4183,8 +4202,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           else if(ev.key === "Escape"){ ev.preventDefault(); finish(false); }
         });
         inp.addEventListener("blur", () => finish(true));
-      });
-      document.getElementById("btnDelArtVer")?.addEventListener("click", async () => {
+      };
+
+      const deleteCurrentVersion = async () => {
         if(!confirm(`确认删除版本 ${vObj.version_label} 吗？`)) return;
         const dr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}/v${vObj.version}`, { method: "DELETE" });
         if(dr.ok){
@@ -4193,8 +4213,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           await refreshDeliverables();
           renderArtifactPreview();
         }
-      });
-      document.getElementById("btnDelArtAll")?.addEventListener("click", async () => {
+      };
+
+      const deleteAllArtifact = async () => {
         if(!confirm(`确认永久删除成果「${art.title}」及其全部 ${versions.length} 个版本吗？`)) return;
         const dr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}`, { method: "DELETE" });
         if(dr.ok){
@@ -4202,6 +4223,25 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           window.closeRightPanel();
           await refreshDeliverables();
         }
+      };
+
+      document.getElementById("btnArtMore")?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const items = [];
+        if(d.preview_type === "pdf"){
+          items.push({ info: `${vObj.created_by || art.created_by || "Agent"} · ${fmtTime(vObj.created_at || art.updated_at)} · ${sizeStr}` });
+          items.push({ sep: true });
+        }
+        if(art.session_id){
+          items.push({ label: "查看来源对话 →", onClick: () => loadSession(art.session_id) });
+        }
+        items.push({ label: "重命名", onClick: startInlineRename });
+        items.push({ sep: true });
+        if(versions.length > 1){
+          items.push({ label: `删除当前版本 (${vObj.version_label})`, danger: true, onClick: deleteCurrentVersion });
+        }
+        items.push({ label: "删除成果", danger: true, onClick: deleteAllArtifact });
+        openRowActionMenu(ev.currentTarget, items);
       });
     }catch(err){
       wrap.innerHTML = `<div class="sheet"><p style="color:var(--rose)">${escHtml(err.message)}</p></div>`;
@@ -4480,6 +4520,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     btnEl.classList.add("open");
     rowActionMenu.innerHTML = items.map((it, idx) => {
       if(it.sep) return `<div class="row-menu-sep"></div>`;
+      if(it.info) return `<div class="row-menu-info">${escHtml(it.info)}</div>`;
       if(it.href){
         return `<a class="row-menu-item ${it.danger ? "danger" : ""}" href="${escHtml(it.href)}" download data-rm-idx="${idx}">${escHtml(it.label)}</a>`;
       }

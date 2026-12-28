@@ -35,11 +35,20 @@ COLORS = {
 
 def _set_plot_style() -> None:
     preferred_fonts = [
-        "等线",
+        "Hiragino Sans GB",
+        "PingFang SC",
+        "Noto Sans CJK SC",
         "Noto Sans SC",
+        "Source Han Sans SC",
+        "WenQuanYi Micro Hei",
+        "WenQuanYi Zen Hei",
         "Microsoft YaHei",
         "SimHei",
-        "Noto Sans CJK SC",
+        "Heiti SC",
+        "STHeiti",
+        "Songti SC",
+        "Arial Unicode MS",
+        "等线",
         "DejaVu Sans",
     ]
     available = {
@@ -47,6 +56,8 @@ def _set_plot_style() -> None:
         for item in font_manager.fontManager.ttflist
     }
     fonts = [font for font in preferred_fonts if font in available]
+    if "DejaVu Sans" not in fonts:
+        fonts.append("DejaVu Sans")
 
     plt.rcParams.update(
         {
@@ -823,15 +834,13 @@ def generate_workflow_figures(
     axes[1, 1].grid(axis="y")
 
     text = (
-        f"平均 AUC: {summary['roc_auc']['mean']:.3f}\n"
-        f"平均 AP: {summary['average_precision']['mean']:.3f}\n"
-        f"校准后 Brier: "
-        f"{summary['calibrated_brier_score']['mean']:.4f}\n"
-        f"校准后 ECE: "
-        f"{summary['calibrated_expected_calibration_error']['mean']:.4f}"
+        f"平均 AUC: {summary['roc_auc']['mean']:.3f}   |   "
+        f"平均 AP: {summary['average_precision']['mean']:.3f}   |   "
+        f"校准后 Brier: {summary['calibrated_brier_score']['mean']:.4f}   |   "
+        f"校准后 ECE: {summary['calibrated_expected_calibration_error']['mean']:.4f}"
     )
-    figure.text(0.5, 0.01, text, ha="center", fontsize=10, color=COLORS["ink"])
-    figure.tight_layout(rect=(0, 0.04, 1, 0.95))
+    figure.text(0.5, 0.014, text, ha="center", va="bottom", fontsize=10, color=COLORS["gray"])
+    figure.tight_layout(rect=(0, 0.055, 1, 0.94))
     validation_path = figures_dir / "01_validation_calibration.png"
     figure.savefig(validation_path, dpi=180)
     plt.close(figure)

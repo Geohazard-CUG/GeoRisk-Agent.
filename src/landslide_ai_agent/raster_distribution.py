@@ -23,13 +23,26 @@ INK = "#0f172a"
 
 def _set_plot_style() -> None:
     preferred_fonts = [
+        "Hiragino Sans GB",
+        "PingFang SC",
+        "Noto Sans CJK SC",
+        "Noto Sans SC",
+        "Source Han Sans SC",
+        "WenQuanYi Micro Hei",
+        "WenQuanYi Zen Hei",
         "Microsoft YaHei",
         "SimHei",
-        "Noto Sans CJK SC",
+        "Heiti SC",
+        "STHeiti",
+        "Songti SC",
+        "Arial Unicode MS",
+        "等线",
         "DejaVu Sans",
     ]
     available = {item.name for item in font_manager.fontManager.ttflist}
     fonts = [name for name in preferred_fonts if name in available]
+    if "DejaVu Sans" not in fonts:
+        fonts.append("DejaVu Sans")
     plt.rcParams.update(
         {
             "font.family": "sans-serif",

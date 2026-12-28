@@ -749,11 +749,19 @@ def _render_fallback_map(
             "#D73027",
         ]
         cmap = ListedColormap(colors)
-        plt.rcParams["font.sans-serif"] = [
-            "Microsoft YaHei",
-            "SimHei",
-            "DejaVu Sans",
+        from matplotlib import font_manager
+        _cjk_pref = [
+            "Hiragino Sans GB", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC",
+            "Source Han Sans SC", "WenQuanYi Micro Hei", "WenQuanYi Zen Hei",
+            "Microsoft YaHei", "SimHei", "Heiti SC", "STHeiti", "Songti SC",
+            "Arial Unicode MS", "DejaVu Sans",
         ]
+        _avail = {f.name for f in font_manager.fontManager.ttflist}
+        _fonts = [n for n in _cjk_pref if n in _avail]
+        if "DejaVu Sans" not in _fonts:
+            _fonts.append("DejaVu Sans")
+        plt.rcParams["font.family"] = "sans-serif"
+        plt.rcParams["font.sans-serif"] = _fonts
         plt.rcParams["axes.unicode_minus"] = False
         figure, axis = plt.subplots(figsize=(10, 7.2), dpi=200)
         axis.imshow(data, cmap=cmap, vmin=0.5, vmax=5.5)
@@ -940,11 +948,19 @@ def _render_unit_map(
         from matplotlib.collections import PatchCollection
         from matplotlib.patches import Patch, PathPatch
 
-        plt.rcParams["font.sans-serif"] = [
-            "Microsoft YaHei",
-            "SimHei",
-            "DejaVu Sans",
+        from matplotlib import font_manager
+        _cjk_pref = [
+            "Hiragino Sans GB", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC",
+            "Source Han Sans SC", "WenQuanYi Micro Hei", "WenQuanYi Zen Hei",
+            "Microsoft YaHei", "SimHei", "Heiti SC", "STHeiti", "Songti SC",
+            "Arial Unicode MS", "DejaVu Sans",
         ]
+        _avail = {f.name for f in font_manager.fontManager.ttflist}
+        _fonts = [n for n in _cjk_pref if n in _avail]
+        if "DejaVu Sans" not in _fonts:
+            _fonts.append("DejaVu Sans")
+        plt.rcParams["font.family"] = "sans-serif"
+        plt.rcParams["font.sans-serif"] = _fonts
         plt.rcParams["axes.unicode_minus"] = False
         figure, axis = plt.subplots(figsize=(10.4, 7.6), dpi=200)
         figure.subplots_adjust(
