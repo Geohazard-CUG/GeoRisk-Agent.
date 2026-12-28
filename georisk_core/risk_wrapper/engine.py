@@ -286,6 +286,9 @@ class RiskAssessmentWrapper:
         block_rows: int = 5,
         block_cols: int = 5,
         n_folds: int = 5,
+        negative_buffer_m: float = 0.0,
+        oversampling_method: str = "none",
+        compare_models: list[str] | None = None,
         result_policy: str = "replace",
     ) -> dict[str, Any]:
         pdir = self.store.project_dir(project_id)
@@ -304,9 +307,19 @@ class RiskAssessmentWrapper:
             block_rows=int(block_rows),
             block_cols=int(block_cols),
             n_folds=int(n_folds),
+            negative_buffer_m=float(negative_buffer_m or 0.0),
+            oversampling_method=str(oversampling_method or "none"),
             result_policy=result_policy,
         )
         result = run_analysis_workflow(cfg)
+        if compare_models and len(compare_models) >= 2:
+            from landslide_ai_agent.analytics import run_multi_model_comparison
+
+            result["multi_model_comparison"] = run_multi_model_comparison(
+                output_root,
+                model_ids=tuple(compare_models),
+                oversampling_method=str(oversampling_method or "none"),
+            )
 
         # Publish headless Web PNG overlay for susceptibility classification raster
         class_tif_str = (

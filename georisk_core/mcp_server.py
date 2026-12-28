@@ -225,8 +225,11 @@ def risk_run_susceptibility(
     block_rows: int = 5,
     block_cols: int = 5,
     n_folds: int = 5,
+    negative_buffer_m: float = 0.0,
+    oversampling_method: str = "none",
+    compare_models: list[str] | None = None,
 ) -> str:
-    """运行区域滑坡易发性评价全流程（5×5 空间交叉验证 + Platt 概率校准 + 五级区划 + 地图叠加图发布），复用既有 landslide_ai_agent 内核。"""
+    """运行区域滑坡易发性评价全流程（5×5 空间交叉验证 + Platt 概率校准 + 五级区划 + 地图叠加图发布），支持可选负样本缓冲距离（negative_buffer_m）、过采样（smote/borderline_smote/adasyn）与多模型对比+DeLong 检验（compare_models 如 ["random_forest","logistic_regression","mlp"]）。"""
     pid = _mcp_resolve_project(project_id, min_role="editor")
     return _dump(
         _risk.run_susceptibility(
@@ -236,6 +239,9 @@ def risk_run_susceptibility(
             block_rows=block_rows,
             block_cols=block_cols,
             n_folds=n_folds,
+            negative_buffer_m=negative_buffer_m,
+            oversampling_method=oversampling_method,
+            compare_models=compare_models,
         )
     )
 

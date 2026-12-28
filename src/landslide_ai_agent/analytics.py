@@ -1941,6 +1941,7 @@ def run_multi_model_comparison(
     *,
     model_ids: tuple[str, ...] = ("random_forest", "logistic_regression", "mlp"),
     oversampling_method: str = "none",
+    max_samples: int = 50_000,
     seed: int = 42,
 ) -> dict[str, Any]:
     """Optional multi-model comparison on identical spatial folds + DeLong tests + ROC figure."""
@@ -1954,6 +1955,17 @@ def run_multi_model_comparison(
         raise FileNotFoundError(f"缺少样本文件：{samples_path}")
 
     df = pd.read_csv(samples_path)
+    total_samples = len(df)
+    if max_samples > 0 and len(df) > max_samples:
+        rng = np.random.default_rng(seed)
+        frac = max_samples / float(len(df))
+        picked_idx: list[np.ndarray] = []
+        for _, grp in df.groupby(["spatial_fold", "label"], sort=True):
+            n_take = max(1, int(round(len(grp) * frac)))
+            n_take = min(len(grp), n_take)
+            picked_idx.append(rng.choice(grp.index.to_numpy(), size=n_take, replace=False))
+        df = df.loc[np.sort(np.concatenate(picked_idx))].reset_index(drop=True)
+
     feature_columns = list(sample_meta.get("feature_columns") or [])
     categorical = tuple(sample_meta.get("categorical_features") or ("land_use", "lithology"))
     available_ids = {m["model_id"] for m in list_models("tabular_classification") if m["available"]}
@@ -1980,10 +1992,16 @@ def run_multi_model_comparison(
                 method=oversampling_method,
                 seed=seed + f,
             )
+            if mid == "random_forest":
+                m_params: dict[str, Any] = {"n_estimators": 150, "min_samples_leaf": 2}
+            elif mid == "mlp" and len(X_tr) >= 1000:
+                m_params = {"early_stopping": True, "max_iter": 150, "n_iter_no_change": 10}
+            else:
+                m_params = {}
             est = create_estimator(
                 mid,
                 seed=seed + f,
-                parameters={"n_estimators": 200} if mid == "random_forest" else {},
+                parameters=m_params,
                 categorical_features=categorical,
             )
             est.fit(X_tr, y_tr)
@@ -2044,6 +2062,8 @@ def run_multi_model_comparison(
     result = {
         "status": "success",
         "oversampling_method": oversampling_method,
+        "total_sample_count": total_samples,
+        "comparison_sample_count": len(df),
         "models": model_rows,
         "delong_tests": delong_rows,
         "roc_figure_path": str(roc_fig),
