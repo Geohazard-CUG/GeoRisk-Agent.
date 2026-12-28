@@ -289,9 +289,9 @@ def _load_or_compute_analytics(
     if analytics_path.is_file():
         loaded = _read_json(analytics_path)
         if loaded.get("status") == "success":
-            # Ensure thematic map exists too
             tmap = (loaded.get("thematic_map") or {}).get("figure_path")
-            if tmap and Path(tmap).is_file():
+            smap = (loaded.get("study_area_map") or {}).get("figure_path")
+            if tmap and Path(tmap).is_file() and (not (data_dir and (data_dir / "elevation.tif").is_file()) or (smap and Path(smap).is_file())):
                 return loaded
     samples_csv = output_root / "samples" / "model_samples.csv"
     model_art = output_root / "model" / "model_artifact.joblib"
@@ -2116,21 +2116,10 @@ def generate_docx_report(
         encoding="utf-8",
     )
 
-    template_exists = REPORT_TEMPLATE_PATH.is_file()
     doc = _open_report_template()
-    _configure_document(
-        doc,
-        preserve_template_styles=template_exists,
-    )
-    _add_cover(doc, payload)
-    _add_summary(doc, payload)
-    _add_project_section(doc, payload)
-    _add_data_section(doc, payload)
-    _add_model_section(doc, payload)
-    _add_susceptibility_section(doc, payload)
-    _add_risk_standard_section(doc, payload)
-    _add_conclusion_section(doc, payload)
-    _add_appendix_section(doc, payload)
+    from .report_template_renderer import render_academic_report
+
+    render_academic_report(doc, payload)
 
     output_path = reports_dir / REPORT_FILENAME
     doc.save(output_path)

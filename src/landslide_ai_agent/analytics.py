@@ -1262,8 +1262,171 @@ def compute_delong_matrix(
 
 
 # ---------------------------------------------------------------------------
-# 6. High-Resolution Susceptibility Thematic Map (Figure 7 / 9)
+# 6. Study Area Overview Map (Fig. 1) & High-Res Susceptibility Thematic Map
 # ---------------------------------------------------------------------------
+
+def plot_study_area_overview_map(
+    output_root: str | Path,
+    *,
+    data_dir: str | Path | None = None,
+    output_figure: str | Path | None = None,
+) -> dict[str, Any]:
+    """Render Fig. 1: Study Area DEM Topography + Landslide Inventory Distribution."""
+    import rasterio
+    from matplotlib.colors import LightSource
+    from matplotlib.lines import Line2D
+
+    output_root = Path(output_root)
+    manifest = _read_json(output_root / "workflow_manifest.json")
+    cfg = manifest.get("config") or {}
+    resolved_data_dir = Path(data_dir) if data_dir is not None else (
+        Path(cfg["data_dir"]) if cfg.get("data_dir") else None
+    )
+    elev_tif = (resolved_data_dir / "elevation.tif") if resolved_data_dir else None
+    label_tif = (resolved_data_dir / LABEL_FILE) if resolved_data_dir else None
+    if elev_tif is None or not elev_tif.is_file():
+        return {"status": "skipped", "reason": "missing elevation.tif"}
+
+    _configure_rasterio_proj()
+    _set_plot_style()
+
+    with rasterio.open(elev_tif) as src:
+        dem = src.read(1).astype(np.float64)
+        if src.nodata is not None:
+            dem[dem == src.nodata] = np.nan
+        bounds = src.bounds
+        crs = src.crs
+        tf = src.transform
+        height, width = dem.shape
+        is_geographic = bool(crs and crs.is_geographic)
+
+    extent = [bounds.left, bounds.right, bounds.bottom, bounds.top]
+    finite = dem[np.isfinite(dem)]
+    if finite.size == 0:
+        return {"status": "skipped", "reason": "empty elevation raster"}
+    med = float(np.nanmedian(dem))
+    dem_filled = np.where(np.isfinite(dem), dem, med)
+    ls = LightSource(azdeg=315, altdeg=45)
+    hillshade = ls.hillshade(dem_filled, vert_exag=1.6)
+
+    ls_xs, ls_ys = np.array([]), np.array([])
+    if label_tif is not None and label_tif.is_file():
+        try:
+            with rasterio.open(label_tif) as lsrc:
+                if lsrc.shape == (height, width):
+                    lab = lsrc.read(1)
+                    rows, cols = np.nonzero(lab == 1)
+                    if rows.size > 0:
+                        if rows.size > 1000:
+                            rng = np.random.default_rng(42)
+                            pick = rng.choice(rows.size, size=1000, replace=False)
+                            rows, cols = rows[pick], cols[pick]
+                        xs, ys = rasterio.transform.xy(tf, rows, cols, offset="center")
+                        ls_xs, ls_ys = np.asarray(xs), np.asarray(ys)
+        except Exception:
+            pass
+
+    aspect_ratio = (bounds.right - bounds.left) / max(1e-9, bounds.top - bounds.bottom)
+    fig_w = 8.4
+    fig_h = max(5.4, min(7.8, fig_w / max(0.8, min(1.8, aspect_ratio)) + 0.8))
+    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
+    ax.set_facecolor("#f8fafc")
+
+    ax.imshow(hillshade, cmap="gray", extent=extent, origin="upper", alpha=0.42, zorder=1)
+    im = ax.imshow(
+        np.ma.masked_invalid(dem),
+        cmap="terrain",
+        extent=extent,
+        origin="upper",
+        alpha=0.78,
+        zorder=2,
+    )
+    cbar = fig.colorbar(im, ax=ax, fraction=0.036, pad=0.025)
+    cbar.set_label("高程 Elevation (m)", fontsize=9.5)
+    cbar.ax.tick_params(labelsize=8.5)
+
+    if ls_xs.size > 0:
+        ax.scatter(
+            ls_xs,
+            ls_ys,
+            s=11,
+            c="#dc2626",
+            marker="o",
+            alpha=0.82,
+            edgecolors="white",
+            linewidths=0.35,
+            zorder=4,
+        )
+        ax.legend(
+            handles=[
+                Line2D([0], [0], marker="o", color="w", markerfacecolor="#dc2626", markeredgecolor="white", markersize=6.5, label="历史滑坡编录点/像元")
+            ],
+            loc="upper left",
+            frameon=True,
+            facecolor="white",
+            edgecolor="#cbd5e1",
+            fontsize=8.8,
+        )
+
+    ax.set_title("研究区高程地貌与历史滑坡空间分布概况", fontsize=12.5, pad=10)
+    ax.set_xlabel("经度 (°E)" if is_geographic else "东坐标 X (m)", fontsize=9.5)
+    ax.set_ylabel("纬度 (°N)" if is_geographic else "北坐标 Y (m)", fontsize=9.5)
+    ax.tick_params(labelsize=8.5)
+    ax.grid(True, linestyle=":", linewidth=0.6, color="#64748b", alpha=0.45, zorder=3)
+
+    # North arrow
+    ax.annotate(
+        "N",
+        xy=(0.945, 0.94),
+        xytext=(0.945, 0.84),
+        xycoords="axes fraction",
+        textcoords="axes fraction",
+        ha="center",
+        va="center",
+        fontsize=11,
+        fontweight="bold",
+        color="#0f172a",
+        arrowprops=dict(arrowstyle="-|>", color="#0f172a", lw=1.6, mutation_scale=14),
+        bbox=dict(boxstyle="round,pad=0.22", fc="white", ec="#cbd5e1", alpha=0.88),
+        zorder=6,
+    )
+
+    # Scale bar
+    span_x = bounds.right - bounds.left
+    if is_geographic:
+        mid_lat = 0.5 * (bounds.bottom + bounds.top)
+        span_m = span_x * 111_320.0 * max(0.2, math.cos(math.radians(mid_lat)))
+    else:
+        span_m = span_x
+    nice_steps = [100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000]
+    bar_m = min(nice_steps, key=lambda s: abs(s - span_m * 0.22))
+    bar_frac = max(0.06, min(0.35, bar_m / max(1.0, span_m)))
+    bar_label = f"{bar_m // 1000} km" if bar_m >= 1000 else f"{bar_m} m"
+    bx0, by0 = 0.04, 0.055
+    ax.add_patch(
+        plt.Rectangle(
+            (bx0 - 0.012, by0 - 0.025),
+            bar_frac + 0.024,
+            0.075,
+            transform=ax.transAxes,
+            fc="white",
+            ec="#cbd5e1",
+            alpha=0.88,
+            zorder=5,
+        )
+    )
+    ax.plot([bx0, bx0 + bar_frac], [by0, by0], transform=ax.transAxes, color="#0f172a", lw=2.8, solid_capstyle="butt", zorder=6)
+    ax.plot([bx0, bx0], [by0 - 0.008, by0 + 0.01], transform=ax.transAxes, color="#0f172a", lw=1.3, zorder=6)
+    ax.plot([bx0 + bar_frac, bx0 + bar_frac], [by0 - 0.008, by0 + 0.01], transform=ax.transAxes, color="#0f172a", lw=1.3, zorder=6)
+    ax.text(bx0 + bar_frac / 2.0, by0 + 0.015, bar_label, transform=ax.transAxes, ha="center", va="bottom", fontsize=8.5, fontweight="bold", color="#0f172a", zorder=6)
+
+    figures_dir = output_root / "figures"
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    fig_path = Path(output_figure) if output_figure else (figures_dir / "00_study_area_overview.png")
+    fig.savefig(fig_path, dpi=220, bbox_inches="tight")
+    plt.close(fig)
+    return {"status": "success", "figure_path": str(fig_path)}
+
 
 def plot_susceptibility_thematic_map(
     output_root: str | Path,
@@ -1691,6 +1854,10 @@ def generate_enhanced_analytics(
         max_samples=shap_max_samples,
     )
     summary["susceptibility_raster_fr"] = compute_susceptibility_raster_fr(
+        output_root,
+        data_dir=data_dir,
+    )
+    summary["study_area_map"] = plot_study_area_overview_map(
         output_root,
         data_dir=data_dir,
     )
