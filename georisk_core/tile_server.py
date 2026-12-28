@@ -49,8 +49,16 @@ class KBUploadPayload(BaseModel):
 class CreateProjectPayload(BaseModel):
     name: str
     project_id: str | None = None
+    slug: str | None = None
     region: str = ""
     description: str = ""
+
+
+class UpdateProjectPayload(BaseModel):
+    name: str | None = None
+    slug: str | None = None
+    region: str | None = None
+    description: str | None = None
 
 
 class ActiveProjectPayload(BaseModel):
@@ -143,15 +151,18 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     _kb_last_sync: dict[str, float] = {}
 
     def _require_project(request: Request, project_id: str, min_role: str = "viewer") -> tuple[str, str, str]:
-        """Enforce two-tier RBAC on project endpoints. Returns (username, system_role, effective_project_role)."""
+        """Enforce two-tier RBAC on project endpoints (accepts project_id or slug)."""
         uname, srole = _actor_identity(request)
         try:
-            eff = store.check_project_permission(project_id, uname, srole, min_role=min_role)
+            canonical_pid = store.resolve_project_id(project_id)
+            eff = store.check_project_permission(canonical_pid, uname, srole, min_role=min_role)
             return uname, srole, eff
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     def _require_kb_access(request: Request, kb_id: str, *, write: bool = False) -> tuple[str, str]:
         """Enforce public-vs-project KB isolation."""
@@ -225,9 +236,18 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             meta = store.create_project(
                 name=body.name,
                 project_id=body.project_id,
+                slug=body.slug,
                 region=body.region,
                 description=body.description,
                 created_by=uname,
+            )
+            store.record_audit(
+                actor=uname,
+                system_role=srole,
+                action="project.create",
+                project_id=meta["project_id"],
+                target=meta.get("slug") or meta["project_id"],
+                detail={"name": meta["name"], "slug": meta.get("slug")},
             )
             meta["my_role"] = "owner"
             meta["member_count"] = 1
@@ -237,11 +257,38 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @app.patch("/api/projects/{project_id}")
+    def update_project(project_id: str, body: UpdateProjectPayload, request: Request) -> dict[str, Any]:
+        uname, srole, _ = _require_project(request, project_id, min_role="owner")
+        try:
+            canonical = store.resolve_project_id(project_id)
+            meta = store.update_project(
+                canonical,
+                name=body.name,
+                slug=body.slug,
+                region=body.region,
+                description=body.description,
+            )
+            store.record_audit(
+                actor=uname,
+                system_role=srole,
+                action="project.update",
+                project_id=canonical,
+                target=meta.get("slug") or canonical,
+                detail={"name": meta.get("name"), "slug": meta.get("slug")},
+            )
+            return {"ok": True, "project": meta}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.post("/api/projects/active")
     def set_active_project(body: ActiveProjectPayload, request: Request) -> dict[str, Any]:
         uname, srole = _actor_identity(request)
         try:
-            pid = store.set_user_last_project(uname, body.project_id, srole)
+            canonical = store.resolve_project_id(body.project_id)
+            pid = store.set_user_last_project(uname, canonical, srole)
             return {"ok": True, "active_project": pid}
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -250,22 +297,45 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
 
     @app.delete("/api/projects/{project_id}")
     def delete_project(project_id: str, request: Request) -> dict[str, Any]:
-        _require_project(request, project_id, min_role="owner")
+        uname, srole, _ = _require_project(request, project_id, min_role="owner")
         try:
-            return store.delete_project(project_id)
+            canonical = store.resolve_project_id(project_id)
+            res = store.delete_project(canonical)
+            store.record_audit(
+                actor=uname,
+                system_role=srole,
+                action="project.delete",
+                project_id=canonical,
+                target=canonical,
+            )
+            return res
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @app.get("/api/projects/{project_id}/audit-logs")
+    def get_project_audit_logs(project_id: str, request: Request, limit: int = Query(default=80, ge=1, le=300)) -> dict[str, Any]:
+        _require_project(request, project_id, min_role="owner")
+        canonical = store.resolve_project_id(project_id)
+        return {"project_id": canonical, "logs": store.list_audit_logs(project_id=canonical, limit=limit)}
+
+    @app.get("/api/audit-logs")
+    def get_global_audit_logs(request: Request, limit: int = Query(default=100, ge=1, le=300)) -> dict[str, Any]:
+        _, srole = _actor_identity(request)
+        if srole != "sys_admin":
+            raise HTTPException(status_code=403, detail="全局审计日志仅系统管理员可查看")
+        return {"logs": store.list_audit_logs(project_id=None, limit=limit)}
+
     @app.get("/api/projects/{project_id}/members")
     def list_project_members(project_id: str, request: Request) -> dict[str, Any]:
         uname, srole, eff = _require_project(request, project_id, min_role="viewer")
+        canonical = store.resolve_project_id(project_id)
         return {
-            "project_id": project_id,
+            "project_id": canonical,
             "my_role": eff,
             "can_manage": srole == "sys_admin" or eff == "owner",
-            "members": store.list_project_members(project_id),
+            "members": store.list_project_members(canonical),
         }
 
     @app.post("/api/projects/{project_id}/members")
@@ -274,15 +344,24 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         body: ProjectMemberPayload,
         request: Request,
     ) -> dict[str, Any]:
-        uname, _, _ = _require_project(request, project_id, min_role="owner")
+        uname, srole, _ = _require_project(request, project_id, min_role="owner")
         try:
+            canonical = store.resolve_project_id(project_id)
             rec = store.upsert_project_member(
-                project_id,
+                canonical,
                 username=body.username,
                 role=body.role,
                 added_by=uname,
             )
-            return {"ok": True, "member": rec, "members": store.list_project_members(project_id)}
+            store.record_audit(
+                actor=uname,
+                system_role=srole,
+                action="member.upsert",
+                project_id=canonical,
+                target=rec["username"],
+                detail={"role": rec["role"]},
+            )
+            return {"ok": True, "member": rec, "members": store.list_project_members(canonical)}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
@@ -294,14 +373,22 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         username: str,
         request: Request,
     ) -> dict[str, Any]:
-        _, srole, _ = _require_project(request, project_id, min_role="owner")
+        uname, srole, _ = _require_project(request, project_id, min_role="owner")
         try:
+            canonical = store.resolve_project_id(project_id)
             res = store.remove_project_member(
-                project_id,
+                canonical,
                 username,
                 allow_remove_last_owner=(srole == "sys_admin"),
             )
-            return {**res, "members": store.list_project_members(project_id)}
+            store.record_audit(
+                actor=uname,
+                system_role=srole,
+                action="member.remove",
+                project_id=canonical,
+                target=username,
+            )
+            return {**res, "members": store.list_project_members(canonical)}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except FileNotFoundError as exc:
@@ -330,18 +417,27 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         layer_id: str = Query(...),
         filename: str = Query(default=""),
     ) -> dict[str, Any]:
-        _require_project(request, project_id, min_role="editor")
+        uname, srole, _ = _require_project(request, project_id, min_role="editor")
         raw_bytes = await request.body()
         try:
+            canonical = store.resolve_project_id(project_id)
             res = store.save_uploaded_layer(
-                project_id,
+                canonical,
                 category=category,
                 layer_id=layer_id,
                 raw_bytes=raw_bytes,
                 filename=filename,
             )
+            store.record_audit(
+                actor=uname,
+                system_role=srole,
+                action="layer.upload",
+                project_id=canonical,
+                target=f"{category}:{layer_id}",
+                detail={"filename": filename},
+            )
             store.push_map_event(
-                project_id,
+                canonical,
                 event_type="layer_uploaded",
                 message=f"已导入{('栅格' if category == 'raster' else '矢量')}图层 {layer_id}",
             )
@@ -358,19 +454,28 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         filename: str = Query(default="bundle.zip"),
         auto_align: bool = Query(default=True),
     ) -> dict[str, Any]:
-        _require_project(request, project_id, min_role="editor")
+        uname, srole, _ = _require_project(request, project_id, min_role="editor")
         raw_bytes = await request.body()
         try:
+            canonical = store.resolve_project_id(project_id)
             res = store.import_zip_bundle(
-                project_id,
+                canonical,
                 raw_bytes=raw_bytes,
                 filename=filename,
                 auto_align=auto_align,
             )
             n_r = len(res.get("imported_rasters") or [])
             n_v = len(res.get("imported_vectors") or [])
+            store.record_audit(
+                actor=uname,
+                system_role=srole,
+                action="layer.zip_import",
+                project_id=canonical,
+                target=filename,
+                detail={"rasters": n_r, "vectors": n_v, "auto_align": auto_align},
+            )
             store.push_map_event(
-                project_id,
+                canonical,
                 event_type="layer_uploaded",
                 message=f"ZIP 批量导入完成：栅格 {n_r} 个、矢量 {n_v} 个",
             )
@@ -382,9 +487,18 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
 
     @app.delete("/api/projects/{project_id}/layers/{category}/{layer_id}")
     def delete_project_layer(project_id: str, category: str, layer_id: str, request: Request) -> dict[str, Any]:
-        _require_project(request, project_id, min_role="editor")
+        uname, srole, _ = _require_project(request, project_id, min_role="editor")
         try:
-            return store.delete_layer(project_id, category, layer_id)
+            canonical = store.resolve_project_id(project_id)
+            res = store.delete_layer(canonical, category, layer_id)
+            store.record_audit(
+                actor=uname,
+                system_role=srole,
+                action="layer.delete",
+                project_id=canonical,
+                target=f"{category}:{layer_id}",
+            )
+            return res
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
@@ -690,7 +804,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     @app.post("/api/kb/upload")
     def kb_upload(body: KBUploadPayload, request: Request) -> dict[str, Any]:
         import base64
-        _require_kb_access(request, body.kb_id, write=True)
+        uname, srole = _require_kb_access(request, body.kb_id, write=True)
         clean_name = Path(body.filename).name.strip()
         if not clean_name or clean_name in {".", ".."} or "/" in clean_name or "\\" in clean_name:
             raise HTTPException(status_code=400, detail="文件名非法")
@@ -712,6 +826,13 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         _kb_last_sync[body.kb_id] = time.monotonic()
         rel = dest_file.relative_to(root).as_posix()
         meta = kb.store.get_document_meta(body.kb_id, rel)
+        store.record_audit(
+            actor=uname,
+            system_role=srole,
+            action="kb.upload",
+            project_id=parse_project_kb_id(body.kb_id),
+            target=f"{body.kb_id}/{clean_name}",
+        )
         return {"ok": True, "document": meta, "sync": sync_res.get(body.kb_id, {})}
 
     @app.delete("/api/kb/documents/{doc_id}")
@@ -719,7 +840,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         meta = kb.store.get_document_by_id(doc_id)
         if not meta:
             raise HTTPException(status_code=404, detail="文档不存在")
-        _require_kb_access(request, meta["kb_id"], write=True)
+        uname, srole = _require_kb_access(request, meta["kb_id"], write=True)
         root = kb._lib_root(meta["kb_id"])
         target = (root / meta["rel_path"]).resolve()
         if not str(target).startswith(str(root)):
@@ -728,6 +849,13 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             target.unlink()
         kb.store.delete_document_by_id(doc_id)
         kb.sync(meta["kb_id"])
+        store.record_audit(
+            actor=uname,
+            system_role=srole,
+            action="kb.delete",
+            project_id=parse_project_kb_id(meta["kb_id"]),
+            target=f"{meta['kb_id']}/{meta['filename']}",
+        )
         return {"ok": True, "deleted_doc_id": doc_id, "filename": meta["filename"]}
 
     @app.post("/api/kb/sync")

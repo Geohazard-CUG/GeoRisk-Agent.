@@ -174,3 +174,55 @@ def test_public_plus_project_kb_isolation(tmp_path: Path) -> None:
     assert r_alice_docs.status_code == 200
     alice_fnames = {d["filename"] for d in r_alice_docs.json()["documents"]}
     assert {"std.md", "alpha_secret.md"}.issubset(alice_fnames)
+
+
+def test_slug_routing_rename_and_audit_logs_rbac(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+
+    r_create = client.post(
+        "/api/projects",
+        headers=_hdr("alice", "member"),
+        json={"name": "秭归县滑坡项目", "region": "湖北宜昌"},
+    )
+    assert r_create.status_code == 200
+    proj = r_create.json()["project"]
+    pid = proj["project_id"]
+    assert proj["slug"].startswith("zigui")
+
+    # Access project transparently via slug OR canonical project_id
+    r_inv_slug = client.get(f"/api/projects/{proj['slug']}/inventory", headers=_hdr("alice", "member"))
+    assert r_inv_slug.status_code == 200
+
+    # Owner updates slug cleanly without breaking immutable project_id
+    r_patch = client.patch(
+        f"/api/projects/{pid}",
+        headers=_hdr("alice", "member"),
+        json={"slug": "zigui-2026", "name": "秭归县滑坡评估"},
+    )
+    assert r_patch.status_code == 200
+    assert r_patch.json()["project"]["slug"] == "zigui-2026"
+    assert client.get("/api/projects/zigui-2026/inventory", headers=_hdr("alice", "member")).status_code == 200
+
+    # Add Bob as editor -> Bob cannot view project audit logs (403) or rename slug (403)
+    assert client.post(
+        f"/api/projects/{pid}/members",
+        headers=_hdr("alice", "member"),
+        json={"username": "bob", "role": "editor"},
+    ).status_code == 200
+    assert client.get(f"/api/projects/{pid}/audit-logs", headers=_hdr("bob", "member")).status_code == 403
+    assert client.patch(
+        f"/api/projects/{pid}",
+        headers=_hdr("bob", "member"),
+        json={"slug": "hijacked"},
+    ).status_code == 403
+
+    # Owner sees project audit logs with create, update, member.upsert recorded
+    r_aud = client.get(f"/api/projects/{pid}/audit-logs", headers=_hdr("alice", "member"))
+    assert r_aud.status_code == 200
+    actions = {row["action"] for row in r_aud.json()["logs"]}
+    assert {"project.create", "project.update", "member.upsert"}.issubset(actions)
+
+    # Global audit logs are sys_admin-only
+    assert client.get("/api/audit-logs", headers=_hdr("alice", "member")).status_code == 403
+    assert client.get("/api/audit-logs", headers=_hdr("admin", "sys_admin")).status_code == 200
+

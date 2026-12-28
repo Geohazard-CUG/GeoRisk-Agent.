@@ -39,6 +39,37 @@ VECTOR_LAYER_SPECS: list[dict[str, str]] = [
 ]
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{1,62}$")
+_SAFE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
+
+_CN_SLUG_HINTS: dict[str, str] = {
+    "秭归": "zigui",
+    "巴东": "badong",
+    "奉节": "fengjie",
+    "水布垭": "shuibuya",
+    "巫山": "wushan",
+    "兴山": "xingshan",
+    "恩施": "enshi",
+    "黄冈": "huanggang",
+    "宜昌": "yichang",
+    "三峡": "sanxia",
+    "滑坡": "landslide",
+    "崩塌": "rockfall",
+}
+
+
+def _generate_base_slug(name: str, project_id: str) -> str:
+    lower_name = (name or "").strip().lower()
+    ascii_part = re.sub(r"[^a-z0-9]+", "-", lower_name).strip("-")
+    if len(ascii_part) >= 2:
+        return ascii_part[:42]
+    matched: list[str] = []
+    for cn, en in _CN_SLUG_HINTS.items():
+        if cn in (name or "") and en not in matched:
+            matched.append(en)
+    if matched:
+        return "-".join(matched)[:42]
+    fallback = re.sub(r"[^a-z0-9]+", "-", project_id.lower()).strip("-")
+    return (fallback or "project")[:42]
 
 
 def _geojson_bbox(obj: dict[str, Any]) -> list[float] | None:
@@ -101,16 +132,37 @@ class ProjectStore:
                     meta = {"project_id": d.name, "name": d.name}
                 meta.setdefault("project_id", d.name)
                 meta.setdefault("name", d.name)
+                slug_val = str(meta.get("slug") or "").strip().lower()
+                if not slug_val or not _SAFE_SLUG_RE.match(slug_val):
+                    base_slug = _generate_base_slug(str(meta.get("name") or ""), d.name)
+                    slug_val = base_slug
+                    suffix = 2
+                    while True:
+                        hit = conn.execute(
+                            "SELECT project_id FROM projects WHERE slug = %s AND project_id <> %s",
+                            (slug_val, d.name),
+                        ).fetchone()
+                        if not hit:
+                            break
+                        slug_val = f"{base_slug}-{suffix}"
+                        suffix += 1
+                    meta["slug"] = slug_val
+                    try:
+                        (d / "project.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+                    except Exception:
+                        pass
                 conn.execute(
                     """
                     INSERT INTO projects
-                        (project_id, name, region, description, crs, bounds, center,
+                        (project_id, slug, name, region, description, crs, bounds, center,
                          created_by, created_at, synthetic, meta, is_active)
-                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s::jsonb, %s)
-                    ON CONFLICT (project_id) DO NOTHING
+                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s::jsonb, %s)
+                    ON CONFLICT (project_id) DO UPDATE SET
+                        slug = COALESCE(NULLIF(projects.slug, ''), EXCLUDED.slug)
                     """,
                     (
                         d.name,
+                        slug_val,
                         str(meta.get("name") or d.name),
                         str(meta.get("region") or ""),
                         str(meta.get("description") or ""),
@@ -121,7 +173,7 @@ class ProjectStore:
                         str(meta.get("created_at") or datetime.now(timezone.utc).isoformat()),
                         bool(meta.get("synthetic", False)),
                         json.dumps(meta, ensure_ascii=False),
-                        d.name == (active_disk or self.settings.default_project),
+                        False,
                     ),
                 )
                 self.db.sync_project_geom(conn, d.name, meta.get("bounds"))
@@ -432,11 +484,192 @@ class ProjectStore:
             raise FileNotFoundError(f"项目不存在：{project_id}")
         return pdir.name
 
+    def _ensure_unique_slug(self, desired: str, exclude_project_id: str | None = None) -> str:
+        clean = re.sub(r"[^a-z0-9-]+", "-", (desired or "").strip().lower()).strip("-")[:48]
+        if not clean or not _SAFE_SLUG_RE.match(clean):
+            raise ValueError("项目 slug 仅允许小写字母、数字和连字符（2~48 字符，须以字母或数字开头）")
+        existing = self.list_projects()
+        taken = {
+            str(p.get("slug") or "").strip().lower()
+            for p in existing
+            if p.get("project_id") != exclude_project_id and p.get("slug")
+        }
+        cand = clean
+        idx = 2
+        while cand in taken:
+            cand = f"{clean[:42]}-{idx}"
+            idx += 1
+        return cand
+
+    def resolve_project_id(self, ref: str | None) -> str:
+        """Resolve either a project_id or a human-readable project slug to canonical project_id."""
+        raw = (ref or "").strip()
+        if not raw:
+            pid = self.get_active_project()
+            if not pid:
+                raise FileNotFoundError("当前没有可用项目")
+            return pid
+        if "/" in raw or "\\" in raw or ".." in raw:
+            raise ValueError(f"非法项目标识：{raw}")
+        direct = (self.settings.projects_root / raw).resolve()
+        if direct.is_dir():
+            return direct.name
+        slug_q = raw.lower()
+        if self.db is not None:
+            with self.db.connection() as conn:
+                row = conn.execute(
+                    "SELECT project_id FROM projects WHERE LOWER(slug) = %s LIMIT 1",
+                    (slug_q,),
+                ).fetchone()
+            if row and (self.settings.projects_root / str(row["project_id"])).is_dir():
+                return str(row["project_id"])
+        for p in self.list_projects():
+            if str(p.get("slug") or "").strip().lower() == slug_q:
+                return str(p["project_id"])
+        raise FileNotFoundError(f"项目不存在：{raw}")
+
+    def update_project(
+        self,
+        project_id: str,
+        *,
+        name: str | None = None,
+        slug: str | None = None,
+        region: str | None = None,
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        pid = self.resolve_project_id(project_id)
+        pdir = self.project_dir(pid)
+        meta = self.get_project_meta(pid)
+        if name is not None:
+            clean_name = name.strip()
+            if not clean_name:
+                raise ValueError("项目名称不能为空")
+            meta["name"] = clean_name
+        if slug is not None:
+            clean_slug = slug.strip().lower()
+            if not _SAFE_SLUG_RE.match(clean_slug):
+                raise ValueError("项目 slug 仅允许小写字母、数字和连字符（2~48 字符，须以字母或数字开头）")
+            existing = self.list_projects()
+            if any(str(p.get("slug") or "").lower() == clean_slug and p.get("project_id") != pid for p in existing):
+                raise ValueError(f"slug 已被其他项目占用：{clean_slug}")
+            meta["slug"] = clean_slug
+        if region is not None:
+            meta["region"] = region.strip()
+        if description is not None:
+            meta["description"] = description.strip()
+        self._write_project_meta(pdir, meta)
+        return meta
+
+    def record_audit(
+        self,
+        *,
+        actor: str,
+        system_role: str = "member",
+        action: str,
+        project_id: str | None = None,
+        target: str = "",
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        payload = detail or {}
+        if self.db is not None:
+            try:
+                with self.db.connection() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO audit_logs (ts, actor, system_role, project_id, action, target, detail)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)
+                        """,
+                        (
+                            now_iso,
+                            (actor or "system").strip(),
+                            self.normalize_system_role(system_role),
+                            project_id,
+                            action,
+                            target,
+                            json.dumps(payload, ensure_ascii=False),
+                        ),
+                    )
+                return
+            except Exception:
+                pass
+        try:
+            log_file = self.settings.data_root / "audit_logs.jsonl"
+            rec = {
+                "ts": now_iso,
+                "actor": (actor or "system").strip(),
+                "system_role": self.normalize_system_role(system_role),
+                "project_id": project_id,
+                "action": action,
+                "target": target,
+                "detail": payload,
+            }
+            with log_file.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+
+    def list_audit_logs(
+        self,
+        *,
+        project_id: str | None = None,
+        limit: int = 80,
+    ) -> list[dict[str, Any]]:
+        lim = max(1, min(500, int(limit)))
+        if self.db is not None:
+            with self.db.connection() as conn:
+                if project_id:
+                    rows = conn.execute(
+                        """
+                        SELECT id, ts, actor, system_role, project_id, action, target, detail
+                        FROM audit_logs
+                        WHERE project_id = %s
+                        ORDER BY id DESC
+                        LIMIT %s
+                        """,
+                        (project_id, lim),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        """
+                        SELECT id, ts, actor, system_role, project_id, action, target, detail
+                        FROM audit_logs
+                        ORDER BY id DESC
+                        LIMIT %s
+                        """,
+                        (lim,),
+                    ).fetchall()
+            return [dict(r) for r in rows]
+        log_file = self.settings.data_root / "audit_logs.jsonl"
+        if not log_file.is_file():
+            return []
+        items: list[dict[str, Any]] = []
+        for idx, line in enumerate(log_file.read_text(encoding="utf-8").splitlines(), start=1):
+            if not line.strip():
+                continue
+            try:
+                obj = json.loads(line)
+                if project_id and obj.get("project_id") != project_id:
+                    continue
+                obj.setdefault("id", idx)
+                items.append(obj)
+            except Exception:
+                continue
+        items.reverse()
+        return items[:lim]
+
     def project_dir(self, project_id: str | None = None) -> Path:
         pid = (project_id or self.get_active_project()).strip()
         if not pid or "/" in pid or "\\" in pid or ".." in pid:
             raise ValueError(f"非法项目 ID：{pid}")
-        return (self.settings.projects_root / pid).resolve()
+        direct = (self.settings.projects_root / pid).resolve()
+        if direct.is_dir():
+            return direct
+        try:
+            resolved = self.resolve_project_id(pid)
+            return (self.settings.projects_root / resolved).resolve()
+        except FileNotFoundError:
+            return direct
 
     def list_projects(self) -> list[dict[str, Any]]:
         if self.db is not None:
@@ -452,6 +685,7 @@ class ProjectStore:
                 meta = dict(r.get("meta") or {})
                 meta.update({
                     "project_id": pid,
+                    "slug": str(r.get("slug") or meta.get("slug") or _generate_base_slug(str(r["name"]), pid)),
                     "name": r["name"],
                     "region": r["region"],
                     "description": r["description"],
@@ -481,6 +715,7 @@ class ProjectStore:
             else:
                 meta = {"project_id": d.name, "name": d.name}
             meta.setdefault("project_id", d.name)
+            meta.setdefault("slug", _generate_base_slug(str(meta.get("name") or ""), d.name))
             r_cnt = len(list((d / "rasters").glob("*.tif"))) if (d / "rasters").is_dir() else 0
             v_cnt = len(list((d / "vectors").glob("*.geojson"))) if (d / "vectors").is_dir() else 0
             meta["raster_count"] = r_cnt
@@ -499,6 +734,7 @@ class ProjectStore:
                 meta = dict(r.get("meta") or {})
                 meta.update({
                     "project_id": str(r["project_id"]),
+                    "slug": str(r.get("slug") or meta.get("slug") or _generate_base_slug(str(r["name"]), str(r["project_id"]))),
                     "name": r["name"],
                     "region": r["region"],
                     "description": r["description"],
@@ -522,14 +758,16 @@ class ProjectStore:
         tmp.replace(meta_file)
         if self.db is not None:
             pid = str(meta.get("project_id") or pdir.name)
+            slug_val = str(meta.get("slug") or _generate_base_slug(str(meta.get("name") or ""), pid)).strip().lower()
             with self.db.connection() as conn:
                 conn.execute(
                     """
                     INSERT INTO projects
-                        (project_id, name, region, description, crs, bounds, center,
+                        (project_id, slug, name, region, description, crs, bounds, center,
                          created_by, created_at, synthetic, meta)
-                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s::jsonb)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s::jsonb)
                     ON CONFLICT (project_id) DO UPDATE SET
+                        slug = EXCLUDED.slug,
                         name = EXCLUDED.name,
                         region = EXCLUDED.region,
                         description = EXCLUDED.description,
@@ -540,6 +778,7 @@ class ProjectStore:
                     """,
                     (
                         pid,
+                        slug_val,
                         str(meta.get("name") or pid),
                         str(meta.get("region") or ""),
                         str(meta.get("description") or ""),
@@ -560,6 +799,7 @@ class ProjectStore:
         *,
         name: str,
         project_id: str | None = None,
+        slug: str | None = None,
         region: str = "",
         description: str = "",
         created_by: str = "admin",
@@ -577,12 +817,14 @@ class ProjectStore:
         pdir = (self.settings.projects_root / pid).resolve()
         if pdir.exists():
             raise ValueError(f"项目 ID 已存在：{pid}")
+        resolved_slug = self._ensure_unique_slug(slug or _generate_base_slug(clean_name, pid))
         (pdir / "rasters").mkdir(parents=True, exist_ok=True)
         (pdir / "vectors").mkdir(parents=True, exist_ok=True)
         (pdir / "outputs").mkdir(parents=True, exist_ok=True)
         (pdir / "kb").mkdir(parents=True, exist_ok=True)
         meta = {
             "project_id": pid,
+            "slug": resolved_slug,
             "name": clean_name,
             "region": region.strip(),
             "description": description.strip(),

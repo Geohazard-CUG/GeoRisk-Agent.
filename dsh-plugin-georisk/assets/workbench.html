@@ -2215,7 +2215,8 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     </div>
     <div class="modal-tabs">
       <button type="button" class="tp active" data-pmtab="data">当前项目数据导入</button>
-      <button type="button" class="tp" data-pmtab="members">成员与权限</button>
+      <button type="button" class="tp" data-pmtab="members">成员与设置</button>
+      <button type="button" class="tp" data-pmtab="audit">审计日志</button>
       <button type="button" class="tp" data-pmtab="list">我的项目 / 新建</button>
     </div>
     <div class="modal-body">
@@ -2255,6 +2256,16 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       </div>
 
       <div id="pmTabMembers" class="hidden">
+        <div id="pmSlugCard" style="padding:12px 14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:12px">
+          <div style="font-size:12.5px;font-weight:700;margin-bottom:6px">项目基本信息与路径路由（<code>/p/{slug}/...</code>）</div>
+          <div style="display:grid;grid-template-columns:1.2fr 1fr 1fr auto;gap:8px;align-items:center">
+            <input id="editProjName" class="note-in" placeholder="项目名称" autocomplete="off">
+            <input id="editProjSlug" class="note-in" placeholder="URL Slug（如 zigui）" autocomplete="off">
+            <input id="editProjRegion" class="note-in" placeholder="所在区域" autocomplete="off">
+            <button type="button" class="ghost-btn primary" id="btnSaveProjMeta">保存设置</button>
+          </div>
+          <div id="editProjMsg" style="font-size:11.8px;color:var(--accent-ink);margin-top:6px;min-height:16px"></div>
+        </div>
         <div id="pmMemberAddCard" style="padding:12px 14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:14px">
           <div style="font-size:12.5px;font-weight:700;margin-bottom:6px">添加或调整项目成员角色</div>
           <div style="font-size:11.5px;color:var(--ink-3);margin-bottom:8px">项目角色说明：<b>负责人 (owner)</b> 可管理成员与删除项目；<b>编辑者 (editor)</b> 可导入数据、建模与维护项目资料；<b>只读 (viewer)</b> 仅可浏览地图与下载成果。</div>
@@ -2274,6 +2285,16 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           <table class="list-table">
             <thead><tr><th>成员账号</th><th>项目角色</th><th>添加人</th><th style="text-align:right">操作</th></tr></thead>
             <tbody id="projMembersBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="pmTabAudit" class="hidden">
+        <div style="font-size:12px;color:var(--ink-3);margin-bottom:10px">记录本项目的创建/设置变更、成员权限调整、图层导入删除、私有知识库及成果变更（仅项目负责人与系统管理员可见）。</div>
+        <div class="list-card">
+          <table class="list-table">
+            <thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th></tr></thead>
+            <tbody id="projAuditBody"></tbody>
           </table>
         </div>
       </div>
@@ -2555,10 +2576,12 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
   const initTheme = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
 
+  const initPathMatch = location.pathname.match(/^\/p\/([^/]+)/);
   const S = {
     theme: initTheme,
     nav: "chat",            // chat | map | kb | deliverables
-    projectId: new URLSearchParams(location.search).get("project") || "",
+    projectId: (initPathMatch ? decodeURIComponent(initPathMatch[1]) : "") || new URLSearchParams(location.search).get("project") || "",
+    projectSlug: initPathMatch ? decodeURIComponent(initPathMatch[1]) : "",
     projectName: "加载中…",
     myProjectRole: null,
     isSysAdmin: false,
@@ -4372,16 +4395,21 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     if(redraw) scheduleRender();
   }
 
-  /* ---------- History SPA Router (/ | /chat/:id | /map | /kb/:doc | /artifacts/:id?v=N | /cost) ---------- */
+  /* ---------- History SPA Router (/p/:slug/... canonical + legacy redirects + system /cost) ---------- */
   S.restoringRoute = false;
 
   function parseRoute(urlStr){
     let u;
     try{ u = new URL(urlStr || location.href, location.origin); }
     catch{ return { nav: "chat", sessionId: null, panel: null, docId: null, artifactId: null, version: null, project: null }; }
-    const p = u.pathname.replace(/\/+$/, "") || "/";
+    let p = u.pathname.replace(/\/+$/, "") || "/";
     const sp = u.searchParams;
-    const project = sp.get("project") || null;
+    let project = sp.get("project") || null;
+    const pMatch = p.match(/^\/p\/([^/]+)(\/.*)?$/);
+    if(pMatch){
+      project = decodeURIComponent(pMatch[1]);
+      p = (pMatch[2] || "/").replace(/\/+$/, "") || "/";
+    }
     const verRaw = sp.get("v");
     const version = verRaw && /^\d+$/.test(verRaw) ? Number(verRaw) : null;
 
@@ -4419,26 +4447,26 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   }
 
   function buildRouteUrl(){
-    let pathname = "/";
     const sp = new URLSearchParams();
-    if(S.projectId){
-      sp.set("project", S.projectId);
+    if(S.nav === "cost"){
+      return "/cost";
     }
+    const slugSeg = S.projectSlug || S.projectId;
+    const prefix = slugSeg ? `/p/${encodeURIComponent(slugSeg)}` : "";
+    let pathname = prefix || "/";
     if(S.nav === "map"){
-      pathname = "/map";
-    } else if(S.nav === "cost"){
-      pathname = "/cost";
+      pathname = `${prefix}/map`;
     } else if(S.nav === "kb"){
-      pathname = (S.panelTab === "doc" && S.activeDocId) ? `/kb/${encodeURIComponent(S.activeDocId)}` : "/kb";
+      pathname = (S.panelTab === "doc" && S.activeDocId) ? `${prefix}/kb/${encodeURIComponent(S.activeDocId)}` : `${prefix}/kb`;
     } else if(S.nav === "deliverables"){
       if(S.panelTab === "artifact" && S.activeArtifactId){
-        pathname = `/artifacts/${encodeURIComponent(S.activeArtifactId)}`;
+        pathname = `${prefix}/artifacts/${encodeURIComponent(S.activeArtifactId)}`;
         if(S.activeArtifactVersion) sp.set("v", String(S.activeArtifactVersion));
       } else {
-        pathname = "/artifacts";
+        pathname = `${prefix}/artifacts`;
       }
     } else {
-      pathname = S.sessionId ? `/chat/${encodeURIComponent(S.sessionId)}` : "/";
+      pathname = S.sessionId ? `${prefix}/chat/${encodeURIComponent(S.sessionId)}` : (prefix || "/");
       if(S.panelTab){
         sp.set("panel", S.panelTab);
         if(S.panelTab === "doc" && S.activeDocId) sp.set("doc", S.activeDocId);
@@ -5099,6 +5127,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       if(!sid) return false;
       const m = allMeta[sid] || {};
       if(m.hidden) return false;
+      if(S.projectId){
+        if(m.projectId && m.projectId !== S.projectId) return false;
+      }
       if(scope !== "all"){
         if(m.owner){
           if(S.userName && m.owner !== S.userName) return false;
@@ -6567,6 +6598,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         const sel = document.getElementById("projSelect");
         if(!ids.length){
           S.projectId = "";
+          S.projectSlug = "";
           S.projectName = "暂无已加入项目";
           S.myProjectRole = null;
           S.projectHasData = false;
@@ -6574,17 +6606,29 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           buildLayerControls(); updateMapBadges(); updateLegend(); scheduleRender();
           return;
         }
-        if(!S.projectId || !ids.includes(S.projectId)){
-          S.projectId = (pd.active_project && ids.includes(pd.active_project)) ? pd.active_project : ids[0];
+        // Resolve S.projectId by either exact project_id or human-readable slug
+        const ref = (S.projectId || "").trim();
+        const matched = S.projectsList.find(p => p.project_id === ref || (p.slug && p.slug.toLowerCase() === ref.toLowerCase()));
+        if(matched){
+          S.projectId = matched.project_id;
+          S.projectSlug = matched.slug || matched.project_id;
+        } else {
+          const fallbackId = (pd.active_project && ids.includes(pd.active_project)) ? pd.active_project : ids[0];
+          const fbObj = S.projectsList.find(p => p.project_id === fallbackId) || S.projectsList[0];
+          S.projectId = fbObj.project_id;
+          S.projectSlug = fbObj.slug || fbObj.project_id;
         }
         sel.innerHTML = S.projectsList.map(p => {
           const label = (p.name || p.project_id).replace(/\s*[（(].*?[）)]/g, "");
           if(p.project_id === S.projectId){
             S.projectName = label;
+            S.projectSlug = p.slug || p.project_id;
             S.myProjectRole = p.my_role || null;
           }
           return `<option value="${escHtml(p.project_id)}" ${p.project_id === S.projectId ? "selected" : ""}>${escHtml(label)}</option>`;
         }).join("");
+        syncUrl({ replace: true });
+        applySessionScopeView();
       }
       if(!S.projectId) return;
       const [lr, rr] = await Promise.all([
@@ -6783,25 +6827,39 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   async function switchProject(pid){
     if(!pid){
       S.projectId = "";
+      S.projectSlug = "";
       S.projectName = "暂无已加入项目";
       S.myProjectRole = null;
       await refreshSpatial({ loadHeavyAssets: false });
       await refreshKbDocs();
+      applySessionScopeView();
       syncUrl({ replace: true });
       return;
     }
-    S.projectId = pid; S.savedRoi = null; S.lastStats = null; S.insarGrid = null; S.reportPreview = null;
+    const targetObj = (S.projectsList || []).find(p => p.project_id === pid || (p.slug && p.slug === pid));
+    S.projectId = targetObj ? targetObj.project_id : pid;
+    S.projectSlug = targetObj ? (targetObj.slug || targetObj.project_id) : pid;
+    S.savedRoi = null; S.lastStats = null; S.insarGrid = null; S.reportPreview = null;
     S.activeArtifactId = null; S.activeArtifactVersion = null; S.artPage = 1;
+    // Isolate chat view when switching away from current session's project
+    if(S.sessionId){
+      const curMeta = (S.sessionMetaAll || {})[S.sessionId];
+      if(curMeta && curMeta.projectId && curMeta.projectId !== S.projectId){
+        S.sessionId = null;
+        S.hasMessages = false;
+      }
+    }
     document.getElementById("ctxBar").classList.remove("show");
     S.rasterLayers.forEach(r => { r.img = null; r.meta = null; });
     S.vectorLayers.forEach(v => { v.data = null; });
     fetch(`${API}/projects/active`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ project_id: pid }),
+      body: JSON.stringify({ project_id: S.projectId }),
     }).catch(() => {});
     await refreshSpatial();
     fitBounds(S.bounds);
     if(!S.hasMessages) renderEmptyHome();
+    applySessionScopeView();
     await Promise.all([refreshDeliverables(), refreshKbDocs()]);
     syncUrl({ replace: true });
   }
@@ -6916,6 +6974,15 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     const md = await mr.json();
     const canManage = Boolean(md.can_manage);
     if(addCard) addCard.classList.toggle("hidden", !canManage);
+    const slugCard = document.getElementById("pmSlugCard");
+    if(slugCard){
+      slugCard.classList.toggle("hidden", !canManage);
+      const curProj = (S.projectsList || []).find(p => p.project_id === S.projectId) || {};
+      const en = document.getElementById("editProjName"); if(en) en.value = curProj.name || S.projectName || "";
+      const es = document.getElementById("editProjSlug"); if(es) es.value = curProj.slug || S.projectSlug || "";
+      const er = document.getElementById("editProjRegion"); if(er) er.value = curProj.region || "";
+      const em = document.getElementById("editProjMsg"); if(em) em.textContent = "";
+    }
     const members = md.members || [];
     if(!members.length){
       tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">暂无项目成员记录（系统管理员可添加成员）</td></tr>`;
@@ -6955,6 +7022,58 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       if(dr.ok){ showToast(`已移除成员 ${uname}`); await loadProjectMembersTab(); }
       else { const err = await dr.json().catch(() => ({})); showToast(err.detail || "移除失败"); }
     }));
+  }
+
+  document.getElementById("btnSaveProjMeta").addEventListener("click", async () => {
+    const msgEl = document.getElementById("editProjMsg");
+    if(!S.projectId) return;
+    const name = document.getElementById("editProjName").value.trim();
+    const slug = document.getElementById("editProjSlug").value.trim().toLowerCase();
+    const region = document.getElementById("editProjRegion").value.trim();
+    msgEl.textContent = "正在保存…";
+    const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, slug, region }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if(r.ok && d.project){
+      S.projectName = d.project.name || S.projectName;
+      S.projectSlug = d.project.slug || S.projectSlug;
+      msgEl.textContent = `已保存，路由已更新为 /p/${S.projectSlug}`;
+      await refreshSpatial({ loadHeavyAssets: false });
+      syncUrl({ replace: true });
+      showToast(`项目路由已更新：/p/${S.projectSlug}`);
+    } else {
+      msgEl.textContent = d.detail || "保存失败";
+    }
+  });
+
+  async function loadProjectAuditTab(){
+    const tb = document.getElementById("projAuditBody");
+    if(!S.projectId){
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">请先选择一个项目</td></tr>`;
+      return;
+    }
+    const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/audit-logs?limit=60`);
+    if(r.status === 403){
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">仅项目负责人（owner）与系统管理员可查看项目审计日志</td></tr>`;
+      return;
+    }
+    if(!r.ok){
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">加载审计日志失败</td></tr>`;
+      return;
+    }
+    const logs = (await r.json()).logs || [];
+    if(!logs.length){
+      tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">暂无操作审计记录</td></tr>`;
+      return;
+    }
+    tb.innerHTML = logs.map(l => `<tr>
+      <td style="font-size:11.5px;color:var(--ink-3);white-space:nowrap">${escHtml(String(l.ts || "").replace("T", " ").slice(0, 19))}</td>
+      <td><b>${escHtml(l.actor || "")}</b></td>
+      <td><span class="chip-tag ct-sky">${escHtml(l.action || "")}</span></td>
+      <td style="font-size:12px;color:var(--ink-2)">${escHtml(l.target || "")}</td>
+    </tr>`).join("");
   }
 
   document.getElementById("btnAddProjectMember").addEventListener("click", async () => {
@@ -7029,9 +7148,11 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     document.querySelectorAll("[data-pmtab]").forEach(x => x.classList.toggle("active", x.dataset.pmtab === tab));
     document.getElementById("pmTabData").classList.toggle("hidden", tab !== "data");
     document.getElementById("pmTabMembers").classList.toggle("hidden", tab !== "members");
+    document.getElementById("pmTabAudit").classList.toggle("hidden", tab !== "audit");
     document.getElementById("pmTabList").classList.toggle("hidden", tab !== "list");
     if(tab === "data") loadProjectInventory();
     else if(tab === "members") loadProjectMembersTab();
+    else if(tab === "audit") loadProjectAuditTab();
     else loadProjectListTab();
   }
   document.querySelectorAll("[data-pmtab]").forEach(b => b.addEventListener("click", () => switchProjModalTab(b.dataset.pmtab)));

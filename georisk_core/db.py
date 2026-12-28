@@ -148,6 +148,20 @@ CREATE TABLE IF NOT EXISTS user_project_prefs (
     last_project_id TEXT,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id BIGSERIAL PRIMARY KEY,
+    ts TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    system_role TEXT NOT NULL DEFAULT 'member',
+    project_id TEXT,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    detail JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_proj_id ON audit_logs (project_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_id ON audit_logs (id DESC);
 """
 
 
@@ -185,6 +199,11 @@ class GeoRiskDB:
             row = conn.execute("SHOW server_version").fetchone()
             self.pg_version = str(row["server_version"]) if row else ""
             conn.execute(_SCHEMA_SQL)
+            conn.execute("ALTER TABLE projects ADD COLUMN IF NOT EXISTS slug TEXT")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_slug_unique "
+                "ON projects (slug) WHERE slug IS NOT NULL AND slug <> ''"
+            )
 
             # Auto-enable PostGIS when extension is installed on the PostgreSQL server
             try:
@@ -210,7 +229,7 @@ class GeoRiskDB:
         parsed = urlparse(self.database_url)
         counts: dict[str, int] = {}
         with self.connection() as conn:
-            for tbl in ("kb_documents", "kb_chunks", "projects", "project_members", "artifacts", "landslide_reviews"):
+            for tbl in ("kb_documents", "kb_chunks", "projects", "project_members", "artifacts", "landslide_reviews", "audit_logs"):
                 r = conn.execute(f"SELECT COUNT(*) AS cnt FROM {tbl}").fetchone()
                 counts[tbl] = int(r["cnt"]) if r else 0
         return {

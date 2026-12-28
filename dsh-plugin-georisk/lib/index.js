@@ -1252,7 +1252,7 @@ export async function apply(ctx, config = {}) {
     })
   );
 
-  for (const spaPrefix of ["/chat", "/map", "/kb", "/artifacts", "/cost"]) {
+  for (const spaPrefix of ["/p", "/chat", "/map", "/kb", "/artifacts", "/cost"]) {
     ctx.effect(() =>
       ctx.webServer.register({
         kind: "prefix",
@@ -1891,6 +1891,7 @@ export async function apply(ctx, config = {}) {
                       session_id: sessionId,
                       session_title: sessionTitle,
                       actor: actor.name || "Agent",
+                      actor_role: actor.role === "admin" ? "sys_admin" : "member",
                       updated_at: Math.floor(Date.now() / 1000),
                     },
                     null,

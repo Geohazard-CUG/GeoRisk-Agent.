@@ -14,6 +14,7 @@ from .data_analysis import DataAnalysisService
 from .deliverables import DeliverablesService
 from .insar_detect import InSARLandslideEngine
 from .kb import KBService
+from .kb.service import is_public_kb, parse_project_kb_id
 from .project_store import ProjectStore
 from .risk_wrapper import RiskAssessmentWrapper
 from .risk_wrapper.engine import convert_docx_to_pdf
@@ -47,24 +48,80 @@ def _dump(payload: Any) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
+def _mcp_context() -> tuple[str, str, str]:
+    """Read active actor & project context written by the authenticated DSH bridge."""
+    ctx_path = _settings.projects_root / ".active_context.json"
+    if ctx_path.is_file():
+        try:
+            data = json.loads(ctx_path.read_text(encoding="utf-8"))
+            actor = str(data.get("actor") or "").strip()
+            srole = str(data.get("actor_role") or "").strip().lower()
+            pid = str(data.get("project_id") or "").strip()
+            if actor:
+                return actor, ("sys_admin" if srole in {"admin", "sys_admin"} else "member"), pid
+        except Exception:
+            pass
+    return "system", "sys_admin", ""
+
+
+def _mcp_resolve_project(project_id: str | None, min_role: str = "viewer") -> str:
+    actor, srole, ctx_pid = _mcp_context()
+    ref = (project_id or "").strip() or ctx_pid
+    if not ref:
+        raise ValueError("未指定项目 ID/slug，请先选择或创建一个项目")
+    canonical = _store.resolve_project_id(ref)
+    _store.check_project_permission(canonical, actor, srole, min_role=min_role)
+    return canonical
+
+
+def _mcp_check_kb(kb_id: str, *, write: bool = False) -> None:
+    actor, srole, _ = _mcp_context()
+    pid = parse_project_kb_id(kb_id)
+    if pid is not None:
+        canonical = _store.resolve_project_id(pid)
+        _store.check_project_permission(canonical, actor, srole, min_role="editor" if write else "viewer")
+        return
+    if is_public_kb(kb_id):
+        if write and srole != "sys_admin":
+            raise PermissionError("公共规范库与通用库仅系统管理员可写入，普通成员只读")
+        return
+    if srole != "sys_admin":
+        raise PermissionError("无权访问该知识库分区")
+
+
 # ---------- M1: Syfo-style No-RAG Knowledge Base ----------
 
 @mcp.tool()
-def kb_list() -> str:
-    """列出全部地灾知识库（standards 规范标准库 / projects 项目资料库 / general 通用知识库）及解析统计。"""
-    return _dump(_kb.kb_list())
+def kb_list(project_id: str | None = None) -> str:
+    """列出当前项目可见的知识库（当前项目私有库 + 公共规范标准库 + 地灾通用知识库）及解析统计。"""
+    actor, srole, ctx_pid = _mcp_context()
+    ref = (project_id or "").strip() or ctx_pid
+    pid = None
+    can_write_proj = False
+    if ref:
+        pid = _store.resolve_project_id(ref)
+        eff = _store.check_project_permission(pid, actor, srole, min_role="viewer")
+        can_write_proj = _store._role_rank(eff) >= 2
+    return _dump(_kb.kb_list(project_id=pid, is_sys_admin=(srole == "sys_admin"), can_write_project=can_write_proj))
 
 
 @mcp.tool()
 def kb_ls(kb_id: str, dir_path: str = "") -> str:
     """查看指定知识库某一层的目录结构与各文件文字提取状态。"""
+    _mcp_check_kb(kb_id, write=False)
     return _dump(_kb.kb_ls(kb_id, dir_path=dir_path))
 
 
 @mcp.tool()
-def kb_search(kb_id: str, query: str, limit: int = 10) -> str:
-    """在指定知识库中关键词搜索（中文分词 + 字面精确匹配，文件名命中优先，单文件去重返回页码与片段）。一次搜不到请换同义术语或标准代号再搜。"""
-    return _dump(_kb.kb_search(kb_id, query, limit=limit))
+def kb_search(query: str, kb_id: str | None = None, project_id: str | None = None, limit: int = 10) -> str:
+    """在当前项目私有库与公共规范库中检索关键词（按项目隔离，自动过滤其他项目私有资料）。"""
+    if kb_id:
+        _mcp_check_kb(kb_id, write=False)
+        return _dump(_kb.kb_search(kb_id, query, limit=limit))
+    actor, srole, ctx_pid = _mcp_context()
+    ref = (project_id or "").strip() or ctx_pid
+    pid = _mcp_resolve_project(ref, min_role="viewer") if ref else None
+    return _dump(_kb.kb_search_scoped(query, project_id=pid, limit=limit))
 
 
 @mcp.tool()
@@ -75,6 +132,9 @@ def kb_read(
     max_chars: int = 20000,
 ) -> str:
     """精读知识库文档原文（支持指定起始页码，单次 2 万~5 万字），回答专业问题前应先读完整章节与表格上下文。"""
+    meta = _kb.store.get_document_by_id(doc_id)
+    if meta:
+        _mcp_check_kb(meta["kb_id"], write=False)
     return _dump(
         _kb.kb_read(doc_id, start_page=start_page, offset=offset, max_chars=max_chars)
     )
@@ -82,7 +142,8 @@ def kb_read(
 
 @mcp.tool()
 def kb_ingest(kb_id: str, source_path: str, target_subdir: str = "") -> str:
-    """将本地文件或整个文件夹导入指定知识库（standards/projects/general）并立即建立全文索引。"""
+    """将本地文件导入指定知识库（公共库仅 sys_admin 可写入，项目私有库 project:<id> 需 editor 及以上权限）。"""
+    _mcp_check_kb(kb_id, write=True)
     return _dump(_kb.ingest_path(kb_id, source_path, target_subdir=target_subdir))
 
 
@@ -90,14 +151,17 @@ def kb_ingest(kb_id: str, source_path: str, target_subdir: str = "") -> str:
 
 @mcp.tool()
 def gis_list_projects() -> str:
-    """列出当前工作区内所有地灾项目及示范区元数据。"""
-    return _dump({"default_project": _settings.default_project, "projects": _store.list_projects()})
+    """列出当前用户有权限访问的地灾项目元数据及项目角色。"""
+    actor, srole, _ = _mcp_context()
+    visible = _store.list_projects_for_user(actor, srole)
+    return _dump({"actor": actor, "system_role": srole, "projects": visible})
 
 
 @mcp.tool()
 def gis_list_layers(project_id: str | None = None) -> str:
     """列出指定地灾项目已注册的所有栅格图层、矢量图层及输出成果图层（含坐标系、范围与字段）。"""
-    return _dump(_stats.list_layers(project_id))
+    pid = _mcp_resolve_project(project_id, min_role="viewer")
+    return _dump(_stats.list_layers(pid))
 
 
 @mcp.tool()
@@ -122,11 +186,12 @@ def gis_joint_stats(
     - 任意双分类栅格交叉面积矩阵（cross_tab_layers，如 ["land_use","lithology"]）；
     - 任意矢量图层缓冲区分析（buffer_vector_layer 如 "faults"/"roads" + buffer_m）；
     - 按行政区名、自定义 GeoJSON 或用户在 GIS 地图面板框选的 ROI 统计。"""
+    pid = _mcp_resolve_project(project_id, min_role="viewer")
     roi_obj = json.loads(roi_geojson_str) if roi_geojson_str else None
     cond_obj = json.loads(conditions_json) if conditions_json else None
     return _dump(
         _stats.joint_stats(
-            project_id,
+            pid,
             roi_geojson=roi_obj,
             admin_name=admin_name,
             use_saved_map_roi=use_saved_map_roi,
@@ -148,7 +213,8 @@ def gis_joint_stats(
 @mcp.tool()
 def risk_prepare_dataset(project_id: str | None = None) -> str:
     """检查指定项目的易发性建模数据就绪度（滑坡标签、高程、坡度及各类环境因子）。"""
-    return _dump(_risk.prepare_dataset(project_id))
+    pid = _mcp_resolve_project(project_id, min_role="viewer")
+    return _dump(_risk.prepare_dataset(pid))
 
 
 @mcp.tool()
@@ -161,9 +227,10 @@ def risk_run_susceptibility(
     n_folds: int = 5,
 ) -> str:
     """运行区域滑坡易发性评价全流程（5×5 空间交叉验证 + Platt 概率校准 + 五级区划 + 地图叠加图发布），复用既有 landslide_ai_agent 内核。"""
+    pid = _mcp_resolve_project(project_id, min_role="editor")
     return _dump(
         _risk.run_susceptibility(
-            project_id,
+            pid,
             model_name=model_name,
             n_estimators=n_estimators,
             block_rows=block_rows,
@@ -180,8 +247,9 @@ def risk_publish_map_layer(
     mode: str = "susceptibility",
 ) -> str:
     """将指定栅格（如 susceptibility_class / insar_los_vel / slope）渲染为带图例的 Web 透明叠加层并推送到 GIS 地图面板。"""
+    pid = _mcp_resolve_project(project_id, min_role="editor")
     return _dump(
-        _risk.publish_map_layer(project_id, raster_name=raster_name, mode=mode)
+        _risk.publish_map_layer(pid, raster_name=raster_name, mode=mode)
     )
 
 
@@ -196,9 +264,10 @@ def risk_run_assessment(
     """开展区域地质灾害综合风险评价（Risk = 危险性 Hazard × 承灾体易损性 Vulnerability）：
     - scenario 可选：normal（常规工况）/ rain_20yr（20年一遇强降雨）/ rain_50yr（50年一遇暴雨，默认）/ rain_100yr（100年一遇极端暴雨）/ earthquake（地震动叠加）；
     - 自动融合校准易发性、诱发工况降雨、InSAR 活动形变以及土地利用/乡镇人口/建筑道路承灾体暴露，输出五级风险区划栅格、乡镇暴露人口统计并推送地图叠加层 overlay:risk_class。"""
+    pid = _mcp_resolve_project(project_id, min_role="editor")
     return _dump(
         _risk.run_risk_assessment(
-            project_id,
+            pid,
             scenario=scenario,
             rainfall_weight=rainfall_weight,
             insar_weight=insar_weight,
@@ -216,7 +285,7 @@ def risk_generate_brief(
     revise_artifact_id: str | None = None,
 ) -> str:
     """基于既有 risk_brief.py 内核一键生成按乡镇/行政单元统计的 Word《地质灾害风险简报.docx》（可附工况风险暴露表并可选同步导出 PDF），并自动建档为可预览/下载的成果版本。"""
-    pid = _store.project_dir(project_id).name
+    pid = _mcp_resolve_project(project_id, min_role="editor")
     res = _risk.generate_risk_brief(pid, area_name=area_name, export_pdf=export_pdf)
     try:
         art_res = _deliverables.declare_from_output_snapshot(
@@ -248,7 +317,7 @@ def risk_generate_report(
     - include_risk_assessment：自动附入已计算的危险性×易损性五级风险区划与乡镇暴露人口表；
     - export_pdf：设为 True 时同步经 LibreOffice 导出可下载 PDF；
     - revise_artifact_id：传入已有成果 ID 时在同一成果对象上追加新版本。"""
-    pid = _store.project_dir(project_id).name
+    pid = _mcp_resolve_project(project_id, min_role="editor")
     res = _risk.generate_report(
         pid,
         include_confirmed_insar=include_confirmed_insar,
@@ -285,7 +354,7 @@ def artifact_export_pdf(
     project_id: str | None = None,
 ) -> str:
     """将指定 Word (.docx) 成果转换为 PDF 并返回可直接下载的 PDF 链接（基于本机 LibreOffice 无头转换并缓存）。"""
-    pid = _store.project_dir(project_id).name
+    pid = _mcp_resolve_project(project_id, min_role="viewer")
     fp, dl_name, _ = _deliverables.get_version_file(pid, artifact_id, version)
     if fp.suffix.lower() != ".docx":
         return _dump({"ok": False, "error": f"当前成果文件为 {fp.suffix}，仅支持将 .docx 成果转换为 PDF"})
