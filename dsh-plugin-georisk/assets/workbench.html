@@ -1921,7 +1921,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     </div>
     <button type="button" class="up-item hidden" id="btnOpenAdminUsers">
       <span>用户管理</span>
-      <span class="chip-tag ct-sky" style="font-size:10.5px">管理员</span>
+      <span class="chip-tag ct-sky" style="font-size:10.5px">系统管理员</span>
     </button>
     <button type="button" class="up-item" id="btnOpenSettings">
       <span>模型与视觉配置</span>
@@ -2306,6 +2306,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
                     <div class="role-guide-item"><b>编辑者（editor）</b><span>可上传空间图层与项目私有资料、运行建模出报告及提交复核</span></div>
                     <div class="role-guide-item"><b>只读（viewer）</b><span>仅可浏览地图图层、检索知识库、预览与下载报告成果</span></div>
                   </div>
+                  <div id="pmSysAdminNotice" class="hidden" style="padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--rose) 8%,var(--bg-soft));border:1px solid color-mix(in srgb,var(--rose) 24%,var(--border));font-size:12px;line-height:1.55;color:var(--ink-2);margin-bottom:14px">
+                    你当前不在本项目的显式成员名单中，正以<b>系统管理员</b>身份通过全局权限访问与管理本项目；如需固定为项目成员，可在下方将自己加入名单。
+                  </div>
                   <div id="pmMemberAddCard" style="padding:14px;border-radius:12px;background:var(--bg-soft);border:1px solid var(--border-soft);margin-bottom:16px">
                     <div style="font-size:12.5px;font-weight:700;margin-bottom:8px">添加成员或调整权限</div>
                     <div style="display:grid;grid-template-columns:1.3fr 180px auto;gap:8px;align-items:center">
@@ -2610,7 +2613,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           <input id="nuPass" class="note-in" type="text" placeholder="初始密码（≥14位四类字符）" autocomplete="off" data-1p-ignore>
           <select id="nuRole" style="height:34px;border-radius:8px;border:1px solid var(--border);background:var(--bg-elev);padding:0 8px;font-size:12px">
             <option value="user">普通成员</option>
-            <option value="admin">管理员</option>
+            <option value="admin">系统管理员</option>
           </select>
           <button type="button" class="ghost-btn primary" id="btnCreateUser">创建账号</button>
         </div>
@@ -2766,10 +2769,15 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     return KB_CAT_META[kbId] || { name: kbId, cls: "ct-teal" };
   }
   const ROLE_LABEL_MAP = {
-    sys_admin: { text: "系统管理员", cls: "ct-rose" },
-    owner:     { text: "负责人", cls: "ct-sky" },
-    editor:    { text: "编辑者", cls: "ct-teal" },
-    viewer:    { text: "只读", cls: "ct-amber" },
+    sys_admin: {
+      text: "全局权限",
+      settingsText: "全局管理访问",
+      tip: "未加入本项目成员名单，当前以系统管理员全局权限访问与管理",
+      cls: "ct-rose",
+    },
+    owner:  { text: "负责人", settingsText: "项目负责人", tip: "项目负责人（owner）", cls: "ct-sky" },
+    editor: { text: "编辑者", settingsText: "项目编辑者", tip: "项目编辑者（editor）", cls: "ct-teal" },
+    viewer: { text: "只读",   settingsText: "只读成员",   tip: "只读成员（viewer）", cls: "ct-amber" },
   };
   const TOOL_LABELS = {
     kb_list: "浏览知识库",
@@ -6938,7 +6946,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         const isAdmin = S.userRole === "admin";
         document.getElementById("avatarInitial").textContent = uname.trim().slice(0, 1).toUpperCase() || "U";
         document.getElementById("umName").textContent = uname;
-        document.getElementById("umRole").textContent = isAdmin ? "管理员" : "团队成员";
+        document.getElementById("umRole").textContent = isAdmin ? "系统管理员" : "团队成员";
         document.getElementById("btnOpenAdminUsers").classList.toggle("hidden", !isAdmin);
         document.getElementById("btnOpenSettings").classList.toggle("hidden", !isAdmin);
         document.getElementById("histScopeBar").classList.toggle("hidden", !isAdmin);
@@ -7072,9 +7080,15 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     const nameEl = document.getElementById("projSwName");
     const subEl = document.getElementById("projSwSub");
     const iconEl = document.getElementById("projSwIcon");
-    const rm = ROLE_LABEL_MAP[S.myProjectRole] || null;
     if(nameEl) nameEl.textContent = S.projectName || "暂无项目";
-    if(subEl) subEl.textContent = S.projectId ? `/p/${S.projectSlug || S.projectId}${rm ? ` · ${rm.text}` : ""}` : "点击创建第一个项目";
+    if(subEl){
+      if(!S.projectId){
+        subEl.textContent = "点击创建第一个项目";
+      } else {
+        const slugTxt = `/p/${S.projectSlug || S.projectId}`;
+        subEl.textContent = S.myProjectRole === "viewer" ? `${slugTxt} · 只读` : slugTxt;
+      }
+    }
     if(iconEl) iconEl.textContent = (S.projectName || "G").trim().slice(0, 1).toUpperCase();
     renderProjPopoverList();
   }
@@ -7089,7 +7103,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }
     listEl.innerHTML = list.map(p => {
       const active = p.project_id === S.projectId;
-      const rm = ROLE_LABEL_MAP[p.my_role] || { text: p.my_role || "成员", cls: "ct-teal" };
+      const rm = ROLE_LABEL_MAP[p.my_role] || { text: p.my_role || "成员", tip: "", cls: "ct-teal" };
       const label = (p.name || p.project_id).replace(/\s*[（(].*?[）)]/g, "");
       const layers = (p.raster_count || 0) + (p.vector_count || 0);
       return `<button type="button" class="proj-pop-item ${active ? "active" : ""}" data-pop-proj="${escHtml(p.project_id)}">
@@ -7098,7 +7112,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           <span class="proj-sw-name">${escHtml(label)}</span>
           <span class="proj-sw-sub">/p/${escHtml(p.slug || p.project_id)} · ${layers} 图层</span>
         </span>
-        <span class="chip-tag ${rm.cls}" style="font-size:10px;padding:1px 6px">${escHtml(rm.text)}</span>
+        <span class="chip-tag ${rm.cls}" title="${escHtml(rm.tip || rm.text)}" style="font-size:10px;padding:1px 6px">${escHtml(rm.text)}</span>
       </button>`;
     }).join("");
     listEl.querySelectorAll("[data-pop-proj]").forEach(btn => btn.addEventListener("click", async () => {
@@ -7434,13 +7448,18 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   }
   document.querySelectorAll("[data-stab]").forEach(b => b.addEventListener("click", () => switchSettingsTab(b.dataset.stab)));
 
-  async function loadProjectSettingsView(){
+  function syncSettingsRoleBadge(){
     const roleBadge = document.getElementById("settingsRoleBadge");
-    const rm = ROLE_LABEL_MAP[S.myProjectRole] || { text: S.myProjectRole || "未加入", cls: "ct-amber" };
+    const rm = ROLE_LABEL_MAP[S.myProjectRole] || { text: S.myProjectRole || "未加入", settingsText: S.myProjectRole || "未加入", tip: "", cls: "ct-amber" };
     if(roleBadge){
-      roleBadge.textContent = S.projectId ? `${S.projectName} · ${rm.text}` : "未选择项目";
+      roleBadge.textContent = S.projectId ? `${S.projectName} · ${rm.settingsText || rm.text}` : "未选择项目";
+      roleBadge.title = rm.tip || "";
       roleBadge.className = `chip-tag ${rm.cls}`;
     }
+  }
+
+  async function loadProjectSettingsView(){
+    syncSettingsRoleBadge();
     const canManage = Boolean(S.projectId && (S.isSysAdmin || S.myProjectRole === "owner"));
     const curProj = (S.projectsList || []).find(p => p.project_id === S.projectId) || {};
     const en = document.getElementById("editProjName"); if(en){ en.value = curProj.name || S.projectName || ""; en.disabled = !canManage; }
@@ -7481,6 +7500,17 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     const canManage = Boolean(md.can_manage);
     if(addCard) addCard.classList.toggle("hidden", !canManage);
     const members = md.members || [];
+    const myMem = members.find(m => m.username === S.userName);
+    const nextRole = myMem ? myMem.role : (S.isSysAdmin ? "sys_admin" : S.myProjectRole);
+    if(nextRole !== S.myProjectRole){
+      S.myProjectRole = nextRole;
+      const curItem = (S.projectsList || []).find(p => p.project_id === S.projectId);
+      if(curItem) curItem.my_role = nextRole;
+      renderProjectSwitcher();
+    }
+    syncSettingsRoleBadge();
+    const noticeEl = document.getElementById("pmSysAdminNotice");
+    if(noticeEl) noticeEl.classList.toggle("hidden", !(S.isSysAdmin && !myMem));
     if(!members.length){
       tb.innerHTML = `<tr><td colspan="4" style="text-align:center;color:var(--ink-3);padding:20px">暂无项目成员记录（系统管理员可在上方添加成员）</td></tr>`;
       return;
@@ -7707,11 +7737,11 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       const isAdm = u.role === "admin";
       return `<tr>
         <td><b>${escHtml(u.name)}</b>${isMe ? ` <span class="chip-tag ct-teal" style="font-size:10px">当前账号</span>` : ""}</td>
-        <td><span class="chip-tag ${isAdm ? "ct-sky" : "ct-teal"}">${isAdm ? "管理员" : "普通成员"}</span></td>
+        <td><span class="chip-tag ${isAdm ? "ct-sky" : "ct-teal"}">${isAdm ? "系统管理员" : "普通成员"}</span></td>
         <td><span class="chip-tag ${u.disabled ? "ct-rose" : "ct-teal"}">${u.disabled ? "已禁用" : "正常"}</span></td>
         <td style="text-align:right;white-space:nowrap">
           ${!isMe ? `
-            <button type="button" class="ghost-btn" style="height:26px;padding:0 8px;font-size:11.5px;margin-right:4px" data-u-role="${escHtml(u.name)}" data-next-role="${isAdm ? "user" : "admin"}">${isAdm ? "降为成员" : "设为管理员"}</button>
+            <button type="button" class="ghost-btn" style="height:26px;padding:0 8px;font-size:11.5px;margin-right:4px" data-u-role="${escHtml(u.name)}" data-next-role="${isAdm ? "user" : "admin"}">${isAdm ? "降为成员" : "设为系统管理员"}</button>
             <button type="button" class="ghost-btn" style="height:26px;padding:0 8px;font-size:11.5px;margin-right:4px" data-u-pw="${escHtml(u.name)}">重置密码</button>
             <button type="button" class="ghost-btn ${u.disabled ? "" : "danger"}" style="height:26px;padding:0 8px;font-size:11.5px" data-u-dis="${escHtml(u.name)}" data-next-dis="${!u.disabled}">${u.disabled ? "启用" : "禁用"}</button>
           ` : `<span style="font-size:11.5px;color:var(--ink-4)">本人账号请在左下角改密</span>`}
@@ -7725,7 +7755,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role }),
       });
       const jd = await res.json().catch(() => ({}));
-      if(res.ok){ await loadAdminUsers(); showToast(`已更新 ${uname} 角色为${role === "admin" ? "管理员" : "普通成员"}`); }
+      if(res.ok){ await loadAdminUsers(); showToast(`已更新 ${uname} 角色为${role === "admin" ? "系统管理员" : "普通成员"}`); }
       else showToast(jd.message || "操作失败");
     }));
     tb.querySelectorAll("[data-u-dis]").forEach(b => b.addEventListener("click", async () => {
@@ -7916,7 +7946,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     if(r.ok){
       document.getElementById("nuName").value = "";
       document.getElementById("nuPass").value = "";
-      msgEl.textContent = `已创建账号「${username}」（${role === "admin" ? "管理员" : "普通成员"}）`;
+      msgEl.textContent = `已创建账号「${username}」（${role === "admin" ? "系统管理员" : "普通成员"}）`;
       await loadAdminUsers();
     } else {
       msgEl.textContent = d.message || "创建失败";
