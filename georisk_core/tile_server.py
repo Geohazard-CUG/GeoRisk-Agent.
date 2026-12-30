@@ -1264,8 +1264,10 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         eval_path = pdir / "outputs" / "susceptibility_run" / "reports" / "evaluation_summary.json"
         fig_dir = pdir / "outputs" / "susceptibility_run" / "figures"
 
+        report_st = report_docx.stat() if report_docx else None
+        docx_sig = f"{report_st.st_mtime_ns}:{report_st.st_size}" if report_st else None
         sig_parts = [
-            f"docx:{report_docx.stat().st_mtime_ns}:{report_docx.stat().st_size}" if report_docx else "docx:none",
+            f"docx:{docx_sig}" if docx_sig else "docx:none",
             f"eval:{eval_path.stat().st_mtime_ns}" if eval_path.is_file() else "eval:none",
         ]
         if fig_dir.is_dir():
@@ -1295,8 +1297,15 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             "exists": report_docx is not None,
             "is_adopted": False,
             "filename": report_docx.name if report_docx else None,
-            "updated_at": int(report_docx.stat().st_mtime) if report_docx else None,
+            "updated_at": int(report_st.st_mtime) if report_st else None,
+            "docx_sig": docx_sig,
+            "version_sig": sig,
             "download_url": f"/georisk/api/projects/{project_id}/report-download" if report_docx else None,
+            "raw_url": (
+                f"/georisk/api/projects/{project_id}/report-download?v={report_st.st_mtime_ns}"
+                if report_docx and report_st
+                else None
+            ),
             "blocks": blocks,
             "evaluation": evaluation,
             "figures": figures,
@@ -1514,10 +1523,13 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     def report_status(project_id: str, request: Request) -> dict[str, Any]:
         _require_project(request, project_id, min_role="viewer")
         report_docx = _find_latest_report(project_id)
+        report_st = report_docx.stat() if report_docx else None
         return {
             "exists": report_docx is not None,
             "filename": report_docx.name if report_docx else None,
             "path": str(report_docx) if report_docx else None,
+            "updated_at": int(report_st.st_mtime) if report_st else None,
+            "docx_sig": f"{report_st.st_mtime_ns}:{report_st.st_size}" if report_st else None,
             "download_url": (
                 f"/georisk/api/projects/{project_id}/report-download"
                 if report_docx
@@ -1526,7 +1538,12 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         }
 
     @app.get("/api/projects/{project_id}/report-download")
-    def report_download(project_id: str, request: Request, format: str = Query(default="")) -> FileResponse:
+    def report_download(
+        project_id: str,
+        request: Request,
+        format: str = Query(default=""),
+        v: str = Query(default=""),
+    ) -> FileResponse:
         from .risk_wrapper.engine import convert_docx_to_pdf
 
         _require_project(request, project_id, min_role="viewer")
@@ -1536,13 +1553,20 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         if format.strip().lower() == "pdf":
             try:
                 pdf_fp = convert_docx_to_pdf(report_docx)
-                return FileResponse(pdf_fp, filename=f"{report_docx.stem}.pdf", media_type="application/pdf")
+                return FileResponse(
+                    pdf_fp,
+                    filename=f"{report_docx.stem}.pdf",
+                    media_type="application/pdf",
+                    headers={"Cache-Control": "private, no-cache"},
+                )
             except RuntimeError as exc:
                 raise HTTPException(status_code=500, detail=str(exc)) from exc
+        cache_hdr = "private, max-age=3600" if v.strip() else "private, no-cache"
         return FileResponse(
             report_docx,
             filename=report_docx.name,
             media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            headers={"Cache-Control": cache_hdr},
         )
 
     @app.post("/api/projects/{project_id}/chat-attachments")

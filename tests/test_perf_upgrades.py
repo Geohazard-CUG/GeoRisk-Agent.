@@ -106,3 +106,44 @@ def test_inventory_cache_etag_304_and_pixel_sample(tmp_path: Path) -> None:
     rs_out = client.get("/api/projects/proj_perf/sample", params={"lon": 100.0, "lat": 20.0})
     assert rs_out.status_code == 200
     assert rs_out.json()["samples"] == []
+
+
+def test_report_preview_version_sig_and_cache_headers(tmp_path: Path) -> None:
+    from docx import Document
+
+    client, store = _make_client(tmp_path)
+    store.create_project(name="报告缓存测试区", project_id="proj_rep", region="湖北", created_by="alice")
+    pdir = store.project_dir("proj_rep")
+    rep_dir = pdir / "outputs" / "susceptibility_run" / "reports"
+    rep_dir.mkdir(parents=True, exist_ok=True)
+    docx_path = rep_dir / "地质灾害评价报告.docx"
+    doc = Document()
+    doc.add_heading("滑坡易发性评价报告", level=1)
+    doc.add_paragraph("测试段落内容。")
+    doc.save(docx_path)
+
+    st_res = client.get("/api/projects/proj_rep/report-status")
+    assert st_res.status_code == 200
+    st_body = st_res.json()
+    assert st_body["exists"] is True
+    assert st_body["docx_sig"]
+    assert st_body["updated_at"]
+
+    pv_res = client.get("/api/projects/proj_rep/report-preview")
+    assert pv_res.status_code == 200
+    pv_body = pv_res.json()
+    assert pv_body["exists"] is True
+    assert pv_body["docx_sig"] == st_body["docx_sig"]
+    assert pv_body["version_sig"]
+    assert pv_body["download_url"] == "/georisk/api/projects/proj_rep/report-download"
+    assert pv_body["raw_url"].startswith("/georisk/api/projects/proj_rep/report-download?v=")
+
+    dl_nocache = client.get("/api/projects/proj_rep/report-download")
+    assert dl_nocache.status_code == 200
+    assert "no-cache" in dl_nocache.headers.get("cache-control", "")
+
+    ver_qs = pv_body["raw_url"].split("?", 1)[1]
+    dl_cached = client.get(f"/api/projects/proj_rep/report-download?{ver_qs}")
+    assert dl_cached.status_code == 200
+    assert "max-age=3600" in dl_cached.headers.get("cache-control", "")
+

@@ -812,6 +812,8 @@ html[data-theme="dark"] .composer:focus-within{background:#141925;box-shadow:var
 .doc-wrap{flex:1;min-height:0;overflow-y:auto;padding:18px 26px}
 .doc-wrap.bleed{padding:0;overflow:hidden;display:flex;flex-direction:column}
 .doc-wrap.docx-surface{background:#FFFFFF;color:#111827;padding:14px 32px 28px}
+.panel-pane-view{display:block;min-height:0}
+.doc-wrap.bleed .panel-pane-view{flex:1;height:100%;display:flex;flex-direction:column;min-height:0}
 .doc-meta-strip{
   display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
   padding:0 0 10px;margin:0 0 14px;border-bottom:1px solid #E5E7EB;
@@ -5077,8 +5079,134 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }
   }
 
+  S.panelViewCache = new Map(); // LRU (max 8): key -> { key, el, scrollTop, docxSurface, bleed, verSig, restoreHeader, ready }
+  S.panelActiveViewKey = null;
+  S.panelPendingViewKey = null;
+  S.panelRenderSeq = 0;
+  S.docxBufCache = new Map();   // LRU (max 5): rawUrl -> Promise<ArrayBuffer>
+
+  function touchLru(map, key, val, maxSize){
+    if(map.has(key)) map.delete(key);
+    map.set(key, val);
+    while(map.size > maxSize){
+      const oldest = map.keys().next().value;
+      if(map === S.panelViewCache && oldest === S.panelActiveViewKey && map.size > 1){
+        const act = map.get(oldest);
+        map.delete(oldest);
+        map.set(oldest, act);
+        continue;
+      }
+      map.delete(oldest);
+    }
+  }
+
+  function stashActivePanelView(){
+    const wrap = document.getElementById("panelDocWrap");
+    if(!wrap) return;
+    if(S.panelActiveViewKey){
+      const cur = S.panelViewCache.get(S.panelActiveViewKey);
+      if(cur && cur.el && cur.el.parentNode === wrap){
+        cur.scrollTop = wrap.scrollTop;
+        cur.el.remove();
+        touchLru(S.panelViewCache, cur.key, cur, 8);
+      }
+      S.panelActiveViewKey = null;
+    }
+  }
+
+  function mountPanelView(entry){
+    const wrap = document.getElementById("panelDocWrap");
+    if(!wrap || !entry || !entry.el) return;
+    if(S.panelActiveViewKey && S.panelActiveViewKey !== entry.key){
+      stashActivePanelView();
+    }
+    wrap.classList.toggle("docx-surface", Boolean(entry.docxSurface));
+    wrap.classList.toggle("bleed", Boolean(entry.bleed));
+    if(entry.el.parentNode !== wrap){
+      wrap.replaceChildren(entry.el);
+    }
+    if(typeof entry.restoreHeader === "function") entry.restoreHeader();
+    S.panelActiveViewKey = entry.key;
+    S.panelPendingViewKey = null;
+    if(entry.ready){
+      touchLru(S.panelViewCache, entry.key, entry, 8);
+    }
+    const targetScroll = Number(entry.scrollTop || 0);
+    wrap.scrollTop = targetScroll;
+    if(targetScroll > 0){
+      requestAnimationFrame(() => {
+        if(S.panelActiveViewKey === entry.key && wrap.contains(entry.el)){
+          wrap.scrollTop = targetScroll;
+        }
+      });
+    }
+  }
+
+  function invalidatePanelCacheByPrefix(prefix){
+    for(const k of Array.from(S.panelViewCache.keys())){
+      if(k.startsWith(prefix)){
+        if(S.panelActiveViewKey === k) S.panelActiveViewKey = null;
+        S.panelViewCache.delete(k);
+      }
+    }
+  }
+
+  function invalidatePanelDocCache(docId){
+    if(!docId) return;
+    const suffix = `::${docId}`;
+    for(const k of Array.from(S.panelViewCache.keys())){
+      if(k.startsWith("doc::") && k.endsWith(suffix)){
+        if(S.panelActiveViewKey === k) S.panelActiveViewKey = null;
+        S.panelViewCache.delete(k);
+      }
+    }
+  }
+
+  function clearPanelViewCache(){
+    stashActivePanelView();
+    S.panelViewCache.clear();
+    S.panelActiveViewKey = null;
+    S.panelPendingViewKey = null;
+    S.panelRenderSeq++;
+    const wrap = document.getElementById("panelDocWrap");
+    if(wrap) wrap.replaceChildren();
+  }
+
+  function resolveArtifactVersionFast(aid, version){
+    if(!aid) return null;
+    if(version != null && Number.isFinite(Number(version)) && Number(version) > 0){
+      return Number(version);
+    }
+    if(S.activeArtifactId === aid && S.activeArtifactVersion){
+      return Number(S.activeArtifactVersion);
+    }
+    const hit = (S.artifacts || []).find(a => a.artifact_id === aid);
+    if(hit && hit.current_version) return Number(hit.current_version);
+    return null;
+  }
+
+  function resolveExpectedViewKey(tabId, { docId = null, artifactId = null, version = null } = {}){
+    const pid = S.projectId || "";
+    if(tabId === "report") return `report::${pid}`;
+    if(tabId === "charts") return `charts::${pid}`;
+    if(tabId === "doc"){
+      const did = docId || S.activeDocId || (S.kbDocs[0]?.doc_id || "");
+      return did ? `doc::${pid}::${did}` : null;
+    }
+    if(tabId === "artifact"){
+      const aid = artifactId || S.activeArtifactId;
+      if(!aid) return null;
+      const ver = resolveArtifactVersionFast(aid, version);
+      return ver ? `artifact::${pid}::${aid}::v${ver}` : null;
+    }
+    return null;
+  }
+
   window.closeRightPanel = function(){
     const hadPanel = Boolean(S.panelTab);
+    stashActivePanelView();
+    S.panelPendingViewKey = null;
+    S.panelRenderSeq++;
     S.panelTab = null; S.panelFull = false; S.activeArtifactId = null; S.activeArtifactVersion = null;
     syncSplitLayout();
     if(hadPanel && S.nav === "chat" && S.sessionId){
@@ -5091,11 +5219,46 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     syncUrl();
   };
 
-  async function openRightPanel(tabId, { docId = null, artifactId = null, version = null, persist = true } = {}){
+  async function openRightPanel(tabId, { docId = null, artifactId = null, version = null, persist = true, force = false } = {}){
+    const nextDocId = docId || S.activeDocId;
+    const nextArtifactId = artifactId || S.activeArtifactId;
+    const nextArtifactVer = artifactId
+      ? resolveArtifactVersionFast(artifactId, version)
+      : (version ? Number(version) : S.activeArtifactVersion);
+    const targetKey = resolveExpectedViewKey(tabId, {
+      docId: nextDocId,
+      artifactId: nextArtifactId,
+      version: nextArtifactVer,
+    });
+
+    // Strict idempotency: clicking an already-open tab or the same preview card/row does zero re-render & keeps scroll position.
+    if(!force && S.nav !== "map" && S.panelTab === tabId){
+      if(tabId === "map"){
+        syncSplitLayout();
+        return;
+      }
+      if(targetKey && (S.panelActiveViewKey === targetKey || S.panelPendingViewKey === targetKey)){
+        const cached = S.panelViewCache.get(targetKey);
+        const knownRepSig = S.reportInfo?.docx_sig || null;
+        const cachedRepSig = tabId === "charts" ? (cached?.docxSig || cached?.verSig) : cached?.verSig;
+        const staleReport = (tabId === "report" || tabId === "charts") && cached && knownRepSig && cachedRepSig && cachedRepSig !== knownRepSig;
+        if(!staleReport){
+          syncSplitLayout();
+          return;
+        }
+      }
+    }
+
+    if(S.panelActiveViewKey && S.panelActiveViewKey !== targetKey){
+      stashActivePanelView();
+    }
+
     if(docId) S.activeDocId = docId;
     if(artifactId){
       S.activeArtifactId = artifactId;
-      S.activeArtifactVersion = version ? Number(version) : null;
+      S.activeArtifactVersion = nextArtifactVer;
+    } else if(version && tabId === "artifact"){
+      S.activeArtifactVersion = Number(version);
     }
     S.panelTab = tabId;
     if(S.nav === "map") switchNav("chat", { keepPanel: true });
@@ -5112,19 +5275,26 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     } else {
       tabs.push({ id: "map", label: "空间地图" });
     }
+    const prevTabSig = (S.panelAvailableTabs || []).map(t => t.id).join(",");
+    const nextTabSig = tabs.map(t => t.id).join(",");
     S.panelAvailableTabs = tabs;
     const headActs = document.getElementById("panelHeadActions");
     if(headActs) headActs.innerHTML = "";
     const docWrap = document.getElementById("panelDocWrap");
-    docWrap.classList.remove("bleed", "docx-surface");
+    const panelTabsEl = document.getElementById("panelTabs");
 
     if(tabs.length > 1){
-      document.getElementById("panelTabs").innerHTML = tabs.map(t =>
-        `<button type="button" class="p-tab ${t.id === tabId ? "active" : ""}" data-ptab="${t.id}">${t.label}</button>`
-      ).join("");
-      document.querySelectorAll("[data-ptab]").forEach(b => b.addEventListener("click", () => openRightPanel(b.dataset.ptab)));
+      const existingBtns = panelTabsEl.querySelectorAll("[data-ptab]");
+      if(prevTabSig === nextTabSig && existingBtns.length === tabs.length){
+        existingBtns.forEach(b => b.classList.toggle("active", b.dataset.ptab === tabId));
+      } else {
+        panelTabsEl.innerHTML = tabs.map(t =>
+          `<button type="button" class="p-tab ${t.id === tabId ? "active" : ""}" data-ptab="${t.id}">${t.label}</button>`
+        ).join("");
+        panelTabsEl.querySelectorAll("[data-ptab]").forEach(b => b.addEventListener("click", () => openRightPanel(b.dataset.ptab)));
+      }
     } else {
-      document.getElementById("panelTabs").innerHTML = `<div class="panel-doc-title"><b>${escHtml(tabs[0]?.label || "预览")}</b></div>`;
+      panelTabsEl.innerHTML = `<div class="panel-doc-title"><b>${escHtml(tabs[0]?.label || "预览")}</b></div>`;
     }
 
     const mapSlot = document.getElementById("panelMapSlot");
@@ -5152,16 +5322,18 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     syncUrl();
 
     if(tabId === "map"){
+      S.panelRenderSeq++;
+      S.panelPendingViewKey = null;
       mountMapTo(mapSlot);
       setTimeout(() => fitBounds(S.bounds, false), 60);
     } else if(tabId === "doc"){
-      await renderDocReader();
+      await renderDocReader({ force });
     } else if(tabId === "artifact"){
-      await renderArtifactPreview();
+      await renderArtifactPreview({ force });
     } else if(tabId === "report"){
-      await renderReportPreview();
+      await renderReportPreview({ force });
     } else if(tabId === "charts"){
-      await renderChartsPreview();
+      await renderChartsPreview({ force });
     }
   }
   window.openRightPanel = openRightPanel;
@@ -5248,16 +5420,33 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }).join("");
   }
 
-  async function renderDocxInto(hostEl, rawUrl, fallbackBlocks = null){
-    if(!hostEl) return;
+  function fetchDocxArrayBuffer(rawUrl){
+    if(S.docxBufCache.has(rawUrl)){
+      const p = S.docxBufCache.get(rawUrl);
+      touchLru(S.docxBufCache, rawUrl, p, 5);
+      return p;
+    }
+    const p = fetch(rawUrl).then(resp => {
+      if(!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return resp.arrayBuffer();
+    }).catch(err => {
+      if(S.docxBufCache.get(rawUrl) === p) S.docxBufCache.delete(rawUrl);
+      throw err;
+    });
+    touchLru(S.docxBufCache, rawUrl, p, 5);
+    return p;
+  }
+
+  async function renderDocxInto(hostEl, rawUrl, fallbackBlocks = null, { isStale = null } = {}){
+    if(!hostEl) return false;
     hostEl.innerHTML = `<div style="padding:24px;text-align:center;color:var(--ink-3);font-size:12.4px">正在按 Word 原版式渲染…</div>`;
     try{
       await ensureDocxPreview();
-      const resp = await fetch(rawUrl);
-      if(!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const buf = await resp.arrayBuffer();
+      if(isStale?.()) return false;
+      const buf = await fetchDocxArrayBuffer(rawUrl);
+      if(isStale?.()) return false;
       hostEl.innerHTML = "";
-      await window.docx.renderAsync(buf, hostEl, null, {
+      await window.docx.renderAsync(buf.slice(0), hostEl, null, {
         className: "docx",
         inWrapper: true,
         ignoreWidth: true,
@@ -5268,6 +5457,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         renderHeaders: true,
         renderFooters: true,
       });
+      if(isStale?.()) return false;
       hostEl.querySelectorAll("img").forEach(img => {
         img.style.maxWidth = "100%";
         img.style.width = "auto";
@@ -5280,13 +5470,16 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           if(p.style.height){ p.style.height = "auto"; }
         }
       });
+      return true;
     }catch(err){
+      if(isStale?.()) return false;
       if(fallbackBlocks && fallbackBlocks.length){
         hostEl.classList.remove("docx-paper");
         hostEl.innerHTML = renderFallbackDocxBlocks(fallbackBlocks);
       } else {
         hostEl.innerHTML = `<div style="padding:20px;color:var(--ink-3);font-size:12.4px">Word 原版式渲染异常（${escHtml(err.message)}），请点击右上角下载原件查看。</div>`;
       }
+      return false;
     }
   }
 
@@ -5326,16 +5519,32 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     return false;
   }
 
-  async function renderDocReader(){
+  async function renderDocReader({ force = false } = {}){
     const wrap = document.getElementById("panelDocWrap");
-    wrap.classList.remove("bleed", "docx-surface");
     if(!S.activeDocId && S.kbDocs.length) S.activeDocId = S.kbDocs[0].doc_id;
     if(!S.activeDocId){
+      stashActivePanelView();
+      S.panelRenderSeq++;
+      S.panelPendingViewKey = null;
+      wrap.classList.remove("bleed", "docx-surface");
       wrap.innerHTML = `<div class="sheet"><p>知识库中暂无可预览文档。</p></div>`;
       return;
     }
+    const pid = S.projectId || "";
     const docId = S.activeDocId;
+    const viewKey = `doc::${pid}::${docId}`;
+    const cached = S.panelViewCache.get(viewKey);
+    if(!force && cached && cached.ready){
+      mountPanelView(cached);
+      return;
+    }
+
+    const mySeq = ++S.panelRenderSeq;
+    S.panelPendingViewKey = viewKey;
+    const isStale = () => mySeq !== S.panelRenderSeq || S.panelTab !== "doc" || S.activeDocId !== docId;
+
     const renderDocObj = async (d) => {
+      if(isStale()) return;
       const cat = kbCatInfo(d.kb_id);
       const fname = d.filename || d.rel_path || "知识库文档";
       const sizeStr = d.size_bytes >= 1024 * 1024
@@ -5345,22 +5554,32 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       const metaText = `${cat.name} · ${sizeStr}${d.page_count > 1 ? ` · ${d.page_count} 页` : ""}`;
       const dlUrl = d.download_url || `${API}/kb/file/${encodeURIComponent(docId)}`;
 
-      const showAskBtn = S.nav !== "chat";
-      const actionBtnsHtml = `${showAskBtn ? `<button type="button" class="ghost-btn primary" style="height:28px;padding:0 10px;font-size:12px" id="btnAskFromReader" title="基于此文档发起对话提问">提问</button>` : ""}
-         <a class="ghost-btn" style="height:28px;padding:0 10px;font-size:12px" href="${escHtml(dlUrl)}" download>下载</a>`;
+      const restoreHeader = () => {
+        const showAskBtn = S.nav !== "chat";
+        const actionBtnsHtml = `${showAskBtn ? `<button type="button" class="ghost-btn primary" style="height:28px;padding:0 10px;font-size:12px" id="btnAskFromReader" title="基于此文档发起对话提问">提问</button>` : ""}
+           <a class="ghost-btn" style="height:28px;padding:0 10px;font-size:12px" href="${escHtml(dlUrl)}" download>下载</a>`;
+        const merged = setSinglePanelHeader(
+          `<div class="panel-doc-title" title="${escHtml(fname)}（${escHtml(metaText)}）">
+            <b>${escHtml(fname)}</b>
+            <span class="ver-badge">${escHtml(fmtTag)}</span>
+          </div>`,
+          actionBtnsHtml
+        );
+        if(!merged){
+          const headActs = document.getElementById("panelHeadActions");
+          if(headActs) headActs.innerHTML = actionBtnsHtml;
+        }
+        document.getElementById("btnAskFromReader")?.addEventListener("click", () => {
+          openNewChat();
+          openRightPanel("doc", { docId });
+          document.getElementById("cmdInput").value = `请精读《${fname}》，总结其中的核心要求与关键参数，并标注原文页码。`;
+          autoResizeInput(); syncSendButton();
+          document.getElementById("cmdInput").focus();
+        });
+        return merged;
+      };
 
-      const merged = setSinglePanelHeader(
-        `<div class="panel-doc-title" title="${escHtml(fname)}（${escHtml(metaText)}）">
-          <b>${escHtml(fname)}</b>
-          <span class="ver-badge">${escHtml(fmtTag)}</span>
-        </div>`,
-        actionBtnsHtml
-      );
-      if(!merged){
-        const headActs = document.getElementById("panelHeadActions");
-        if(headActs) headActs.innerHTML = actionBtnsHtml;
-      }
-
+      const merged = restoreHeader();
       const inlineHeader = merged ? "" : `
         <div class="doc-crumb">
           <b>${escHtml(fname)}</b>
@@ -5368,94 +5587,169 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           <span>${escHtml(metaText)}</span>
         </div>`;
 
-      wrap.classList.toggle("bleed", d.preview_type === "pdf" && merged);
-      wrap.classList.toggle("docx-surface", d.preview_type === "docx");
+      const isPdfBleed = d.preview_type === "pdf" && merged;
+      const isDocx = d.preview_type === "docx";
+      const paneEl = document.createElement("div");
+      paneEl.className = "panel-pane-view";
 
+      let iuiSlots = [];
       if(d.preview_type === "pdf"){
-        wrap.innerHTML = merged
+        paneEl.innerHTML = merged
           ? `<iframe class="native-pdf-frame" src="${escHtml(d.raw_url)}#view=FitH" title="${escHtml(fname)}"></iframe>`
           : `<div class="sheet" style="height:100%;display:flex;flex-direction:column">${inlineHeader}<iframe class="native-pdf-frame" src="${escHtml(d.raw_url)}#view=FitH" title="${escHtml(fname)}"></iframe></div>`;
-      } else if(d.preview_type === "docx"){
-        wrap.innerHTML = `${inlineHeader ? `<div class="sheet">${inlineHeader}</div>` : ""}<div class="docx-flow" id="kbDocxHost"></div>`;
+      } else if(isDocx){
+        paneEl.innerHTML = `${inlineHeader ? `<div class="sheet">${inlineHeader}</div>` : ""}<div class="docx-flow kb-docx-host"></div>`;
       } else if(d.preview_type === "markdown"){
         const rich = renderMdRich(d.content || "", { allowUi: true });
-        wrap.innerHTML = `<div class="sheet">${inlineHeader}<div class="doc-prose" id="kbMdHost">${rich.html}</div></div>`;
-        wrap._iuiSlots = rich.slots;
+        paneEl.innerHTML = `<div class="sheet">${inlineHeader}<div class="doc-prose kb-md-host">${rich.html}</div></div>`;
+        iuiSlots = rich.slots;
       } else if(d.preview_type === "table"){
         const rows = d.rows || [];
         const tbl = rows.length
           ? `<div style="overflow-x:auto"><table>${rows.map((r, idx) => `<tr>${r.map(c => `<${idx === 0 ? "th" : "td"}>${escHtml(c)}</${idx === 0 ? "th" : "td"}>`).join("")}</tr>`).join("")}</table></div>`
           : `<p style="color:var(--ink-3)">空表格</p>`;
-        wrap.innerHTML = `<div class="sheet">${inlineHeader}${tbl}</div>`;
+        paneEl.innerHTML = `<div class="sheet">${inlineHeader}${tbl}</div>`;
       } else if(d.preview_type === "xlsx"){
-        wrap.innerHTML = `<div class="sheet">${inlineHeader}<div id="kbXlsxHost"></div></div>`;
+        paneEl.innerHTML = `<div class="sheet">${inlineHeader}<div class="kb-xlsx-host"></div></div>`;
       } else if(d.preview_type === "image"){
-        wrap.innerHTML = `<div class="sheet">${inlineHeader}<div style="text-align:center"><img src="${escHtml(d.raw_url)}" alt="${escHtml(fname)}" style="max-width:100%;border-radius:10px"></div></div>`;
+        paneEl.innerHTML = `<div class="sheet">${inlineHeader}<div style="text-align:center"><img src="${escHtml(d.raw_url)}" alt="${escHtml(fname)}" style="max-width:100%;border-radius:10px"></div></div>`;
       } else if(d.preview_type === "json"){
-        wrap.innerHTML = `<div class="sheet">${inlineHeader}<pre class="sheet-pre">${escHtml(d.content || "")}</pre></div>`;
+        paneEl.innerHTML = `<div class="sheet">${inlineHeader}<pre class="sheet-pre">${escHtml(d.content || "")}</pre></div>`;
       } else {
-        wrap.innerHTML = `<div class="sheet">${inlineHeader}<div class="sheet-pre">该文件格式暂不支持浏览器内嵌渲染，请点击右上角「下载」查看原件。</div></div>`;
+        paneEl.innerHTML = `<div class="sheet">${inlineHeader}<div class="sheet-pre">该文件格式暂不支持浏览器内嵌渲染，请点击右上角「下载」查看原件。</div></div>`;
       }
 
-      document.getElementById("btnAskFromReader")?.addEventListener("click", () => {
-        openNewChat();
-        openRightPanel("doc", { docId });
-        document.getElementById("cmdInput").value = `请精读《${fname}》，总结其中的核心要求与关键参数，并标注原文页码。`;
-        autoResizeInput(); syncSendButton();
-        document.getElementById("cmdInput").focus();
-      });
-      if(d.preview_type === "docx"){
-        await renderDocxInto(document.getElementById("kbDocxHost"), d.raw_url);
+      stashActivePanelView();
+      wrap.classList.toggle("bleed", isPdfBleed);
+      wrap.classList.toggle("docx-surface", isDocx);
+      wrap.replaceChildren(paneEl);
+      wrap.scrollTop = 0;
+
+      let renderOk = true;
+      if(isDocx){
+        renderOk = await renderDocxInto(paneEl.querySelector(".kb-docx-host"), d.raw_url, null, { isStale });
+        if(isStale()) return;
       } else if(d.preview_type === "markdown"){
-        const hostEl = document.getElementById("kbMdHost");
+        const hostEl = paneEl.querySelector(".kb-md-host");
         renderMathIn(hostEl);
-        if(window.GeoRiskIUI && wrap._iuiSlots?.length) window.GeoRiskIUI.mountInto(hostEl, wrap._iuiSlots, IUI_HOST);
+        if(window.GeoRiskIUI && iuiSlots.length) window.GeoRiskIUI.mountInto(hostEl, iuiSlots, IUI_HOST);
       } else if(d.preview_type === "xlsx"){
-        renderXlsxInto(document.getElementById("kbXlsxHost"), d.sheets || []);
+        renderXlsxInto(paneEl.querySelector(".kb-xlsx-host"), d.sheets || []);
+      }
+
+      S.panelPendingViewKey = null;
+      S.panelActiveViewKey = viewKey;
+      // Don't detach/re-attach PDF iframes across tabs (browsers reload detached iframes),
+      // while still keeping S.panelActiveViewKey so clicking the same PDF again is a 0ms no-op.
+      if(renderOk && d.preview_type !== "pdf"){
+        touchLru(S.panelViewCache, viewKey, {
+          key: viewKey,
+          el: paneEl,
+          scrollTop: 0,
+          docxSurface: isDocx,
+          bleed: isPdfBleed,
+          verSig: String(d.size_bytes || ""),
+          restoreHeader,
+          ready: true,
+        }, 8);
       }
     };
-    if(S.kbDocCache.has(docId)){
+
+    if(!force && S.kbDocCache.has(docId)){
       await renderDocObj(S.kbDocCache.get(docId));
       return;
     }
+    stashActivePanelView();
+    wrap.classList.remove("bleed", "docx-surface");
     wrap.innerHTML = `<div class="sheet">${skelHtml(6)}</div>`;
     try{
       const r = await fetch(`${API}/kb/preview/${encodeURIComponent(docId)}`);
       if(!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       S.kbDocCache.set(docId, d);
-      if(S.activeDocId === docId) await renderDocObj(d);
+      if(!isStale()) await renderDocObj(d);
     }catch(err){
+      if(isStale()) return;
+      S.panelPendingViewKey = null;
+      S.panelActiveViewKey = null;
       wrap.innerHTML = `<div class="sheet"><p style="color:var(--rose)">加载文档失败：${escHtml(err.message)}</p></div>`;
     }
   }
 
-  async function loadReportPreview(){
-    const r = await fetch(`${API}/projects/${S.projectId}/report-preview`);
-    if(r.ok) S.reportPreview = await r.json();
+  async function loadReportPreview({ force = false } = {}){
+    const pid = S.projectId;
+    const knownSig = S.reportInfo?.docx_sig || null;
+    if(!force && S.reportPreview && S.reportPreview._projectId === pid){
+      if(!knownSig || !S.reportPreview.docx_sig || S.reportPreview.docx_sig === knownSig){
+        return S.reportPreview;
+      }
+    }
+    const r = await fetch(`${API}/projects/${pid}/report-preview`);
+    if(r.ok){
+      const data = await r.json();
+      data._projectId = pid;
+      if(S.projectId === pid) S.reportPreview = data;
+      return data;
+    }
     return S.reportPreview;
   }
 
-  async function renderArtifactPreview(){
+  async function renderArtifactPreview({ force = false } = {}){
     const wrap = document.getElementById("panelDocWrap");
+    const pid = S.projectId || "";
     const aid = S.activeArtifactId;
     if(!aid){
+      stashActivePanelView();
+      S.panelRenderSeq++;
+      S.panelPendingViewKey = null;
+      wrap.classList.remove("bleed", "docx-surface");
       wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">点击左侧任意成果即可在此预览内容与历史版本。</p></div>`;
       return;
     }
+
+    let ver = resolveArtifactVersionFast(aid, S.activeArtifactVersion);
+    if(ver) S.activeArtifactVersion = ver;
+    if(!force && ver){
+      const fastKey = `artifact::${pid}::${aid}::v${ver}`;
+      const cached = S.panelViewCache.get(fastKey);
+      if(cached && cached.ready){
+        mountPanelView(cached);
+        return;
+      }
+    }
+
+    const mySeq = ++S.panelRenderSeq;
+    const isStale = () => mySeq !== S.panelRenderSeq || S.projectId !== pid || S.panelTab !== "artifact" || S.activeArtifactId !== aid;
+    S.panelPendingViewKey = ver ? `artifact::${pid}::${aid}::v${ver}` : `artifact::${pid}::${aid}::pending`;
+
+    stashActivePanelView();
+    wrap.classList.remove("bleed", "docx-surface");
     wrap.innerHTML = `<div class="sheet">${skelHtml(6)}</div>`;
     try{
-      let ver = S.activeArtifactVersion;
       if(!ver){
-        const metaRes = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}`);
+        const metaRes = await fetch(`${API}/projects/${pid}/artifacts/${encodeURIComponent(aid)}`);
+        if(isStale()) return;
         if(!metaRes.ok) throw new Error("成果不存在或已删除");
         const md = await metaRes.json();
         ver = md.artifact?.current_version || 1;
         S.activeArtifactVersion = ver;
+        const resolvedKey = `artifact::${pid}::${aid}::v${ver}`;
+        S.panelPendingViewKey = resolvedKey;
+        if(!force){
+          const cached = S.panelViewCache.get(resolvedKey);
+          if(cached && cached.ready){
+            mountPanelView(cached);
+            return;
+          }
+        }
       }
-      const r = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}/v${ver}/preview`);
+      const viewKey = `artifact::${pid}::${aid}::v${ver}`;
+      S.panelPendingViewKey = viewKey;
+      const r = await fetch(`${API}/projects/${pid}/artifacts/${encodeURIComponent(aid)}/v${ver}/preview`);
+      if(isStale()) return;
       if(!r.ok) throw new Error(`加载失败 (HTTP ${r.status})`);
       const d = await r.json();
+      if(isStale()) return;
       const art = d.artifact || {};
       const vObj = d.version || {};
       const versions = art.versions || [];
@@ -5471,14 +5765,14 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       let artUiSlots = [];
       if(d.preview_type === "markdown"){
         const rich = renderMdRich(d.content || "", { allowUi: true });
-        bodyHtml = `<div class="doc-prose" id="artMdHost">${rich.html}</div>`;
+        bodyHtml = `<div class="doc-prose art-md-host">${rich.html}</div>`;
         artUiSlots = rich.slots;
       } else if(d.preview_type === "docx"){
         const figs = d.figures || [];
         const figsHtml = figs.length
           ? `<div class="fig-grid" style="margin-top:16px">${figs.map(f => `<div class="fig-card"><div class="fig-cap">${escHtml(f.label)}</div><img src="${escHtml(f.url)}" alt="${escHtml(f.label)}"></div>`).join("")}</div>`
           : "";
-        bodyHtml = `<div class="docx-flow" id="artDocxHost"></div>` + figsHtml;
+        bodyHtml = `<div class="docx-flow art-docx-host"></div>` + figsHtml;
       } else if(d.preview_type === "geojson"){
         const rows = d.rows || [];
         const cols = rows.length ? Object.keys(rows[0]).slice(0, 8) : [];
@@ -5495,7 +5789,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           ? `<div style="overflow-x:auto"><table>${rows.map((r, idx) => `<tr>${r.map(c => `<${idx === 0 ? "th" : "td"}>${escHtml(c)}</${idx === 0 ? "th" : "td"}>`).join("")}</tr>`).join("")}</table></div>`
           : `<p style="color:var(--ink-3)">空表格</p>`;
       } else if(d.preview_type === "xlsx"){
-        bodyHtml = `<div id="artXlsxHost"></div>`;
+        bodyHtml = `<div class="art-xlsx-host"></div>`;
       } else if(d.preview_type === "json" || d.preview_type === "text"){
         bodyHtml = `<pre class="sheet-pre">${escHtml(d.content || "")}</pre>`;
       } else if(d.preview_type === "image"){
@@ -5512,20 +5806,104 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       const verHeaderEl = versions.length > 1
         ? `<select id="artVerSelect" class="ver-select-inline" title="切换版本">${verOpts}</select>`
         : `<span class="ver-badge">${escHtml(vObj.version_label || "v1")}</span>`;
-      const merged = setSinglePanelHeader(
-        `<div class="panel-doc-title" id="artPanelTitleBox" title="${escHtml(art.title || d.filename)}">
+      const titleHtml = `<div class="panel-doc-title" id="artPanelTitleBox" title="${escHtml(art.title || d.filename)}">
           <b id="artPanelTitleText">${escHtml(art.title || d.filename)}</b>
           ${verHeaderEl}
           <span class="chip-tag ${art.kind === "report" ? "ct-sky" : art.kind === "inventory" ? "ct-rose" : art.kind === "stats" ? "ct-amber" : "ct-teal"}" style="flex-shrink:0">${escHtml(art.kind_label || "分析文档")}</span>
-        </div>`,
-        `${pdfBtn}
+        </div>`;
+      const actsHtml = `${pdfBtn}
          <a class="ghost-btn primary" style="height:28px;padding:0 10px;font-size:12px" href="${escHtml(d.download_url)}" download>下载</a>
-         <button type="button" class="ghost-btn row-more-btn" id="btnArtMore" style="width:28px;height:28px;padding:0;justify-content:center" title="更多操作" aria-label="更多操作">${MORE_SVG}</button>`
-      );
-      wrap.classList.toggle("docx-surface", d.preview_type === "docx");
-      wrap.classList.toggle("bleed", d.preview_type === "pdf" && merged);
+         <button type="button" class="ghost-btn row-more-btn" id="btnArtMore" style="width:28px;height:28px;padding:0;justify-content:center" title="更多操作" aria-label="更多操作">${MORE_SVG}</button>`;
 
-      const evalModel = d.preview_type === "docx" ? d.evaluation?.models?.[0] : null;
+      const startInlineRename = () => {
+        const h2 = document.getElementById("artPanelTitleText");
+        if(!h2 || h2.querySelector("input")) return;
+        const orig = art.title || "";
+        h2.innerHTML = `<input type="text" id="inlineRenameArtInput" value="${escHtml(orig)}" style="font:700 13.5px var(--sans);color:var(--ink);background:var(--bg-soft);border:1px solid var(--accent);border-radius:7px;padding:2px 8px;width:240px;max-width:100%;outline:none">`;
+        const inp = document.getElementById("inlineRenameArtInput");
+        inp.focus(); inp.select();
+        let done = false;
+        const finish = async (save) => {
+          if(done) return; done = true;
+          const nextTitle = inp.value.trim();
+          if(save && nextTitle && nextTitle !== orig){
+            const rr = await fetch(`${API}/projects/${pid}/artifacts/${encodeURIComponent(aid)}`, {
+              method: "PATCH", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ title: nextTitle }),
+            });
+            if(rr.ok){
+              showToast("已更新成果标题");
+              invalidatePanelCacheByPrefix(`artifact::${pid}::${aid}::`);
+              await refreshDeliverables();
+              renderArtifactPreview({ force: true });
+              return;
+            }
+          }
+          h2.textContent = orig || d.filename;
+        };
+        inp.addEventListener("keydown", (ev) => {
+          if(ev.key === "Enter"){ ev.preventDefault(); finish(true); }
+          else if(ev.key === "Escape"){ ev.preventDefault(); finish(false); }
+        });
+        inp.addEventListener("blur", () => finish(true));
+      };
+
+      const deleteCurrentVersion = async () => {
+        if(!(await uiConfirm({ title: "删除历史版本", message: `确认删除版本 ${vObj.version_label} 吗？删除后不可恢复。`, confirmText: "确认删除", danger: true }))) return;
+        const dr = await fetch(`${API}/projects/${pid}/artifacts/${encodeURIComponent(aid)}/v${vObj.version}`, { method: "DELETE" });
+        if(dr.ok){
+          invalidatePanelCacheByPrefix(`artifact::${pid}::${aid}::`);
+          S.activeArtifactVersion = null;
+          showToast(`已删除 ${vObj.version_label}`);
+          await refreshDeliverables();
+          renderArtifactPreview({ force: true });
+        }
+      };
+
+      const deleteAllArtifact = async () => {
+        if(!(await uiConfirm({ title: "永久删除成果", message: `确认永久删除成果「${art.title}」及其全部 ${versions.length} 个版本吗？`, confirmText: "永久删除", danger: true }))) return;
+        const dr = await fetch(`${API}/projects/${pid}/artifacts/${encodeURIComponent(aid)}`, { method: "DELETE" });
+        if(dr.ok){
+          invalidatePanelCacheByPrefix(`artifact::${pid}::${aid}::`);
+          showToast("已删除成果");
+          window.closeRightPanel();
+          await refreshDeliverables();
+        }
+      };
+
+      const restoreHeader = () => {
+        const mergedNow = setSinglePanelHeader(titleHtml, actsHtml);
+        document.getElementById("artVerSelect")?.addEventListener("change", (e) => {
+          S.activeArtifactVersion = Number(e.target.value);
+          syncUrl({ replace: true });
+          renderArtifactPreview();
+        });
+        document.getElementById("btnArtMore")?.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const items = [];
+          if(d.preview_type === "pdf"){
+            items.push({ info: `${vObj.created_by || art.created_by || "Agent"} · ${fmtTime(vObj.created_at || art.updated_at)} · ${sizeStr}` });
+            items.push({ sep: true });
+          }
+          if(art.session_id){
+            items.push({ label: "查看来源对话 →", onClick: () => loadSession(art.session_id) });
+          }
+          items.push({ label: "重命名", onClick: startInlineRename });
+          items.push({ sep: true });
+          if(versions.length > 1){
+            items.push({ label: `删除当前版本 (${vObj.version_label})`, danger: true, onClick: deleteCurrentVersion });
+          }
+          items.push({ label: "删除成果", danger: true, onClick: deleteAllArtifact });
+          openRowActionMenu(ev.currentTarget, items);
+        });
+        return mergedNow;
+      };
+
+      const merged = restoreHeader();
+      const isDocx = d.preview_type === "docx";
+      const isPdfBleed = d.preview_type === "pdf" && merged;
+
+      const evalModel = isDocx ? d.evaluation?.models?.[0] : null;
       const inlineMetricsHtml = evalModel ? `
         <div class="doc-meta-metrics">
           <span class="doc-metric-item accent"><span>空间 CV ROC-AUC</span><strong>${Number(evalModel.roc_auc_mean).toFixed(3)}</strong></span>
@@ -5560,109 +5938,97 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         </div>
         ${inlineMetricsHtml ? `<div class="doc-meta-strip">${inlineMetricsHtml}</div>` : ""}`;
 
-      if(d.preview_type === "pdf" && merged){
-        wrap.classList.add("bleed");
-        wrap.innerHTML = `<iframe class="native-pdf-frame" src="${escHtml(d.raw_url)}#view=FitH" title="${escHtml(art.title || d.filename)}"></iframe>`;
+      const paneEl = document.createElement("div");
+      paneEl.className = "panel-pane-view";
+      if(isPdfBleed){
+        paneEl.innerHTML = `<iframe class="native-pdf-frame" src="${escHtml(d.raw_url)}#view=FitH" title="${escHtml(art.title || d.filename)}"></iframe>`;
       } else {
-        wrap.innerHTML = `<div class="sheet">${topMetaStrip}${bodyHtml}</div>`;
+        paneEl.innerHTML = `<div class="sheet">${topMetaStrip}${bodyHtml}</div>`;
       }
 
-      document.getElementById("artVerSelect")?.addEventListener("change", (e) => {
-        S.activeArtifactVersion = Number(e.target.value);
-        syncUrl({ replace: true });
-        renderArtifactPreview();
-      });
-      if(d.preview_type === "docx"){
-        await renderDocxInto(document.getElementById("artDocxHost"), d.raw_url, d.blocks);
+      wrap.classList.toggle("docx-surface", isDocx);
+      wrap.classList.toggle("bleed", isPdfBleed);
+      wrap.replaceChildren(paneEl);
+      wrap.scrollTop = 0;
+      if(!merged){
+        // Re-bind controls rendered inside paneEl when header wasn't merged
+        restoreHeader();
+      }
+
+      let renderOk = true;
+      if(isDocx){
+        renderOk = await renderDocxInto(paneEl.querySelector(".art-docx-host"), d.raw_url, d.blocks, { isStale });
+        if(isStale()) return;
       } else if(d.preview_type === "markdown"){
-        const hostEl = document.getElementById("artMdHost");
+        const hostEl = paneEl.querySelector(".art-md-host");
         renderMathIn(hostEl);
         if(window.GeoRiskIUI && artUiSlots.length) window.GeoRiskIUI.mountInto(hostEl, artUiSlots, IUI_HOST);
       } else if(d.preview_type === "xlsx"){
-        renderXlsxInto(document.getElementById("artXlsxHost"), d.sheets || []);
+        renderXlsxInto(paneEl.querySelector(".art-xlsx-host"), d.sheets || []);
       }
 
-      const startInlineRename = () => {
-        const h2 = document.getElementById("artPanelTitleText");
-        if(!h2 || h2.querySelector("input")) return;
-        const orig = art.title || "";
-        h2.innerHTML = `<input type="text" id="inlineRenameArtInput" value="${escHtml(orig)}" style="font:700 13.5px var(--sans);color:var(--ink);background:var(--bg-soft);border:1px solid var(--accent);border-radius:7px;padding:2px 8px;width:240px;max-width:100%;outline:none">`;
-        const inp = document.getElementById("inlineRenameArtInput");
-        inp.focus(); inp.select();
-        let done = false;
-        const finish = async (save) => {
-          if(done) return; done = true;
-          const nextTitle = inp.value.trim();
-          if(save && nextTitle && nextTitle !== orig){
-            const rr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}`, {
-              method: "PATCH", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ title: nextTitle }),
-            });
-            if(rr.ok){ showToast("已更新成果标题"); await refreshDeliverables(); }
-          }
-          renderArtifactPreview();
-        };
-        inp.addEventListener("keydown", (ev) => {
-          if(ev.key === "Enter"){ ev.preventDefault(); finish(true); }
-          else if(ev.key === "Escape"){ ev.preventDefault(); finish(false); }
-        });
-        inp.addEventListener("blur", () => finish(true));
-      };
-
-      const deleteCurrentVersion = async () => {
-        if(!(await uiConfirm({ title: "删除历史版本", message: `确认删除版本 ${vObj.version_label} 吗？删除后不可恢复。`, confirmText: "确认删除", danger: true }))) return;
-        const dr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}/v${vObj.version}`, { method: "DELETE" });
-        if(dr.ok){
-          S.activeArtifactVersion = null;
-          showToast(`已删除 ${vObj.version_label}`);
-          await refreshDeliverables();
-          renderArtifactPreview();
-        }
-      };
-
-      const deleteAllArtifact = async () => {
-        if(!(await uiConfirm({ title: "永久删除成果", message: `确认永久删除成果「${art.title}」及其全部 ${versions.length} 个版本吗？`, confirmText: "永久删除", danger: true }))) return;
-        const dr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}`, { method: "DELETE" });
-        if(dr.ok){
-          showToast("已删除成果");
-          window.closeRightPanel();
-          await refreshDeliverables();
-        }
-      };
-
-      document.getElementById("btnArtMore")?.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        const items = [];
-        if(d.preview_type === "pdf"){
-          items.push({ info: `${vObj.created_by || art.created_by || "Agent"} · ${fmtTime(vObj.created_at || art.updated_at)} · ${sizeStr}` });
-          items.push({ sep: true });
-        }
-        if(art.session_id){
-          items.push({ label: "查看来源对话 →", onClick: () => loadSession(art.session_id) });
-        }
-        items.push({ label: "重命名", onClick: startInlineRename });
-        items.push({ sep: true });
-        if(versions.length > 1){
-          items.push({ label: `删除当前版本 (${vObj.version_label})`, danger: true, onClick: deleteCurrentVersion });
-        }
-        items.push({ label: "删除成果", danger: true, onClick: deleteAllArtifact });
-        openRowActionMenu(ev.currentTarget, items);
-      });
+      S.panelPendingViewKey = null;
+      S.panelActiveViewKey = viewKey;
+      if(renderOk && d.preview_type !== "pdf"){
+        touchLru(S.panelViewCache, viewKey, {
+          key: viewKey,
+          el: paneEl,
+          scrollTop: 0,
+          docxSurface: isDocx,
+          bleed: isPdfBleed,
+          verSig: `${vObj.version}:${art.updated_at || ""}:${art.title || ""}`,
+          restoreHeader,
+          ready: true,
+        }, 8);
+      }
     }catch(err){
+      if(isStale()) return;
+      S.panelPendingViewKey = null;
+      S.panelActiveViewKey = null;
       wrap.innerHTML = `<div class="sheet"><p style="color:var(--rose)">${escHtml(err.message)}</p></div>`;
     }
   }
 
-  async function renderReportPreview(){
+  async function renderReportPreview({ force = false } = {}){
     const wrap = document.getElementById("panelDocWrap");
-    wrap.innerHTML = `<div class="sheet">${skelHtml(7)}</div>`;
-    const rp = await loadReportPreview();
+    const pid = S.projectId;
+    const viewKey = `report::${pid}`;
+    const cached = S.panelViewCache.get(viewKey);
+    const knownSig = S.reportInfo?.docx_sig || null;
+    if(!force && cached && cached.ready && (!knownSig || !cached.verSig || cached.verSig === knownSig)){
+      mountPanelView(cached);
+      return;
+    }
+
+    const mySeq = ++S.panelRenderSeq;
+    S.panelPendingViewKey = viewKey;
+    const isStale = () => mySeq !== S.panelRenderSeq || S.projectId !== pid || S.panelTab !== "report";
+
+    // When force-rechecking an already-cached report (e.g. after turn/end), check metadata first without flashing skeleton.
+    if(!cached || !cached.ready){
+      stashActivePanelView();
+      wrap.classList.remove("bleed", "docx-surface");
+      wrap.innerHTML = `<div class="sheet">${skelHtml(7)}</div>`;
+    }
+    const rp = await loadReportPreview({ force: Boolean(force || !cached) });
+    if(isStale()) return;
     if(!rp || !rp.exists){
+      invalidatePanelCacheByPrefix(`report::${pid}`);
+      S.panelPendingViewKey = null;
+      S.panelActiveViewKey = null;
+      wrap.classList.remove("bleed", "docx-surface");
       wrap.innerHTML = `<div class="sheet"><h2>尚未生成评估报告</h2><p>可在左侧对话中点击或输入「区域易发性评价与报告」自动生成 Word 文档。</p></div>`;
       return;
     }
-    wrap.classList.add("docx-surface");
-    wrap.innerHTML = `
+    const verSig = rp.docx_sig || `${rp.filename || ""}:${rp.updated_at || ""}`;
+    if(cached && cached.ready && cached.verSig === verSig){
+      mountPanelView(cached);
+      return;
+    }
+
+    const paneEl = document.createElement("div");
+    paneEl.className = "panel-pane-view";
+    paneEl.innerHTML = `
       <div class="sheet">
         <div class="sheet-hd">
           <div>
@@ -5675,16 +6041,64 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
             <a class="ghost-btn primary" href="${escHtml(rp.download_url)}" download>下载 Word</a>
           </div>
         </div>
-        <div class="docx-flow" id="repDocxHost"></div>
+        <div class="docx-flow rep-docx-host"></div>
       </div>
     `;
-    await renderDocxInto(document.getElementById("repDocxHost"), rp.download_url, rp.blocks);
+    stashActivePanelView();
+    wrap.classList.remove("bleed");
+    wrap.classList.add("docx-surface");
+    wrap.replaceChildren(paneEl);
+    wrap.scrollTop = 0;
+
+    const ok = await renderDocxInto(paneEl.querySelector(".rep-docx-host"), rp.raw_url || rp.download_url, rp.blocks, { isStale });
+    if(isStale()) return;
+    S.panelPendingViewKey = null;
+    if(ok){
+      S.panelActiveViewKey = viewKey;
+      touchLru(S.panelViewCache, viewKey, {
+        key: viewKey,
+        el: paneEl,
+        scrollTop: 0,
+        docxSurface: true,
+        bleed: false,
+        verSig,
+        restoreHeader: null,
+        ready: true,
+      }, 8);
+    } else {
+      S.panelActiveViewKey = null;
+    }
   }
 
-  async function renderChartsPreview(){
+  async function renderChartsPreview({ force = false } = {}){
     const wrap = document.getElementById("panelDocWrap");
-    wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">正在加载模型精度图表…</p></div>`;
-    const rp = await loadReportPreview();
+    const pid = S.projectId;
+    const viewKey = `charts::${pid}`;
+    const cached = S.panelViewCache.get(viewKey);
+    const knownSig = S.reportPreview?._projectId === pid
+      ? (S.reportPreview.version_sig || S.reportPreview.docx_sig || null)
+      : (S.reportInfo?.docx_sig || null);
+    if(!force && cached && cached.ready && (!knownSig || !cached.verSig || cached.verSig === knownSig || cached.docxSig === knownSig)){
+      mountPanelView(cached);
+      return;
+    }
+
+    const mySeq = ++S.panelRenderSeq;
+    S.panelPendingViewKey = viewKey;
+    const isStale = () => mySeq !== S.panelRenderSeq || S.projectId !== pid || S.panelTab !== "charts";
+
+    if(!cached || !cached.ready){
+      stashActivePanelView();
+      wrap.classList.remove("bleed", "docx-surface");
+      wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">正在加载模型精度图表…</p></div>`;
+    }
+    const rp = await loadReportPreview({ force: Boolean(force) });
+    if(isStale()) return;
+    const verSig = rp?.version_sig || rp?.docx_sig || `${rp?.updated_at || ""}`;
+    if(cached && cached.ready && cached.verSig === verSig){
+      mountPanelView(cached);
+      return;
+    }
     const m = rp?.evaluation?.models?.[0];
     const kpiHtml = m ? `
       <div class="kpi-row">
@@ -5697,7 +6111,27 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     const figsHtml = figs.length
       ? `<div class="fig-grid">${figs.map(f => `<div class="fig-card"><div class="fig-cap">${escHtml(f.label)}</div><img src="${escHtml(f.url)}" alt="${escHtml(f.label)}"></div>`).join("")}</div>`
       : `<div class="sheet"><p>暂无验证图表，运行区域易发性评价后会自动生成。</p></div>`;
-    wrap.innerHTML = kpiHtml + figsHtml;
+    const paneEl = document.createElement("div");
+    paneEl.className = "panel-pane-view";
+    paneEl.innerHTML = kpiHtml + figsHtml;
+
+    stashActivePanelView();
+    wrap.classList.remove("bleed", "docx-surface");
+    wrap.replaceChildren(paneEl);
+    wrap.scrollTop = 0;
+    S.panelPendingViewKey = null;
+    S.panelActiveViewKey = viewKey;
+    touchLru(S.panelViewCache, viewKey, {
+      key: viewKey,
+      el: paneEl,
+      scrollTop: 0,
+      docxSurface: false,
+      bleed: false,
+      verSig,
+      docxSig: rp?.docx_sig || null,
+      restoreHeader: null,
+      ready: true,
+    }, 8);
   }
 
   /* ---------- Navigation & Theme ---------- */
@@ -5875,14 +6309,14 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         if(r.docId){
           await openRightPanel("doc", { docId: r.docId });
         } else if(S.panelTab){
-          S.panelTab = null; S.panelFull = false; syncSplitLayout();
+          stashActivePanelView(); S.panelTab = null; S.panelFull = false; syncSplitLayout();
         }
       } else if(r.nav === "deliverables"){
         switchNav("deliverables", { keepPanel: Boolean(r.artifactId) });
         if(r.artifactId){
           await openRightPanel("artifact", { artifactId: r.artifactId, version: r.version });
         } else if(S.panelTab){
-          S.panelTab = null; S.panelFull = false; syncSplitLayout();
+          stashActivePanelView(); S.panelTab = null; S.panelFull = false; syncSplitLayout();
         }
       } else if(r.nav === "cost"){
         switchNav("cost");
@@ -5902,6 +6336,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${nav}`));
     document.querySelectorAll("[data-nav]").forEach(b => b.classList.toggle("active", b.dataset.nav === nav));
     if(nav === "map" || (changed && !keepPanel)){
+      stashActivePanelView();
+      S.panelPendingViewKey = null;
+      S.panelRenderSeq++;
       S.panelTab = null; S.panelFull = false; S.activeDelivAction = null;
       syncSplitLayout();
     }
@@ -6073,6 +6510,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
               const r = await fetch(`${API}/kb/documents/${encodeURIComponent(doc.doc_id)}`, { method: "DELETE" });
               if(r.ok){
                 S.kbDocCache.delete(doc.doc_id);
+                invalidatePanelDocCache(doc.doc_id);
                 if(S.activeDocId === doc.doc_id){ S.activeDocId = null; closeRightPanel(); }
                 await refreshKbDocs();
                 showToast(`已删除《${doc.filename}》`);
@@ -6294,6 +6732,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           if(!(await uiConfirm({ title: "永久删除成果", message: `确认删除成果「${item.title}」及其全部历史版本吗？`, confirmText: "永久删除", danger: true }))) return;
           const dr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(item.artifact_id)}`, { method: "DELETE" });
           if(dr.ok){
+            invalidatePanelCacheByPrefix(`artifact::${S.projectId}::${item.artifact_id}::`);
             if(S.activeArtifactId === item.artifact_id) window.closeRightPanel();
             showToast("已删除成果");
             await refreshDeliverables();
@@ -6448,7 +6887,8 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       const art = res.artifact;
       showToast(`已保存成果「${art?.title || ""}」${art?.version_label || ""}`);
       if(art?.artifact_id){
-        openRightPanel("artifact", { artifactId: art.artifact_id, version: art.current_version });
+        invalidatePanelCacheByPrefix(`artifact::${S.projectId}::${art.artifact_id}::`);
+        openRightPanel("artifact", { artifactId: art.artifact_id, version: art.current_version, force: true });
       }
     } else {
       const err = await r.json().catch(() => ({}));
@@ -7168,7 +7608,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         version: routeVersion || null,
         persist: false,
       });
-    } else if(S.panelTab){ S.panelTab = null; S.panelFull = false; syncSplitLayout(); syncUrl({ replace: true }); }
+    } else if(S.panelTab){ stashActivePanelView(); S.panelTab = null; S.panelFull = false; syncSplitLayout(); syncUrl({ replace: true }); }
   }
 
   /* ---------- Intelligent UI Host Bridge & Markdown (GFM + KaTeX + Streaming UI Blocks) ---------- */
@@ -7896,8 +8336,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           appendPostTurnActions();
           const lastArt = (S.turnArtifacts && S.turnArtifacts.length) ? S.turnArtifacts[S.turnArtifacts.length - 1] : null;
           if(lastArt){
-            openRightPanel("artifact", { artifactId: lastArt.artifact_id, version: lastArt.version });
-          } else if(S.turnGeneratedReport && S.reportInfo?.exists) openRightPanel("report");
+            invalidatePanelCacheByPrefix(`artifact::${S.projectId}::${lastArt.artifact_id}::`);
+            openRightPanel("artifact", { artifactId: lastArt.artifact_id, version: lastArt.version, force: true });
+          } else if(S.turnGeneratedReport && S.reportInfo?.exists) openRightPanel("report", { force: true });
           else if(S.turnUsedMap && S.panelTab !== "map") openRightPanel("map");
           S.streamingBubble = null; S.streamingText = ""; S.turnArtifacts = [];
           if(completedSid){
@@ -8079,7 +8520,17 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         if(b){ S.bounds = b; S._hasRealBounds = true; }
         syncLayersFromManifest(ld, { resetActive: S._layersProjectId !== S.projectId });
       }
-      if(rr.ok) S.reportInfo = await rr.json();
+      if(rr.ok){
+        const nextRep = await rr.json();
+        const prevSig = S.reportInfo?.docx_sig || null;
+        const nextSig = nextRep?.docx_sig || null;
+        S.reportInfo = nextRep;
+        if((prevSig && nextSig && prevSig !== nextSig) || (prevSig && !nextRep?.exists)){
+          S.reportPreview = null;
+          invalidatePanelCacheByPrefix(`report::${S.projectId}`);
+          invalidatePanelCacheByPrefix(`charts::${S.projectId}`);
+        }
+      }
       if(loadHeavyAssets){
         S.spatialAssetsLoaded = true;
         await Promise.all([
@@ -8383,8 +8834,12 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     const targetObj = (S.projectsList || []).find(p => p.project_id === pid || (p.slug && p.slug === pid));
     S.projectId = targetObj ? targetObj.project_id : pid;
     S.projectSlug = targetObj ? (targetObj.slug || targetObj.project_id) : pid;
+    clearPanelViewCache();
     S.savedRoi = null; S.lastStats = null; S.insarGrid = null; S.reportPreview = null;
     S.activeArtifactId = null; S.activeArtifactVersion = null; S.artPage = 1; S.activeDocId = null;
+    if(S.panelTab && S.panelTab !== "map"){
+      S.panelTab = null; S.panelFull = false; syncSplitLayout();
+    }
     if(S.sessionId){
       const curMeta = (S.sessionMetaAll || {})[S.sessionId];
       if(curMeta && curMeta.projectId && curMeta.projectId !== S.projectId){
@@ -9811,7 +10266,16 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       }
       syncLayersFromManifest(ld, { resetActive: !fromCache && S._layersProjectId !== S.projectId });
     }
-    if(boot.reportStatus) S.reportInfo = boot.reportStatus;
+    if(boot.reportStatus){
+      const prevSig = S.reportInfo?.docx_sig || null;
+      const nextSig = boot.reportStatus?.docx_sig || null;
+      S.reportInfo = boot.reportStatus;
+      if((prevSig && nextSig && prevSig !== nextSig) || (prevSig && !boot.reportStatus?.exists)){
+        S.reportPreview = null;
+        invalidatePanelCacheByPrefix(`report::${S.projectId}`);
+        invalidatePanelCacheByPrefix(`charts::${S.projectId}`);
+      }
+    }
     if(typeof boot.lastEventSeq === "number") S.lastEventSeq = boot.lastEventSeq;
     if(Array.isArray(boot.kbLibraries)){ S.kbLibraries = boot.kbLibraries; syncKbUploadOptions(); }
     if(Array.isArray(boot.kbDocs)){
