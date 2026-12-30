@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,6 +11,10 @@ from typing import Any
 
 from .config import GeoRiskSettings
 from .db import get_db
+
+_FILE_META_LOCK = threading.Lock()
+_FILE_META_CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+_FILE_META_MAX = 512
 
 
 RASTER_LAYER_SPECS: list[dict[str, str]] = [
@@ -874,11 +879,19 @@ class ProjectStore:
         rdir = pdir / "rasters"
         if rdir.is_dir():
             for fp in sorted(rdir.glob("*.tif")):
+                st = fp.stat()
+                stamp = (st.st_mtime_ns, st.st_size)
+                cache_key = f"r:{fp}"
+                with _FILE_META_LOCK:
+                    hit = _FILE_META_CACHE.get(cache_key)
+                if hit and hit[0] == stamp:
+                    rasters.append(dict(hit[1]))
+                    continue
                 info: dict[str, Any] = {
                     "id": fp.stem,
                     "filename": fp.name,
-                    "size_bytes": fp.stat().st_size,
-                    "updated_at": int(fp.stat().st_mtime),
+                    "size_bytes": st.st_size,
+                    "updated_at": int(st.st_mtime),
                 }
                 try:
                     with rasterio.open(fp) as src:
@@ -898,17 +911,29 @@ class ProjectStore:
                         })
                 except Exception as exc:
                     info.update({"valid": False, "error": str(exc)})
+                with _FILE_META_LOCK:
+                    if len(_FILE_META_CACHE) >= _FILE_META_MAX:
+                        _FILE_META_CACHE.pop(next(iter(_FILE_META_CACHE)), None)
+                    _FILE_META_CACHE[cache_key] = (stamp, dict(info))
                 rasters.append(info)
 
         vectors: list[dict[str, Any]] = []
         vdir = pdir / "vectors"
         if vdir.is_dir():
             for fp in sorted(vdir.glob("*.geojson")):
+                st = fp.stat()
+                stamp = (st.st_mtime_ns, st.st_size)
+                cache_key = f"v:{fp}"
+                with _FILE_META_LOCK:
+                    hit = _FILE_META_CACHE.get(cache_key)
+                if hit and hit[0] == stamp:
+                    vectors.append(dict(hit[1]))
+                    continue
                 info = {
                     "id": fp.stem,
                     "filename": fp.name,
-                    "size_bytes": fp.stat().st_size,
-                    "updated_at": int(fp.stat().st_mtime),
+                    "size_bytes": st.st_size,
+                    "updated_at": int(st.st_mtime),
                 }
                 try:
                     fc = json.loads(fp.read_text(encoding="utf-8"))
@@ -922,6 +947,10 @@ class ProjectStore:
                     })
                 except Exception as exc:
                     info.update({"valid": False, "error": str(exc)})
+                with _FILE_META_LOCK:
+                    if len(_FILE_META_CACHE) >= _FILE_META_MAX:
+                        _FILE_META_CACHE.pop(next(iter(_FILE_META_CACHE)), None)
+                    _FILE_META_CACHE[cache_key] = (stamp, dict(info))
                 vectors.append(info)
 
         r_ids = {r["id"] for r in rasters if r.get("valid")}

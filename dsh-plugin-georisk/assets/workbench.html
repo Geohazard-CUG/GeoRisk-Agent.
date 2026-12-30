@@ -5,11 +5,37 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>GeoRisk</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='2' y1='2' x2='30' y2='30' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0%25' stop-color='%230D9488'/%3E%3Cstop offset='100%25' stop-color='%230284C7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8.5' fill='url(%23g)'/%3E%3Ccircle cx='13.5' cy='7.8' r='1.75' fill='%23fff'/%3E%3Cpath d='M6.5 21.5L13.5 11.5L17.8 17.4L21.3 13.2L25.5 21.5' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M8.5 25.2C13.2 23.5 18.8 23.5 23.5 25.2' stroke='%23fff' stroke-opacity='.58' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/georisk/vendor/katex/katex.min.css">
 <script defer src="/georisk/vendor/marked.min.js"></script>
-<script defer src="/georisk/vendor/katex/katex.min.js"></script>
-<script defer src="/georisk/vendor/katex/auto-render.min.js"></script>
-<script defer src="/georisk/vendor/georisk-iui.js?v=4"></script>
+<script defer src="/georisk/vendor/georisk-iui.js?v=5"></script>
+<!-- Global Command Palette (⌘K) -->
+<div class="cmdk-bg" id="cmdkModal" role="dialog" aria-modal="true" aria-label="快速跳转与命令面板">
+  <div class="cmdk-box">
+    <div class="cmdk-hd">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+      <input id="cmdkInput" type="text" placeholder="搜索项目、视图、历史对话、文档、成果或快捷操作…" autocomplete="off" spellcheck="false">
+      <span class="kbd-chip">ESC</span>
+    </div>
+    <div class="cmdk-list" id="cmdkList"></div>
+    <div class="cmdk-ft">
+      <span><span class="kbd-chip">↑↓</span>选择 · <span class="kbd-chip">↵</span>执行</span>
+      <span><span class="kbd-chip">⌘\</span>侧栏 · <span class="kbd-chip">⌘⇧O</span>新对话</span>
+    </div>
+  </div>
+</div>
+
+<!-- Custom In-App Confirm & Prompt Dialog (Replaces native window.confirm/prompt) -->
+<div class="ui-dialog-bg" id="uiDialogBg" role="dialog" aria-modal="true">
+  <div class="ui-dialog">
+    <h3 id="uiDialogTitle">确认操作</h3>
+    <p id="uiDialogMsg"></p>
+    <input id="uiDialogInput" class="hidden" type="text" autocomplete="off">
+    <div class="ui-dialog-acts">
+      <button type="button" class="ghost-btn" id="uiDialogCancel">取消</button>
+      <button type="button" class="ghost-btn primary" id="uiDialogOk">确认</button>
+    </div>
+  </div>
+</div>
+
 <script>
 (function(){
   try{
@@ -23,57 +49,60 @@
 </script>
 <style>
 :root{
-  --bg:#EEF1F6;
+  --bg:#F2F4F8;
   --bg-rail:#FFFFFF;
   --bg-elev:#FFFFFF;
-  --bg-soft:#F4F6FA;
-  --bg-hover:rgba(15,23,42,.045);
-  --bg-active:rgba(15,23,42,.072);
+  --bg-soft:#F6F8FB;
+  --bg-hover:rgba(15,23,42,.042);
+  --bg-active:rgba(15,23,42,.068);
   --bg-glass:rgba(255,255,255,.88);
   --bg-glass-strong:rgba(255,255,255,.96);
-  --border:rgba(15,23,42,.095);
-  --border-soft:rgba(15,23,42,.06);
-  --card-border:rgba(15,23,42,.068);
-  --border-hi:rgba(13,148,136,.42);
+  --border:rgba(15,23,42,.09);
+  --border-soft:rgba(15,23,42,.058);
+  --card-border:rgba(15,23,42,.07);
+  --border-hi:rgba(13,148,136,.38);
   --ink:#0F172A;
   --ink-2:#334155;
   --ink-3:#64748B;
   --ink-4:#94A3B8;
   --accent:#0D9488;
-  --accent-bg:rgba(13,148,136,.095);
+  --accent-bg:rgba(13,148,136,.088);
   --accent-ink:#0F766E;
+  --cta-bg:#0F172A;
+  --cta-hover:#1E293B;
+  --cta-ink:#FFFFFF;
   --sky:#0284C7;
-  --sky-bg:rgba(2,132,199,.095);
+  --sky-bg:rgba(2,132,199,.09);
   --amber:#D97706;
-  --amber-bg:rgba(217,119,6,.10);
+  --amber-bg:rgba(217,119,6,.095);
   --rose:#E11D48;
-  --rose-bg:rgba(225,29,72,.095);
-  --code-bg:rgba(15,23,42,.055);
-  --pre-bg:#F4F6FA;
+  --rose-bg:rgba(225,29,72,.09);
+  --code-bg:rgba(15,23,42,.052);
+  --pre-bg:#F6F8FB;
   --rim:none;
-  --shadow-xs:0 1px 2px rgba(15,23,42,.04),0 1px 1px rgba(15,23,42,.02);
-  --shadow-card:0 1px 2px rgba(15,23,42,.03),0 8px 24px -4px rgba(15,23,42,.045);
-  --shadow-sm:0 4px 14px -2px rgba(15,23,42,.07),0 1px 3px rgba(15,23,42,.04);
-  --shadow-md:0 18px 46px -8px rgba(15,23,42,.14),0 4px 12px rgba(15,23,42,.05);
-  --shadow-composer:0 2px 6px rgba(15,23,42,.04),0 12px 28px -8px rgba(15,23,42,.075);
+  --shadow-xs:0 1px 2px rgba(15,23,42,.038),0 1px 1px rgba(15,23,42,.02);
+  --shadow-card:0 1px 2px rgba(15,23,42,.028),0 8px 28px -6px rgba(15,23,42,.052);
+  --shadow-sm:0 4px 16px -3px rgba(15,23,42,.075),0 1px 3px rgba(15,23,42,.035);
+  --shadow-md:0 20px 52px -10px rgba(15,23,42,.16),0 4px 14px rgba(15,23,42,.055);
+  --shadow-composer:0 2px 6px rgba(15,23,42,.035),0 12px 30px -8px rgba(15,23,42,.08);
   --rail-w:258px;
   --panel-w:48%;
   --sans:"PingFang SC",-apple-system,BlinkMacSystemFont,"SF Pro Display","Hiragino Sans GB","Microsoft YaHei",sans-serif;
   --mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace;
 }
 html[data-theme="dark"]{
-  --bg:#080A0F;
-  --bg-rail:#10131B;
-  --bg-elev:#10131B;
-  --bg-soft:#171C27;
-  --bg-hover:rgba(255,255,255,.055);
-  --bg-active:rgba(255,255,255,.09);
-  --bg-glass:rgba(16,19,27,.86);
-  --bg-glass-strong:rgba(16,19,27,.95);
+  --bg:#070A10;
+  --bg-rail:#0E121B;
+  --bg-elev:#0E121B;
+  --bg-soft:#151B27;
+  --bg-hover:rgba(255,255,255,.052);
+  --bg-active:rgba(255,255,255,.088);
+  --bg-glass:rgba(14,18,27,.86);
+  --bg-glass-strong:rgba(14,18,27,.95);
   --border:rgba(255,255,255,.095);
-  --border-soft:rgba(255,255,255,.058);
+  --border-soft:rgba(255,255,255,.056);
   --card-border:rgba(255,255,255,.075);
-  --border-hi:rgba(45,212,191,.44);
+  --border-hi:rgba(45,212,191,.42);
   --ink:#F4F6FA;
   --ink-2:#C8D1E0;
   --ink-3:#8E99AD;
@@ -81,6 +110,9 @@ html[data-theme="dark"]{
   --accent:#2DD4BF;
   --accent-bg:rgba(45,212,191,.12);
   --accent-ink:#5EEAD4;
+  --cta-bg:#14B8A6;
+  --cta-hover:#2DD4BF;
+  --cta-ink:#042F2E;
   --sky:#38BDF8;
   --sky-bg:rgba(56,189,248,.12);
   --amber:#FBBF24;
@@ -89,12 +121,12 @@ html[data-theme="dark"]{
   --rose-bg:rgba(251,113,133,.13);
   --code-bg:rgba(0,0,0,.38);
   --pre-bg:#0A0D14;
-  --rim:inset 0 1px 0 rgba(255,255,255,.045);
+  --rim:inset 0 1px 0 rgba(255,255,255,.048);
   --shadow-xs:0 1px 2px rgba(0,0,0,.34);
-  --shadow-card:inset 0 1px 0 rgba(255,255,255,.045),0 1px 2px rgba(0,0,0,.42),0 10px 28px rgba(0,0,0,.34);
-  --shadow-sm:inset 0 1px 0 rgba(255,255,255,.05),0 8px 24px rgba(0,0,0,.42);
-  --shadow-md:inset 0 1px 0 rgba(255,255,255,.06),0 22px 56px rgba(0,0,0,.60);
-  --shadow-composer:inset 0 1px 0 rgba(255,255,255,.05),0 8px 26px rgba(0,0,0,.38);
+  --shadow-card:inset 0 1px 0 rgba(255,255,255,.048),0 1px 2px rgba(0,0,0,.44),0 12px 32px rgba(0,0,0,.36);
+  --shadow-sm:inset 0 1px 0 rgba(255,255,255,.05),0 8px 24px rgba(0,0,0,.44);
+  --shadow-md:inset 0 1px 0 rgba(255,255,255,.06),0 24px 60px rgba(0,0,0,.64);
+  --shadow-composer:inset 0 1px 0 rgba(255,255,255,.05),0 8px 26px rgba(0,0,0,.40);
 }
 
 @keyframes popIn{from{opacity:0;transform:translateY(-4px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
@@ -484,10 +516,10 @@ html[data-theme="dark"] .nav-btn.primary-new:hover{background:rgba(45,212,191,.1
 .ghost-btn:hover{border-color:var(--border-hi);color:var(--accent-ink);background:var(--accent-bg)}
 .ghost-btn:active{transform:scale(.97)}
 .ghost-btn.primary{
-  background:linear-gradient(135deg,#0D9488,#0284C7);border-color:transparent;color:#fff;
-  box-shadow:0 2px 10px rgba(13,148,136,.24);
+  background:var(--cta-bg);border-color:transparent;color:var(--cta-ink);
+  box-shadow:0 2px 8px rgba(15,23,42,.16);
 }
-.ghost-btn.primary:hover{filter:brightness(1.06);color:#fff;box-shadow:0 4px 14px rgba(13,148,136,.32)}
+.ghost-btn.primary:hover{background:var(--cta-hover);color:var(--cta-ink);box-shadow:0 4px 14px rgba(15,23,42,.22);transform:translateY(-.5px)}
 .ghost-btn.danger{color:var(--rose);border-color:rgba(225,29,72,.30);background:var(--rose-bg);box-shadow:none}
 .ghost-btn svg{width:14px;height:14px}
 
@@ -743,15 +775,15 @@ html[data-theme="dark"] .composer:focus-within{background:#141925;box-shadow:var
 }
 .comp-line textarea::placeholder{color:var(--ink-4)}
 .send-btn{
-  width:34px;height:34px;border-radius:11px;border:0;cursor:pointer;flex-shrink:0;
-  background:linear-gradient(135deg,#0D9488,#0284C7);color:#fff;
-  box-shadow:0 2px 8px rgba(13,148,136,.28);
+  width:34px;height:34px;border-radius:10px;border:0;cursor:pointer;flex-shrink:0;
+  background:var(--cta-bg);color:var(--cta-ink);
+  box-shadow:0 2px 8px rgba(15,23,42,.18);
   display:inline-flex;align-items:center;justify-content:center;transition:all .14s;
 }
-.send-btn:hover{filter:brightness(1.07);transform:translateY(-.5px)}
+.send-btn:hover{background:var(--cta-hover);transform:translateY(-.5px)}
 .send-btn:active{transform:scale(.94)}
-.send-btn.idle-empty{opacity:.42;box-shadow:none}
-.send-btn.stop{background:linear-gradient(135deg,#E11D48,#F43F5E);opacity:1;box-shadow:0 2px 8px rgba(225,29,72,.30)}
+.send-btn.idle-empty{opacity:.35;box-shadow:none}
+.send-btn.stop{background:#E11D48;color:#fff;opacity:1;box-shadow:0 2px 8px rgba(225,29,72,.32)}
 .send-btn svg{width:15px;height:15px}
 
 /* ===== RIGHT CONTEXTUAL FLOATING CARD ===== */
@@ -924,17 +956,17 @@ html[data-theme="dark"] .composer:focus-within{background:#141925;box-shadow:var
 
 .map-bl{
   position:absolute;left:14px;bottom:14px;z-index:15;
-  display:flex;flex-direction:column;gap:5px;pointer-events:none;max-width:420px;
+  display:flex;flex-direction:column;gap:5px;pointer-events:none;max-width:calc(100% - 28px);
   transition:bottom .18s ease;
 }
 #view-map.active .map-bl{bottom:72px}
 .micro-pill,.legend-strip{
   background:var(--bg-glass);backdrop-filter:blur(14px);
-  border:1px solid var(--border);border-radius:999px;padding:4px 11px;
-  font:11px/1.3 var(--mono);color:var(--ink-2);display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;width:fit-content;
+  border:1px solid var(--border);border-radius:999px;padding:4px 12px;
+  font:11px/1.3 var(--mono);color:var(--ink-2);display:inline-flex;align-items:center;gap:8px;flex-wrap:nowrap;white-space:nowrap;width:fit-content;
   box-shadow:var(--shadow-xs);
 }
-.legend-strip{font-family:var(--sans)}
+.legend-strip{font-family:var(--sans);flex-wrap:wrap;white-space:normal}
 .lg-item{display:inline-flex;align-items:center;gap:4px}
 
 .map-drawer{
@@ -1772,6 +1804,180 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   .map-tr{right:8px;max-width:calc(42% - 8px)}
   .mpill{height:30px;padding:0 9px;font-size:11.5px}
 }
+
+/* ===== v2 FLAGSHIP UX: COMMAND PALETTE, SLASH MENU, SWIPE, PROBE, SKELETONS, CUSTOM DIALOGS ===== */
+.msg{content-visibility:auto;contain-intrinsic-size:120px}
+.list-table tbody tr{content-visibility:auto;contain-intrinsic-size:48px}
+.rail-cmd-btn{
+  appearance:none;width:100%;height:31px;padding:0 9px;margin-top:6px;border-radius:8px;
+  background:var(--bg-soft);border:1px solid var(--border-soft);color:var(--ink-3);
+  display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer;
+  font:520 11.8px var(--sans);transition:all .14s;
+}
+.rail-cmd-btn:hover{background:var(--bg-hover);border-color:var(--border-hi);color:var(--ink)}
+.rail-cmd-btn span{display:inline-flex;align-items:center;gap:6px}
+.kbd-chip{
+  font:600 10.2px/1.2 var(--mono);padding:2px 5.5px;border-radius:5px;
+  background:var(--bg-elev);border:1px solid var(--border);color:var(--ink-3);
+}
+.cmdk-bg{
+  position:fixed;inset:0;z-index:130;background:rgba(15,23,42,.44);backdrop-filter:blur(7px);
+  display:none;align-items:flex-start;justify-content:center;padding:min(14vh,110px) 16px 24px;
+}
+.cmdk-bg.open{display:flex}
+.cmdk-box{
+  width:min(580px,100%);background:var(--bg-elev);border:1px solid var(--border);
+  border-radius:16px;box-shadow:var(--shadow-md);overflow:hidden;display:flex;flex-direction:column;
+  animation:modalIn .16s cubic-bezier(.16,1,.3,1);
+}
+.cmdk-hd{
+  display:flex;align-items:center;gap:10px;padding:12px 15px;border-bottom:1px solid var(--border-soft);
+}
+.cmdk-hd svg{width:16px;height:16px;color:var(--ink-3);flex-shrink:0}
+.cmdk-hd input{
+  flex:1;min-width:0;border:0;background:transparent;outline:none;font:500 14px var(--sans);color:var(--ink);
+}
+.cmdk-hd input::placeholder{color:var(--ink-4)}
+.cmdk-list{max-height:min(56vh,400px);overflow-y:auto;padding:6px}
+.cmdk-grp{font:650 10.8px var(--sans);color:var(--ink-4);padding:8px 10px 4px;letter-spacing:.03em}
+.cmdk-item{
+  appearance:none;border:0;background:transparent;width:100%;padding:8px 10px;border-radius:9px;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;
+  color:var(--ink-2);font:520 12.8px var(--sans);text-align:left;transition:background .1s,color .1s;
+}
+.cmdk-item.active,.cmdk-item:hover{background:var(--accent-bg);color:var(--ink)}
+.cmdk-item-l{display:flex;align-items:center;gap:9px;min-width:0}
+.cmdk-item-ic{
+  width:24px;height:24px;border-radius:6px;background:var(--bg-soft);border:1px solid var(--border-soft);
+  display:inline-flex;align-items:center;justify-content:center;font:700 11px var(--mono);color:var(--accent-ink);flex-shrink:0;
+}
+.cmdk-item-sub{font-size:11.2px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
+.cmdk-ft{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;
+  border-top:1px solid var(--border-soft);background:var(--bg-soft);font-size:11px;color:var(--ink-3);
+}
+.cmdk-ft span{display:inline-flex;align-items:center;gap:5px}
+
+/* Slash command popup above composer */
+.composer-area{position:relative}
+.slash-pop{
+  position:absolute;left:50%;bottom:calc(100% - 2px);transform:translateX(-50%);
+  width:min(740px,calc(100% - 36px));z-index:45;display:none;
+  background:var(--bg-elev);border:1px solid var(--border);border-radius:14px;
+  box-shadow:var(--shadow-md);padding:6px;max-height:280px;overflow-y:auto;
+}
+.split-body.has-panel .slash-pop{width:calc(100% - 36px)}
+.slash-pop.open{display:block;animation:popIn .13s cubic-bezier(.16,1,.3,1)}
+.slash-item{
+  appearance:none;border:0;background:transparent;width:100%;padding:8px 10px;border-radius:9px;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;text-align:left;
+  transition:background .1s;
+}
+.slash-item.active,.slash-item:hover{background:var(--accent-bg)}
+.slash-cmd{font:700 12.2px var(--mono);color:var(--accent-ink);min-width:74px}
+.slash-title{font:620 12.5px var(--sans);color:var(--ink)}
+.slash-desc{font-size:11.5px;color:var(--ink-3);margin-left:auto;text-align:right}
+
+/* Home Live Telemetry Strip */
+.home-telemetry{
+  display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;
+  margin:0 auto 22px;max-width:684px;
+}
+.tel-chip{
+  appearance:none;border:1px solid var(--border-soft);background:var(--bg-soft);color:var(--ink-2);
+  height:28px;padding:0 11px;border-radius:999px;font:540 11.6px/1 var(--sans);
+  display:inline-flex;align-items:center;gap:6px;cursor:pointer;transition:all .14s;
+}
+.tel-chip:hover{border-color:var(--border-hi);background:var(--bg-elev);color:var(--accent-ink);transform:translateY(-1px)}
+.tel-dot{width:6.5px;height:6.5px;border-radius:50%;background:#10B981;flex-shrink:0}
+.tel-dot.warn{background:var(--amber)}
+.starter-slash{
+  font:600 10.5px var(--mono);color:var(--ink-4);background:var(--bg-soft);
+  padding:2px 6px;border-radius:5px;border:1px solid var(--border-soft);margin-left:auto;
+}
+.starter:hover .starter-slash{color:var(--accent-ink);border-color:var(--border-hi);background:var(--accent-bg)}
+
+/* Streaming cursor pulse & skeleton loaders */
+.stream-cursor{
+  display:inline-block;width:2px;height:14px;background:var(--accent);vertical-align:-2px;margin-left:3px;
+  border-radius:1px;animation:grBlink .85s steps(2,start) infinite;
+}
+@keyframes grBlink{to{opacity:0}}
+.skel-wrap{display:flex;flex-direction:column;gap:10px;padding:18px 8px}
+.skel-line{
+  height:13px;border-radius:7px;
+  background:linear-gradient(90deg,var(--bg-soft) 20%,var(--bg-hover) 50%,var(--bg-soft) 80%);
+  background-size:220% 100%;animation:iuiShimmer 1.25s linear infinite;
+}
+
+/* Map Cartographic Scale Bar + Split-Swipe Divider + Pixel Probe Card */
+.scale-bar-wrap{display:inline-flex;align-items:center;gap:6px}
+.scale-bar-line{
+  height:5px;border:1.5px solid var(--ink-2);border-top:0;min-width:28px;display:inline-block;
+}
+.swipe-line{
+  position:absolute;top:0;bottom:0;z-index:12;width:2px;background:#FFFFFF;
+  box-shadow:0 0 0 1px rgba(15,23,42,.35),0 0 16px rgba(0,0,0,.35);
+  pointer-events:none;display:none;
+}
+.swipe-line.show{display:block}
+.swipe-handle{
+  position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+  width:34px;height:34px;border-radius:50%;background:var(--bg-glass-strong);
+  border:2px solid var(--accent);color:var(--accent-ink);box-shadow:var(--shadow-md);
+  display:flex;align-items:center;justify-content:center;font:700 12px var(--mono);
+  cursor:ew-resize;pointer-events:auto;touch-action:none;
+}
+.swipe-badge{
+  position:absolute;top:56px;z-index:13;padding:3px 9px;border-radius:999px;
+  background:var(--bg-glass-strong);border:1px solid var(--border);font:600 11px var(--sans);
+  color:var(--ink);box-shadow:var(--shadow-xs);pointer-events:none;display:none;white-space:nowrap;
+}
+.swipe-badge.show{display:block}
+.map-probe-card{
+  position:absolute;right:14px;bottom:14px;z-index:19;width:264px;max-width:calc(100% - 28px);
+  background:var(--bg-glass-strong);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);
+  border:1px solid var(--border);border-radius:14px;padding:11px 13px;box-shadow:var(--shadow-md);
+  display:none;flex-direction:column;gap:8px;animation:popIn .15s cubic-bezier(.16,1,.3,1);
+  transition:bottom .18s ease;
+}
+#view-map.active .map-probe-card{bottom:74px}
+.map-probe-card.open{display:flex}
+.map-probe-hd{display:flex;align-items:center;justify-content:space-between;gap:6px;font:650 11.5px var(--mono);color:var(--ink)}
+.map-probe-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.map-probe-cell{background:var(--bg-soft);border:1px solid var(--border-soft);border-radius:8px;padding:5px 8px}
+.map-probe-cell span{display:block;font-size:10px;color:var(--ink-3)}
+.map-probe-cell strong{font:700 12px var(--mono);color:var(--ink)}
+
+/* Interactive SVG Cost Chart */
+.cost-svg-wrap{position:relative;width:100%;min-height:150px}
+.cost-svg-tip{
+  position:absolute;z-index:10;pointer-events:none;opacity:0;
+  background:var(--bg-elev);border:1px solid var(--border);border-radius:9px;
+  padding:6px 10px;box-shadow:var(--shadow-sm);font-size:11.5px;color:var(--ink);
+  transition:opacity .12s;white-space:nowrap;
+}
+.cost-svg-tip.show{opacity:1}
+
+/* Custom In-App Confirm / Prompt Dialog */
+.ui-dialog-bg{
+  position:fixed;inset:0;z-index:140;background:rgba(15,23,42,.48);backdrop-filter:blur(6px);
+  display:none;align-items:center;justify-content:center;padding:16px;
+}
+.ui-dialog-bg.open{display:flex}
+.ui-dialog{
+  width:min(420px,100%);background:var(--bg-elev);border:1px solid var(--border);
+  border-radius:16px;padding:20px 22px;box-shadow:var(--shadow-md);
+  animation:modalIn .16s cubic-bezier(.16,1,.3,1);
+}
+.ui-dialog h3{font-size:15px;font-weight:720;color:var(--ink);margin:0 0 6px}
+.ui-dialog p{font-size:12.6px;color:var(--ink-3);line-height:1.55;margin:0 0 14px}
+.ui-dialog input{
+  width:100%;height:38px;padding:0 11px;border-radius:10px;border:1px solid var(--border);
+  background:var(--bg-soft);color:var(--ink);font:500 13px var(--sans);outline:none;margin-bottom:14px;
+}
+.ui-dialog input:focus{border-color:var(--accent);background:var(--bg-elev)}
+.ui-dialog-acts{display:flex;justify-content:flex-end;gap:8px}
 </style>
 </head>
 <body>
@@ -1805,6 +2011,13 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           <span class="proj-sw-sub" id="projSwSub">/p/…</span>
         </span>
         <svg class="proj-sw-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+      <button type="button" class="rail-cmd-btn" id="btnOpenCmdK" title="打开全局命令面板 (⌘K)">
+        <span>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+          快速跳转…
+        </span>
+        <span class="kbd-chip">⌘K</span>
       </button>
     </div>
 
@@ -1960,6 +2173,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         </div>
         <button type="button" class="scroll-bottom-btn" id="btnScrollBottom" aria-label="回到底部">↓ 回到最新</button>
         <div class="composer-area">
+          <div class="slash-pop" id="slashPop" role="listbox" aria-label="快捷指令"></div>
           <div class="composer" id="chatComposer">
             <div class="ctx-bar" id="ctxBar">
               <span class="ctx-pill">
@@ -2404,6 +2618,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           <span>图层</span><span class="pill-num" id="activeLayerCount">4</span>
         </button>
         <button type="button" class="mpill" id="btnDraw">框选 ROI</button>
+        <button type="button" class="mpill" id="btnSwipe" title="拖拽中轴对比底图与专题图层">卷帘对比</button>
         <button type="button" class="mpill" id="btnLens">InSAR 透视</button>
       </div>
       <div>
@@ -2411,6 +2626,10 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         <button type="button" class="mpill" id="btnStats">空间统计</button>
       </div>
     </div>
+
+    <div class="swipe-line" id="swipeLine"><div class="swipe-handle" id="swipeHandle" title="左右拖动对比图层">⇄</div></div>
+    <div class="swipe-badge" id="swipeLeftLbl" style="left:14px">底图</div>
+    <div class="swipe-badge" id="swipeRightLbl" style="right:14px">专题层</div>
 
     <div class="layer-pop" id="layerPop">
       <div class="pop-kicker"><span>底图风格</span></div>
@@ -2440,10 +2659,21 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       <div class="micro-pill">
         <span id="hudCoord">110.7600°E, 30.9000°N</span>
         <span style="opacity:.35">|</span>
+        <span class="scale-bar-wrap"><span class="scale-bar-line" id="hudScaleBar" style="width:46px"></span><span id="hudScaleDist">2 km</span></span>
+        <span style="opacity:.35">|</span>
         <span id="hudScale">1:114,000</span>
         <span style="opacity:.35">|</span>
         <span>已确认 <b id="hudConfirmed" style="color:var(--rose)">0</b> 处</span>
       </div>
+    </div>
+
+    <div class="map-probe-card" id="mapProbeCard">
+      <div class="map-probe-hd">
+        <span id="probeCoordTxt">—</span>
+        <button type="button" class="icon-btn" style="width:24px;height:24px" id="btnCloseProbe" title="关闭">✕</button>
+      </div>
+      <div class="map-probe-grid" id="probeGrid"></div>
+      <button type="button" class="ghost-btn primary" style="height:28px;justify-content:center;font-size:11.8px" id="btnAskProbe">基于该点向 GeoRisk 提问</button>
     </div>
 
     <aside class="map-drawer" id="dossierDrawer">
@@ -2744,6 +2974,35 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   </div>
 </div>
 
+<!-- Global Command Palette (⌘K) -->
+<div class="cmdk-bg" id="cmdkModal" role="dialog" aria-modal="true" aria-label="快速跳转与命令面板">
+  <div class="cmdk-box">
+    <div class="cmdk-hd">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+      <input id="cmdkInput" type="text" placeholder="搜索项目、视图、历史对话、文档、成果或快捷操作…" autocomplete="off" spellcheck="false">
+      <span class="kbd-chip">ESC</span>
+    </div>
+    <div class="cmdk-list" id="cmdkList"></div>
+    <div class="cmdk-ft">
+      <span><span class="kbd-chip">↑↓</span>选择 · <span class="kbd-chip">↵</span>执行</span>
+      <span><span class="kbd-chip">⌘\</span>侧栏 · <span class="kbd-chip">⌘⇧O</span>新对话</span>
+    </div>
+  </div>
+</div>
+
+<!-- Custom In-App Confirm & Prompt Dialog (Replaces native window.confirm/prompt) -->
+<div class="ui-dialog-bg" id="uiDialogBg" role="dialog" aria-modal="true">
+  <div class="ui-dialog">
+    <h3 id="uiDialogTitle">确认操作</h3>
+    <p id="uiDialogMsg"></p>
+    <input id="uiDialogInput" class="hidden" type="text" autocomplete="off">
+    <div class="ui-dialog-acts">
+      <button type="button" class="ghost-btn" id="uiDialogCancel">取消</button>
+      <button type="button" class="ghost-btn primary" id="uiDialogOk">确认</button>
+    </div>
+  </div>
+</div>
+
 <script>
 (() => {
   const API = "/georisk/api";
@@ -2753,10 +3012,10 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   const MAX_ZOOM = 16.5;
 
   const TILES = {
-    light:     (z,x,y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`,
-    satellite: (z,x,y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
-    terrain:   (z,x,y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`,
-    dark:      (z,x,y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`,
+    light:     (z,x,y) => `/georisk/tiles/light/${z}/${x}/${y}.jpg?v=2`,
+    satellite: (z,x,y) => `/georisk/tiles/satellite/${z}/${x}/${y}.jpg?v=2`,
+    terrain:   (z,x,y) => `/georisk/tiles/terrain/${z}/${x}/${y}.jpg?v=2`,
+    dark:      (z,x,y) => `/georisk/tiles/dark/${z}/${x}/${y}.jpg?v=2`,
   };
   const LITH_MAP = { 1: "泥岩/页岩软岩组", 2: "砂岩/泥岩互层", 3: "灰岩碳酸盐岩", 4: "花岗岩/变质硬岩" };
   const KB_CAT_META = {
@@ -2843,6 +3102,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     savedRoi: null,
     lensOn: false,
     lensPos: null,
+    swipeOn: false,
+    swipePos: 0.5,
+    probePin: null,
     insarGrid: null,
     selectedCandId: null,
     lastEventSeq: 0,
@@ -2921,25 +3183,149 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     return `${d.getMonth() + 1}-${d.getDate()} ${hh}:${mm}`;
   }
 
-  /* ---------- Map Mounting (Zero-Reload Reparenting) ---------- */
-  function getMapSize(){
+  function skelHtml(lines = 4){
+    const widths = [62, 94, 86, 74, 90, 58];
+    return `<div class="skel-wrap">${Array.from({ length: lines }, (_, i) =>
+      `<div class="skel-line" style="width:${widths[i % widths.length]}%;height:${i === 0 ? 18 : 12}px"></div>`
+    ).join("")}</div>`;
+  }
+
+  /* ---------- Custom In-App Confirm & Prompt Dialogs (Zero native window.confirm/prompt) ---------- */
+  let _dialogResolve = null;
+  const uiDialogBg = document.getElementById("uiDialogBg");
+  const uiDialogTitle = document.getElementById("uiDialogTitle");
+  const uiDialogMsg = document.getElementById("uiDialogMsg");
+  const uiDialogInput = document.getElementById("uiDialogInput");
+  const uiDialogOk = document.getElementById("uiDialogOk");
+  const uiDialogCancel = document.getElementById("uiDialogCancel");
+  function _closeUiDialog(val){
+    uiDialogBg.classList.remove("open");
+    const fn = _dialogResolve; _dialogResolve = null;
+    if(fn) fn(val);
+  }
+  uiDialogCancel?.addEventListener("click", () => _closeUiDialog(null));
+  uiDialogBg?.addEventListener("click", (e) => { if(e.target === uiDialogBg) _closeUiDialog(null); });
+  uiDialogOk?.addEventListener("click", () => {
+    _closeUiDialog(uiDialogInput.classList.contains("hidden") ? true : uiDialogInput.value);
+  });
+  uiDialogInput?.addEventListener("keydown", (e) => {
+    if(e.key === "Enter"){ e.preventDefault(); _closeUiDialog(uiDialogInput.value); }
+    else if(e.key === "Escape"){ e.preventDefault(); _closeUiDialog(null); }
+  });
+  function uiConfirm({ title = "确认操作", message = "", confirmText = "确认", danger = false } = {}){
+    return new Promise((resolve) => {
+      if(_dialogResolve) _dialogResolve(false);
+      _dialogResolve = (v) => resolve(Boolean(v));
+      uiDialogTitle.textContent = title;
+      uiDialogMsg.textContent = message;
+      uiDialogInput.classList.add("hidden");
+      uiDialogOk.textContent = confirmText;
+      uiDialogOk.className = danger ? "ghost-btn danger" : "ghost-btn primary";
+      uiDialogBg.classList.add("open");
+      setTimeout(() => uiDialogOk.focus(), 30);
+    });
+  }
+  function uiPrompt({ title = "输入信息", message = "", defaultValue = "", placeholder = "", confirmText = "确认" } = {}){
+    return new Promise((resolve) => {
+      if(_dialogResolve) _dialogResolve(null);
+      _dialogResolve = resolve;
+      uiDialogTitle.textContent = title;
+      uiDialogMsg.textContent = message;
+      uiDialogInput.classList.remove("hidden");
+      uiDialogInput.value = defaultValue || "";
+      uiDialogInput.placeholder = placeholder || "";
+      uiDialogOk.textContent = confirmText;
+      uiDialogOk.className = "ghost-btn primary";
+      uiDialogBg.classList.add("open");
+      setTimeout(() => { uiDialogInput.focus(); uiDialogInput.select(); }, 30);
+    });
+  }
+
+  /* ---------- Map Mounting (Zero-Reload Reparenting + Cached Viewport Metrics) ---------- */
+  const swipeLineEl = document.getElementById("swipeLine");
+  const swipeHandleEl = document.getElementById("swipeHandle");
+  const swipeLeftLbl = document.getElementById("swipeLeftLbl");
+  const swipeRightLbl = document.getElementById("swipeRightLbl");
+  const mapProbeCard = document.getElementById("mapProbeCard");
+
+  let _mapBox = { w: 10, h: 10, left: 0, top: 0 };
+  function refreshMapBox(){
     const r = mapRoot.getBoundingClientRect();
-    return { w: Math.max(10, Math.round(r.width)), h: Math.max(10, Math.round(r.height)) };
+    _mapBox = { w: Math.max(10, Math.round(r.width)), h: Math.max(10, Math.round(r.height)), left: r.left, top: r.top };
+    return _mapBox;
+  }
+  function getMapSize(){
+    if(_mapBox.w <= 10 || _mapBox.h <= 10) refreshMapBox();
+    return _mapBox;
   }
   function mountMapTo(slotEl){
     if(mapRoot.parentElement !== slotEl){
       slotEl.appendChild(mapRoot);
     }
     requestAnimationFrame(() => {
+      refreshMapBox();
+      syncSwipeOverlayUi();
       scheduleRender({ base: true, overlay: true, hud: true });
     });
   }
   const mapResizeObs = new ResizeObserver(() => {
-    if(mapRoot.offsetWidth > 10 && mapRoot.offsetHeight > 10){
+    refreshMapBox();
+    if(_mapBox.w > 10 && _mapBox.h > 10){
+      syncSwipeOverlayUi();
       scheduleRender({ base: true, overlay: true, hud: true });
     }
   });
   mapResizeObs.observe(mapRoot);
+
+  /* ---------- Pre-Project GeoJSON Vectors Once Into Zoom-0 World Coords (100x Faster Pan/Zoom) ---------- */
+  function ll2world0(lat, lng){
+    const x = ((lng + 180) / 360) * 256;
+    const cl = Math.max(-85.05112878, Math.min(85.05112878, lat));
+    const s = Math.sin(cl * Math.PI / 180);
+    const y = (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256;
+    return [x, y];
+  }
+  function projRing0(ring){
+    const out = new Float64Array(ring.length * 2);
+    for(let i = 0; i < ring.length; i++){
+      const [wx, wy] = ll2world0(ring[i][1], ring[i][0]);
+      out[i * 2] = wx;
+      out[i * 2 + 1] = wy;
+    }
+    return out;
+  }
+  function preprojectGeoJson(fc){
+    if(!fc || !Array.isArray(fc.features)) return fc;
+    for(const f of fc.features){
+      const g = f && f.geometry;
+      if(!g) continue;
+      if(g.type === "Point" && Array.isArray(g.coordinates)){
+        f._p0 = ll2world0(g.coordinates[1], g.coordinates[0]);
+      } else if(g.type === "LineString" && Array.isArray(g.coordinates)){
+        f._l0 = [projRing0(g.coordinates)];
+      } else if(g.type === "MultiLineString" && Array.isArray(g.coordinates)){
+        f._l0 = g.coordinates.map(projRing0);
+      } else if(g.type === "Polygon" && Array.isArray(g.coordinates) && g.coordinates[0]){
+        const arr = projRing0(g.coordinates[0]);
+        f._r0 = arr;
+        let sx = 0, sy = 0;
+        const n = arr.length / 2;
+        for(let i = 0; i < arr.length; i += 2){ sx += arr[i]; sy += arr[i + 1]; }
+        f._c0 = n > 0 ? [sx / n, sy / n] : null;
+      } else if(g.type === "MultiPolygon" && Array.isArray(g.coordinates)){
+        f._mp0 = g.coordinates.map(poly => poly && poly[0] ? projRing0(poly[0]) : null).filter(Boolean);
+      }
+    }
+    fc._preprojected = true;
+    return fc;
+  }
+  function traceRingFast(ctx, arr, sc, cx, cy, hw, hh){
+    if(!arr || arr.length < 2) return;
+    ctx.moveTo(arr[0] * sc - cx + hw, arr[1] * sc - cy + hh);
+    for(let i = 2; i < arr.length; i += 2){
+      ctx.lineTo(arr[i] * sc - cx + hw, arr[i + 1] * sc - cy + hh);
+    }
+  }
 
   /* ---------- 60fps Coalesced Render Scheduler ---------- */
   const dirty = { base: false, overlay: false, hud: false };
@@ -3127,13 +3513,18 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }
 
     ctx.imageSmoothingQuality = "high";
-    for(const rl of S.rasterLayers){
-      if(!rl.active || !rl.img || !rl.meta) continue;
+    const activeRasters = S.rasterLayers.filter(rl => rl.active && rl.img && rl.meta);
+    const swipeTop = S.swipeOn && activeRasters.length ? activeRasters[activeRasters.length - 1] : null;
+    const swipeX = Math.round(w * S.swipePos);
+    for(const rl of activeRasters){
       const [minx, miny, maxx, maxy] = rl.meta.bounds_wgs84;
       const [x0, y0] = ll2scr(maxy, minx);
       const [x1, y1] = ll2scr(miny, maxx);
       if(x1 < 0 || y1 < 0 || x0 > w || y0 > h) continue;
       ctx.save(); ctx.globalAlpha = rl.opacity;
+      if(rl === swipeTop){
+        ctx.beginPath(); ctx.rect(swipeX, 0, Math.max(0, w - swipeX), h); ctx.clip();
+      }
       ctx.beginPath(); ctx.roundRect(x0, y0, x1 - x0, y1 - y0, 6); ctx.clip();
       ctx.drawImage(rl.img, x0, y0, x1 - x0, y1 - y0);
       ctx.restore();
@@ -3174,13 +3565,19 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     const ctx = ovCtx;
     ctx.save(); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, w, h);
 
+    const sc = Math.pow(2, S.zoom);
+    const [c0x, c0y] = ll2world0(S.center[0], S.center[1]);
+    const cx = c0x * sc, cy = c0y * sc, hw = w / 2, hh = h / 2;
+
     const isLightMap = S.basemap === "light" || S.basemap === "terrain";
     const isLightUi = S.theme === "light";
     const hits = [];
 
     const [bMinx, bMiny, bMaxx, bMaxy] = S.bounds;
-    const [bx0, by0] = ll2scr(bMaxy, bMinx);
-    const [bx1, by1] = ll2scr(bMiny, bMaxx);
+    const [bp0x, bp0y] = ll2world0(bMaxy, bMinx);
+    const [bp1x, bp1y] = ll2world0(bMiny, bMaxx);
+    const bx0 = bp0x * sc - cx + hw, by0 = bp0y * sc - cy + hh;
+    const bx1 = bp1x * sc - cx + hw, by1 = bp1y * sc - cy + hh;
     ctx.save();
     ctx.strokeStyle = isLightMap ? "rgba(15,23,42,0.34)" : "rgba(255,255,255,0.28)";
     ctx.lineWidth = 1.25; ctx.setLineDash([6, 6]);
@@ -3189,16 +3586,20 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
     const townL = S.vectorLayers.find(v => v.id === "townships");
     if(townL && townL.active && townL.data){
+      if(!townL.data._preprojected) preprojectGeoJson(townL.data);
       ctx.save(); ctx.font = '600 11px "PingFang SC",sans-serif';
       for(const f of townL.data.features || []){
-        const ring = f.geometry && f.geometry.type === "Polygon" ? f.geometry.coordinates[0] : null;
-        if(!ring) continue;
-        ctx.beginPath(); traceRing(ctx, ring); ctx.closePath();
+        const arr = f._r0;
+        if(!arr) continue;
+        ctx.beginPath(); traceRingFast(ctx, arr, sc, cx, cy, hw, hh); ctx.closePath();
         ctx.fillStyle = isLightMap ? "rgba(15,23,42,0.03)" : "rgba(255,255,255,0.03)";
         ctx.strokeStyle = isLightMap ? "rgba(51,65,85,0.42)" : "rgba(203,213,225,0.34)";
         ctx.lineWidth = 1; ctx.fill(); ctx.stroke();
         let minX = Infinity, minY = Infinity;
-        for(const c of ring){ const [px, py] = ll2scr(c[1], c[0]); if(px < minX) minX = px; if(py < minY) minY = py; }
+        for(let i = 0; i < arr.length; i += 2){
+          const px = arr[i] * sc - cx + hw, py = arr[i + 1] * sc - cy + hh;
+          if(px < minX) minX = px; if(py < minY) minY = py;
+        }
         const nm = (f.properties && f.properties.name || "").replace(/（.*?）/g, "");
         if(nm){
           ctx.lineWidth = 3; ctx.strokeStyle = isLightMap ? "rgba(255,255,255,0.85)" : "rgba(6,10,17,0.75)";
@@ -3211,15 +3612,15 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
     const faultL = S.vectorLayers.find(v => v.id === "faults");
     if(faultL && faultL.active && faultL.data){
+      if(!faultL.data._preprojected) preprojectGeoJson(faultL.data);
       ctx.save(); ctx.lineCap = "round"; ctx.lineJoin = "round";
-      const drawSeg = (coords) => {
-        ctx.beginPath(); traceRing(ctx, coords); ctx.setLineDash([]);
-        ctx.strokeStyle = isLightMap ? "rgba(225,29,72,0.20)" : "rgba(251,113,133,0.26)"; ctx.lineWidth = 6; ctx.stroke();
-        ctx.setLineDash([8, 5]); ctx.strokeStyle = isLightMap ? "#E11D48" : "#FB7185"; ctx.lineWidth = 2; ctx.stroke();
-      };
       for(const f of faultL.data.features || []){
-        if(f.geometry?.type === "LineString") drawSeg(f.geometry.coordinates);
-        else if(f.geometry?.type === "MultiLineString") for(const seg of f.geometry.coordinates) drawSeg(seg);
+        if(!f._l0) continue;
+        for(const seg of f._l0){
+          ctx.beginPath(); traceRingFast(ctx, seg, sc, cx, cy, hw, hh); ctx.setLineDash([]);
+          ctx.strokeStyle = isLightMap ? "rgba(225,29,72,0.20)" : "rgba(251,113,133,0.26)"; ctx.lineWidth = 6; ctx.stroke();
+          ctx.setLineDash([8, 5]); ctx.strokeStyle = isLightMap ? "#E11D48" : "#FB7185"; ctx.lineWidth = 2; ctx.stroke();
+        }
       }
       ctx.restore();
     }
@@ -3237,11 +3638,11 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
     const lsL = S.vectorLayers.find(v => v.id === "landslides");
     if(lsL && lsL.active && lsL.data){
+      if(!lsL.data._preprojected) preprojectGeoJson(lsL.data);
       ctx.save();
       for(const f of lsL.data.features || []){
-        if(f.geometry?.type !== "Point") continue;
-        const [lon, lat] = f.geometry.coordinates;
-        const [x, y] = ll2scr(lat, lon);
+        if(!f._p0) continue;
+        const x = f._p0[0] * sc - cx + hw, y = f._p0[1] * sc - cy + hh;
         if(x < -20 || y < -20 || x > w + 20 || y > h + 20) continue;
         const p = f.properties || {};
         const isHov = S.hoveredHit?.kind === "landslide" && S.hoveredHit.id === (p.id || p.name);
@@ -3257,26 +3658,26 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
     const candL = S.vectorLayers.find(v => v.id === "output:insar_candidates");
     if(candL && candL.active && candL.data){
+      if(!candL.data._preprojected) preprojectGeoJson(candL.data);
       ctx.save(); ctx.font = '700 10.5px "SF Mono",Menlo,monospace';
       const placed = [];
       for(const f of candL.data.features || []){
         const p = f.properties || {};
-        const b = p.bbox_wgs84;
-        let lat, lng;
-        if(b && b.length === 4){ lat = (b[1] + b[3]) / 2; lng = (b[0] + b[2]) / 2; }
-        else if(f.geometry?.type === "Polygon"){
-          const ring = f.geometry.coordinates[0];
-          lng = ring.reduce((s,c) => s + c[0], 0) / ring.length;
-          lat = ring.reduce((s,c) => s + c[1], 0) / ring.length;
+        let x, y;
+        if(f._c0){
+          x = f._c0[0] * sc - cx + hw; y = f._c0[1] * sc - cy + hh;
+        } else if(p.bbox_wgs84 && p.bbox_wgs84.length === 4){
+          const b = p.bbox_wgs84;
+          const [wx, wy] = ll2world0((b[1] + b[3]) / 2, (b[0] + b[2]) / 2);
+          x = wx * sc - cx + hw; y = wy * sc - cy + hh;
         } else continue;
-        const [x, y] = ll2scr(lat, lng);
         const st = p.review_status || "pending";
         const sel = S.selectedCandId === p.candidate_id;
         const isHov = S.hoveredHit?.kind === "candidate" && S.hoveredHit.id === p.candidate_id;
         const col = st === "confirmed" ? "#F43F5E" : st === "rejected" ? "#64748B" : "#F59E0B";
 
-        if(f.geometry?.type === "Polygon"){
-          ctx.beginPath(); traceRing(ctx, f.geometry.coordinates[0]); ctx.closePath();
+        if(f._r0){
+          ctx.beginPath(); traceRingFast(ctx, f._r0, sc, cx, cy, hw, hh); ctx.closePath();
           ctx.fillStyle = col; ctx.globalAlpha = sel || isHov ? 0.28 : 0.14; ctx.fill();
           ctx.globalAlpha = 1; ctx.strokeStyle = col; ctx.lineWidth = sel || isHov ? 2.2 : 1.4; ctx.stroke();
         }
@@ -3301,6 +3702,19 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         ctx.fillText(tagText, x, ry + rh / 2 + 0.5);
         hits.push({ kind: "candidate", id: p.candidate_id, x, y, r: 16, rect: [rx, ry, tw, rh], tip: `点击复核 ${p.candidate_id}（峰值 ${p.peak_vel_mm_yr} mm/yr）` });
       }
+      ctx.restore();
+    }
+
+    if(S.probePin){
+      const [px0, py0] = ll2world0(S.probePin.lat, S.probePin.lon);
+      const px = px0 * sc - cx + hw, py = py0 * sc - cy + hh;
+      ctx.save();
+      ctx.beginPath(); ctx.arc(px, py, 12, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(13,148,136,0.20)"; ctx.fill();
+      ctx.strokeStyle = "#0D9488"; ctx.lineWidth = 1.6; ctx.stroke();
+      ctx.beginPath(); ctx.arc(px, py, 4, 0, Math.PI * 2);
+      ctx.fillStyle = "#0D9488"; ctx.fill();
+      ctx.strokeStyle = "#FFFFFF"; ctx.lineWidth = 1.5; ctx.stroke();
       ctx.restore();
     }
 
@@ -3415,7 +3829,24 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   function updateHudMetrics(){
     const denom = Math.max(1000, Math.round(591657550 / Math.pow(2, S.zoom) / 1000) * 1000);
     const t = `1:${denom.toLocaleString()}`;
-    if(t !== lastScaleText){ lastScaleText = t; document.getElementById("hudScale").textContent = t; }
+    if(t !== lastScaleText){
+      lastScaleText = t;
+      document.getElementById("hudScale").textContent = t;
+      const mpp = (156543.03392 * Math.cos(S.center[0] * Math.PI / 180)) / Math.pow(2, S.zoom);
+      const steps = [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
+      let bestM = 1000;
+      for(const m of steps){
+        const px = m / mpp;
+        if(px >= 34 && px <= 92){ bestM = m; break; }
+        if(px > 92){ bestM = m; break; }
+        bestM = m;
+      }
+      const barPx = Math.max(26, Math.min(92, Math.round(bestM / mpp)));
+      const barEl = document.getElementById("hudScaleBar");
+      const distEl = document.getElementById("hudScaleDist");
+      if(barEl) barEl.style.width = `${barPx}px`;
+      if(distEl) distEl.textContent = bestM >= 1000 ? `${bestM / 1000} km` : `${bestM} m`;
+    }
   }
   function updateMapBadges(){
     const cands = getCandidates();
@@ -3441,10 +3872,20 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     layer.loading = true; layer.error = null;
     layer._loadPromise = (async () => {
       try{
-        const r = await fetch(`${API}/projects/${S.projectId}/overlay/${layer.id}`);
+        const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/overlay/${encodeURIComponent(layer.id)}`);
         if(!r.ok) throw new Error(`HTTP ${r.status}`);
         layer.meta = await r.json();
-        const srcUrl = layer.meta.webp_url || layer.meta.png_url || `${API}/projects/${S.projectId}/overlay/${layer.id}.webp`;
+        const srcUrl = layer.meta.webp_url || layer.meta.png_url || `${API}/projects/${encodeURIComponent(S.projectId)}/overlay/${encodeURIComponent(layer.id)}.webp`;
+        if(typeof window.createImageBitmap === "function"){
+          try{
+            const imgRes = await fetch(srcUrl);
+            if(imgRes.ok){
+              const blob = await imgRes.blob();
+              layer.img = await window.createImageBitmap(blob);
+              return;
+            }
+          }catch{}
+        }
         await new Promise((resolve, reject) => {
           const img = new Image(); img.decoding = "async";
           img.onload = () => { layer.img = img; resolve(); };
@@ -3458,6 +3899,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       }catch(err){ layer.error = err.message || "加载失败"; }
       finally{
         layer.loading = false; layer._loadPromise = null;
+        if(S.swipeOn) syncSwipeOverlayUi();
         if(layer.active) scheduleRender({ base: true });
         if(S.lensOn && layer.id === "insar_los_vel") scheduleRender({ overlay: true });
       }
@@ -3467,7 +3909,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   async function loadVectorLayer(layer){
     try{
       const r = await fetch(`${API}/projects/${S.projectId}/geojson/${encodeURIComponent(layer.id)}`);
-      layer.data = r.ok ? await r.json() : null;
+      layer.data = r.ok ? preprojectGeoJson(await r.json()) : null;
     }catch{ layer.data = null; }
   }
 
@@ -3750,8 +4192,102 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   let lastMovePt = null, velX = 0, velY = 0, pinchState = null;
 
   function localPt(clientX, clientY){
-    const r = mapRoot.getBoundingClientRect();
-    return [clientX - r.left, clientY - r.top];
+    return [clientX - _mapBox.left, clientY - _mapBox.top];
+  }
+
+  /* ---------- Split-Swipe Layer Comparison + Multi-Raster Click-to-Probe ---------- */
+  function syncSwipeOverlayUi(){
+    const show = Boolean(S.swipeOn && _mapBox.w > 80);
+    swipeLineEl?.classList.toggle("show", show);
+    swipeLeftLbl?.classList.toggle("show", show);
+    swipeRightLbl?.classList.toggle("show", show);
+    if(!show) return;
+    const x = Math.round(_mapBox.w * S.swipePos);
+    if(swipeLineEl) swipeLineEl.style.left = `${x}px`;
+    const activeRasters = S.rasterLayers.filter(r => r.active && r.img);
+    const topL = activeRasters[activeRasters.length - 1];
+    const baseL = activeRasters.length > 1 ? activeRasters[activeRasters.length - 2] : null;
+    if(swipeLeftLbl) swipeLeftLbl.textContent = baseL ? baseL.label : (S.basemap === "satellite" ? "卫星底图" : S.basemap === "terrain" ? "地形底图" : "参考底图");
+    if(swipeRightLbl) swipeRightLbl.textContent = topL ? topL.label : "专题图层";
+  }
+
+  let _swiping = false;
+  swipeHandleEl?.addEventListener("pointerdown", (e) => {
+    e.stopPropagation(); e.preventDefault();
+    refreshMapBox();
+    _swiping = true;
+    swipeHandleEl.setPointerCapture?.(e.pointerId);
+  });
+  window.addEventListener("pointermove", (e) => {
+    if(!_swiping) return;
+    const pct = Math.max(0.08, Math.min(0.92, (e.clientX - _mapBox.left) / Math.max(10, _mapBox.w)));
+    S.swipePos = pct;
+    syncSwipeOverlayUi();
+    scheduleRender({ base: true });
+  });
+  window.addEventListener("pointerup", () => { _swiping = false; });
+
+  document.getElementById("btnSwipe")?.addEventListener("click", async () => {
+    S.swipeOn = !S.swipeOn;
+    document.getElementById("btnSwipe").classList.toggle("active", S.swipeOn);
+    if(S.swipeOn){
+      if(!S.rasterLayers.some(r => r.active && r.img)){
+        const first = S.rasterLayers.find(r => r.active) || S.rasterLayers[0];
+        if(first){ first.active = true; await loadRasterLayer(first); buildLayerControls(); updateLegend(); }
+      }
+      refreshMapBox();
+      showToast("卷帘对比已开启：拖动中轴线对比底图与专题层");
+    }
+    syncSwipeOverlayUi();
+    scheduleRender({ base: true });
+  });
+
+  function closeProbeCard(){
+    S.probePin = null;
+    mapProbeCard?.classList.remove("open");
+    scheduleRender({ overlay: true });
+  }
+  document.getElementById("btnCloseProbe")?.addEventListener("click", closeProbeCard);
+  document.getElementById("btnAskProbe")?.addEventListener("click", () => {
+    if(!S.probePin) return;
+    const { lon, lat, samples } = S.probePin;
+    const summary = (samples || []).slice(0, 4).map(s => `${s.label}=${s.display}`).join("、");
+    const promptTxt = `请重点分析坐标 (${lon.toFixed(5)}°E, ${lat.toFixed(5)}°N) 周边 500m 的地质灾害风险特征（当前像素探查：${summary || "待进一步空间统计"}），给出成因判断与防治建议。`;
+    switchNav("chat");
+    openRightPanel("map");
+    sendPrompt(promptTxt);
+  });
+
+  async function probeMapPoint(lat, lon){
+    if(!S.projectId) return;
+    const [minx, miny, maxx, maxy] = S.bounds || [];
+    if(Array.isArray(S.bounds) && S.bounds.length === 4){
+      if(lon < minx - 0.05 || lon > maxx + 0.05 || lat < miny - 0.05 || lat > maxy + 0.05){
+        closeProbeCard();
+        return;
+      }
+    }
+    S.probePin = { lat, lon, samples: [] };
+    scheduleRender({ overlay: true });
+    document.getElementById("probeCoordTxt").textContent = `${lon.toFixed(5)}°E, ${lat.toFixed(5)}°N`;
+    document.getElementById("probeGrid").innerHTML = `<div class="map-probe-cell" style="grid-column:1/-1"><span>正在读取多图层栅格像元…</span></div>`;
+    mapProbeCard?.classList.add("open");
+    try{
+      const r = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/sample?lon=${lon.toFixed(6)}&lat=${lat.toFixed(6)}`);
+      if(!r.ok){ closeProbeCard(); return; }
+      const d = await r.json();
+      const samples = d.samples || [];
+      if(!samples.length){
+        document.getElementById("probeGrid").innerHTML = `<div class="map-probe-cell" style="grid-column:1/-1"><span>该点位暂无有效栅格数据</span></div>`;
+        return;
+      }
+      S.probePin = { lat, lon, samples };
+      document.getElementById("probeGrid").innerHTML = samples.slice(0, 6).map(s =>
+        `<div class="map-probe-cell"><span>${escHtml(s.label)}</span><strong>${escHtml(s.display)}</strong></div>`
+      ).join("");
+    }catch{
+      closeProbeCard();
+    }
   }
   function startInertia(){
     if(Math.hypot(velX, velY) < 1.2) return;
@@ -3787,6 +4323,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
   mapRoot.addEventListener("mousedown", (e) => {
     if(e.button !== 0 || e.target !== baseCanvas) return;
+    refreshMapBox();
     stopAnimations();
     const [x, y] = localPt(e.clientX, e.clientY);
     if(S.drawing){ S.drawRect = { x0: x, y0: y, x1: x, y1: y }; return; }
@@ -3838,6 +4375,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         else if(hit?.kind === "landslide"){
           const p = hit.props || {};
           showToast(`${p.name || p.id || "历史滑坡"} · ${p.scale ? p.scale + " · " : ""}坡度 ${p.slope_deg ?? "-"}° · ${p.lithology || LITH_MAP[p.lithology_code] || "未知岩组"}`);
+        } else if(!S.drawing && !S.lensOn){
+          const [lat, lon] = scr2ll(x, y);
+          probeMapPoint(lat, lon);
         }
       }
     }
@@ -4122,20 +4662,45 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     return _docxLibsPromise;
   }
 
+  let _katexPromise = null;
+  function loadCssOnce(href){
+    if(document.querySelector(`link[href="${href}"]`)) return;
+    const l = document.createElement("link");
+    l.rel = "stylesheet"; l.href = href;
+    document.head.appendChild(l);
+  }
+  function ensureKatex(){
+    if(typeof window.renderMathInElement === "function") return Promise.resolve();
+    if(!_katexPromise){
+      loadCssOnce("/georisk/vendor/katex/katex.min.css");
+      _katexPromise = loadScriptOnce("/georisk/vendor/katex/katex.min.js")
+        .then(() => loadScriptOnce("/georisk/vendor/katex/auto-render.min.js"))
+        .catch(() => {});
+    }
+    return _katexPromise;
+  }
+
   function renderMathIn(el){
-    if(!el || typeof window.renderMathInElement !== "function") return;
-    try{
-      window.renderMathInElement(el, {
-        delimiters: [
-          { left: "$$", right: "$$", display: true },
-          { left: "$", right: "$", display: false },
-          { left: "\\[", right: "\\]", display: true },
-          { left: "\\(", right: "\\)", display: false },
-        ],
-        throwOnError: false,
-        ignoredTags: ["script", "noscript", "style", "textarea", "pre", "code"],
-      });
-    }catch{}
+    if(!el) return;
+    const txt = el.textContent || "";
+    if(!/\$|\\\(|\\\[/.test(txt)) return;
+    const run = () => {
+      if(!el.isConnected || typeof window.renderMathInElement !== "function") return;
+      try{
+        window.renderMathInElement(el, {
+          delimiters: [
+            { left: "$$", right: "$$", display: true },
+            { left: "$", right: "$", display: false },
+            { left: "\\[", right: "\\]", display: true },
+            { left: "\\(", right: "\\)", display: false },
+          ],
+          throwOnError: false,
+          ignoredTags: ["script", "noscript", "style", "textarea", "pre", "code"],
+        });
+      }catch{}
+    };
+    if(typeof window.renderMathInElement === "function") run();
+    else ensureKatex().then(run);
   }
 
   function renderFallbackDocxBlocks(blocks){
@@ -4320,7 +4885,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       await renderDocObj(S.kbDocCache.get(docId));
       return;
     }
-    wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">正在加载文档…</p></div>`;
+    wrap.innerHTML = `<div class="sheet">${skelHtml(6)}</div>`;
     try{
       const r = await fetch(`${API}/kb/preview/${encodeURIComponent(docId)}`);
       if(!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -4345,7 +4910,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">点击左侧任意成果即可在此预览内容与历史版本。</p></div>`;
       return;
     }
-    wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">正在加载成果预览…</p></div>`;
+    wrap.innerHTML = `<div class="sheet">${skelHtml(6)}</div>`;
     try{
       let ver = S.activeArtifactVersion;
       if(!ver){
@@ -4512,7 +5077,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       };
 
       const deleteCurrentVersion = async () => {
-        if(!confirm(`确认删除版本 ${vObj.version_label} 吗？`)) return;
+        if(!(await uiConfirm({ title: "删除历史版本", message: `确认删除版本 ${vObj.version_label} 吗？删除后不可恢复。`, confirmText: "确认删除", danger: true }))) return;
         const dr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}/v${vObj.version}`, { method: "DELETE" });
         if(dr.ok){
           S.activeArtifactVersion = null;
@@ -4523,7 +5088,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       };
 
       const deleteAllArtifact = async () => {
-        if(!confirm(`确认永久删除成果「${art.title}」及其全部 ${versions.length} 个版本吗？`)) return;
+        if(!(await uiConfirm({ title: "永久删除成果", message: `确认永久删除成果「${art.title}」及其全部 ${versions.length} 个版本吗？`, confirmText: "永久删除", danger: true }))) return;
         const dr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(aid)}`, { method: "DELETE" });
         if(dr.ok){
           showToast("已删除成果");
@@ -4557,7 +5122,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
   async function renderReportPreview(){
     const wrap = document.getElementById("panelDocWrap");
-    wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">正在加载评估报告…</p></div>`;
+    wrap.innerHTML = `<div class="sheet">${skelHtml(7)}</div>`;
     const rp = await loadReportPreview();
     if(!rp || !rp.exists){
       wrap.innerHTML = `<div class="sheet"><h2>尚未生成评估报告</h2><p>可在左侧对话中点击或输入「区域易发性评价与报告」自动生成 Word 文档。</p></div>`;
@@ -4971,7 +5536,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
             label: "删除文档",
             danger: true,
             onClick: async () => {
-              if(!confirm(`确认从知识库永久删除《${doc.filename}》吗？`)) return;
+              if(!(await uiConfirm({ title: "删除知识库文档", message: `确认从知识库永久删除《${doc.filename}》吗？`, confirmText: "确认删除", danger: true }))) return;
               const r = await fetch(`${API}/kb/documents/${encodeURIComponent(doc.doc_id)}`, { method: "DELETE" });
               if(r.ok){
                 S.kbDocCache.delete(doc.doc_id);
@@ -5193,7 +5758,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         label: "删除成果",
         danger: true,
         onClick: async () => {
-          if(!confirm(`确认删除成果「${item.title}」及其全部历史版本吗？`)) return;
+          if(!(await uiConfirm({ title: "永久删除成果", message: `确认删除成果「${item.title}」及其全部历史版本吗？`, confirmText: "永久删除", danger: true }))) return;
           const dr = await fetch(`${API}/projects/${S.projectId}/artifacts/${encodeURIComponent(item.artifact_id)}`, { method: "DELETE" });
           if(dr.ok){
             if(S.activeArtifactId === item.artifact_id) window.closeRightPanel();
@@ -5861,6 +6426,11 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     document.getElementById("chatTopbar").classList.add("clean");
     setChatTitleDisplay("");
     renderChatHeaderActions();
+    const curProj = (S.projectsList || []).find(p => p.project_id === S.projectId) || {};
+    const rCnt = Number(curProj.raster_count || 0);
+    const vCnt = Number(curProj.vector_count || 0);
+    const hasData = S.projectHasData !== false && (rCnt + vCnt > 0);
+    const hasRep = Boolean(S.reportInfo?.exists);
     document.getElementById("chatInner").innerHTML = `
       <div class="home-empty">
         <div class="home-badge-wrap">
@@ -5872,12 +6442,26 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         </div>
         <h1>需要分析什么地质灾害问题？</h1>
         <p class="sub">围绕当前研究区开展规范检索、多图层空间分析、易发性评价与滑坡复核</p>
+        <div class="home-telemetry">
+          <button type="button" class="tel-chip" onclick="switchNav('data')">
+            <i class="tel-dot ${hasData ? "" : "warn"}"></i>
+            <span>${hasData ? `${rCnt} 栅格 · ${vCnt} 矢量` : "尚未导入空间图层"}</span>
+          </button>
+          <button type="button" class="tel-chip" onclick="openRightPanel('map')">
+            <span>打开空间地图</span>
+          </button>
+          ${hasRep ? `<button type="button" class="tel-chip" onclick="openRightPanel('report')"><i class="tel-dot"></i><span>预览最新评估报告</span></button>` : ""}
+          <button type="button" class="tel-chip" onclick="openCmdK()">
+            <span>全局跳转</span>
+            <span class="kbd-chip" style="padding:1px 4.5px">⌘K</span>
+          </button>
+        </div>
         <div class="starter-grid">
           <button type="button" class="starter" title="点击填入下方输入框，可修改后发送" data-starter="请查询 T/CAGHP 团体标准中的滑坡易发性分级与安全系数要求，并检索当前示范区历史项目排查简报，给出带原文页码的对比结论。">
             <div class="starter-hd">
               <span class="s-ic ic-sky"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
               <b>查规范与项目资料</b>
-              <span class="starter-arrow" aria-hidden="true">填入 ↓</span>
+              <span class="starter-slash">/kb</span>
             </div>
             <span>核对 T/CAGHP 安全系数与易发性分级要求，对照历史排查简报并定位页码。</span>
           </button>
@@ -5885,7 +6469,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
             <div class="starter-hd">
               <span class="s-ic ic-teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/></svg></span>
               <b>多图层空间统计</b>
-              <span class="starter-arrow" aria-hidden="true">填入 ↓</span>
+              <span class="starter-slash">/stats</span>
             </div>
             <span>叠加坡度、断层与岩性图层，实算高危热点面积与历史滑坡密度。</span>
           </button>
@@ -5893,7 +6477,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
             <div class="starter-hd">
               <span class="s-ic ic-amber"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg></span>
               <b>区域易发性评价与报告</b>
-              <span class="starter-arrow" aria-hidden="true">填入 ↓</span>
+              <span class="starter-slash">/susc</span>
             </div>
             <span>运行空间交叉验证评价模型，汇总分区精度并生成 Word 报告。</span>
           </button>
@@ -5901,7 +6485,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
             <div class="starter-hd">
               <span class="s-ic ic-rose"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg></span>
               <b>InSAR 滑坡识别与复核</b>
-              <span class="starter-arrow" aria-hidden="true">填入 ↓</span>
+              <span class="starter-slash">/insar</span>
             </div>
             <span>提取形变异常靶区，结合光学与形变切片逐个确认纳入隐患台账。</span>
           </button>
@@ -6026,12 +6610,12 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     if(cached){
       renderSessionEvents(sid, cached);
     } else {
-      // Only show loading indicator if cold fetch exceeds 220ms so fast reads never flash
+      // Only show skeleton loader if cold fetch exceeds 180ms so cached reads never flash
       const loadingTimer = setTimeout(() => {
         if(seq === S.loadSeq && S.sessionId === sid){
-          inner.innerHTML = `<p style="color:var(--ink-3);text-align:center;padding:30px 0">正在恢复历史对话…</p>`;
+          inner.innerHTML = skelHtml(5);
         }
-      }, 220);
+      }, 180);
       try{
         const evs = await fetchSessionHistory(sid);
         clearTimeout(loadingTimer);
@@ -6192,66 +6776,72 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     return { html, slots };
   }
 
+  let _sharedMarkedRenderer = null;
+  function getMarkedRenderer(){
+    if(_sharedMarkedRenderer) return _sharedMarkedRenderer;
+    const renderer = new window.marked.Renderer();
+    renderer.link = function(arg1, arg2, arg3){
+      const href = typeof arg1 === "object" ? (arg1.href || "") : (arg1 || "");
+      const text = typeof arg1 === "object" ? (arg1.text || href) : (arg3 || href);
+      const matchedDoc = S.kbDocs.find(d => href.includes(d.filename) || (d.rel_path && href.includes(d.rel_path)));
+      if(matchedDoc){
+        return `<button type="button" class="cite" onclick="openRightPanel('doc',{docId:'${escHtml(matchedDoc.doc_id)}'})">${text}</button>`;
+      }
+      if(/^https?:\/\//i.test(href)){
+        return `<a class="cite" href="${escHtml(href)}" target="_blank" rel="noopener">${text}</a>`;
+      }
+      return `<span class="cite" style="cursor:default">${text}</span>`;
+    };
+    renderer.image = function(arg1, arg2, arg3){
+      const rawHref = typeof arg1 === "object" ? (arg1.href || "") : (arg1 || "");
+      const alt = typeof arg1 === "object" ? (arg1.text || "") : (arg3 || "");
+      let src = String(rawHref || "").trim();
+      const mOv = src.match(/projects\/([^/]+)\/outputs\/overlays\/([^/?#]+)$/i);
+      const mFig = src.match(/projects\/([^/]+)\/outputs\/susceptibility_run\/figures\/([^/?#]+)$/i);
+      const mChip = src.match(/projects\/([^/]+)\/outputs\/chips\/([^/?#]+)$/i);
+      const mChat = src.match(/projects\/([^/]+)\/outputs\/chat_uploads\/([^/?#]+)$/i);
+      const mArt = src.match(/projects\/([^/]+)\/outputs\/artifacts\/([^/]+)\/v(\d+)\/([^/?#]+)$/i);
+      const mRelOv = src.match(/(?:^|\/)outputs\/overlays\/([^/?#]+)$/i);
+      const mRelFig = src.match(/(?:^|\/)outputs\/susceptibility_run\/figures\/([^/?#]+)$/i);
+      const mRelChip = src.match(/(?:^|\/)outputs\/chips\/([^/?#]+)$/i);
+      const toOvWebp = (fn) => String(fn || "").replace(/\.png$/i, ".webp");
+      if(mOv) src = `/georisk/api/projects/${encodeURIComponent(mOv[1])}/overlay/${encodeURIComponent(toOvWebp(mOv[2]))}`;
+      else if(mFig) src = `/georisk/api/projects/${encodeURIComponent(mFig[1])}/figures/${encodeURIComponent(mFig[2])}`;
+      else if(mChip) src = `/georisk/api/projects/${encodeURIComponent(mChip[1])}/chips/${encodeURIComponent(mChip[2])}`;
+      else if(mChat) src = `/georisk/api/projects/${encodeURIComponent(mChat[1])}/chat-attachments/${encodeURIComponent(mChat[2])}`;
+      else if(mArt) src = `/georisk/api/projects/${encodeURIComponent(mArt[1])}/artifacts/${encodeURIComponent(mArt[2])}/v${mArt[3]}/raw`;
+      else if(mRelOv) src = `/georisk/api/projects/${encodeURIComponent(S.projectId)}/overlay/${encodeURIComponent(toOvWebp(mRelOv[1]))}`;
+      else if(mRelFig) src = `/georisk/api/projects/${encodeURIComponent(S.projectId)}/figures/${encodeURIComponent(mRelFig[1])}`;
+      else if(mRelChip) src = `/georisk/api/projects/${encodeURIComponent(S.projectId)}/chips/${encodeURIComponent(mRelChip[1])}`;
+      const safeSrc = escHtml(src);
+      const safeAlt = escHtml(alt || "图像");
+      return `<figure style="margin:10px 0"><img src="${safeSrc}" alt="${safeAlt}" loading="lazy" decoding="async" onclick="openImageLightbox('${safeSrc}')" style="max-width:100%;max-height:360px;border-radius:10px;border:1px solid var(--border);cursor:zoom-in;display:block;background:var(--bg-soft)">${alt ? `<figcaption style="font-size:11.5px;color:var(--ink-3);margin-top:4px">${safeAlt}</figcaption>` : ""}</figure>`;
+    };
+    renderer.code = function(arg1, arg2){
+      const text = typeof arg1 === "object" ? (arg1.text || "") : (arg1 || "");
+      const lang = (typeof arg1 === "object" ? (arg1.lang || "") : (arg2 || "")).trim().split(/\s+/)[0] || "text";
+      return `<div class="code-box"><div class="code-box-hd"><span>${escHtml(lang)}</span><button type="button" class="code-copy-btn" onclick="copyCodeBlock(this)">复制</button></div><pre><code>${escHtml(text)}</code></pre></div>`;
+    };
+    renderer.table = function(arg1, arg2){
+      if(typeof arg1 === "object" && arg1 && Array.isArray(arg1.header)){
+        const headHtml = `<tr>${arg1.header.map((c, idx) => `<th${arg1.align?.[idx] ? ` style="text-align:${arg1.align[idx]}"` : ""}>${this.parser.parseInline(c.tokens)}</th>`).join("")}</tr>`;
+        const bodyHtml = (arg1.rows || []).map(r => `<tr>${r.map((c, idx) => `<td${arg1.align?.[idx] ? ` style="text-align:${arg1.align[idx]}"` : ""}>${this.parser.parseInline(c.tokens)}</td>`).join("")}</tr>`).join("");
+        return `<div class="md-tbl-wrap"><table><thead>${headHtml}</thead><tbody>${bodyHtml}</tbody></table></div>`;
+      }
+      return `<div class="md-tbl-wrap"><table><thead>${arg1 || ""}</thead><tbody>${arg2 || ""}</tbody></table></div>`;
+    };
+    _sharedMarkedRenderer = renderer;
+    return renderer;
+  }
+
   function renderMd(md){
     const raw = String(md || "");
     if(!raw.trim()) return "<p>…</p>";
     if(window.marked && typeof window.marked.parse === "function"){
       // Escape raw HTML tags while preserving code blocks, math expressions, and internal iui-slot divs
       const safeSrc = raw.replace(/<(?!\/?(?:br|sub|sup)\b|div class="iui-slot|\/div>)/gi, (m) => escHtml(m));
-      const renderer = new window.marked.Renderer();
-      renderer.link = function(arg1, arg2, arg3){
-        const href = typeof arg1 === "object" ? (arg1.href || "") : (arg1 || "");
-        const text = typeof arg1 === "object" ? (arg1.text || href) : (arg3 || href);
-        const matchedDoc = S.kbDocs.find(d => href.includes(d.filename) || (d.rel_path && href.includes(d.rel_path)));
-        if(matchedDoc){
-          return `<button type="button" class="cite" onclick="openRightPanel('doc',{docId:'${escHtml(matchedDoc.doc_id)}'})">${text}</button>`;
-        }
-        if(/^https?:\/\//i.test(href)){
-          return `<a class="cite" href="${escHtml(href)}" target="_blank" rel="noopener">${text}</a>`;
-        }
-        return `<span class="cite" style="cursor:default">${text}</span>`;
-      };
-      renderer.image = function(arg1, arg2, arg3){
-        const rawHref = typeof arg1 === "object" ? (arg1.href || "") : (arg1 || "");
-        const alt = typeof arg1 === "object" ? (arg1.text || "") : (arg3 || "");
-        let src = String(rawHref || "").trim();
-        // Rewrite local GeoRisk workspace paths to browser-accessible HTTP endpoints
-        const mOv = src.match(/projects\/([^/]+)\/outputs\/overlays\/([^/?#]+)$/i);
-        const mFig = src.match(/projects\/([^/]+)\/outputs\/susceptibility_run\/figures\/([^/?#]+)$/i);
-        const mChip = src.match(/projects\/([^/]+)\/outputs\/chips\/([^/?#]+)$/i);
-        const mChat = src.match(/projects\/([^/]+)\/outputs\/chat_uploads\/([^/?#]+)$/i);
-        const mArt = src.match(/projects\/([^/]+)\/outputs\/artifacts\/([^/]+)\/v(\d+)\/([^/?#]+)$/i);
-        const mRelOv = src.match(/(?:^|\/)outputs\/overlays\/([^/?#]+)$/i);
-        const mRelFig = src.match(/(?:^|\/)outputs\/susceptibility_run\/figures\/([^/?#]+)$/i);
-        const mRelChip = src.match(/(?:^|\/)outputs\/chips\/([^/?#]+)$/i);
-        const toOvWebp = (fn) => String(fn || "").replace(/\.png$/i, ".webp");
-        if(mOv) src = `/georisk/api/projects/${encodeURIComponent(mOv[1])}/overlay/${encodeURIComponent(toOvWebp(mOv[2]))}`;
-        else if(mFig) src = `/georisk/api/projects/${encodeURIComponent(mFig[1])}/figures/${encodeURIComponent(mFig[2])}`;
-        else if(mChip) src = `/georisk/api/projects/${encodeURIComponent(mChip[1])}/chips/${encodeURIComponent(mChip[2])}`;
-        else if(mChat) src = `/georisk/api/projects/${encodeURIComponent(mChat[1])}/chat-attachments/${encodeURIComponent(mChat[2])}`;
-        else if(mArt) src = `/georisk/api/projects/${encodeURIComponent(mArt[1])}/artifacts/${encodeURIComponent(mArt[2])}/v${mArt[3]}/raw`;
-        else if(mRelOv) src = `/georisk/api/projects/${encodeURIComponent(S.projectId)}/overlay/${encodeURIComponent(toOvWebp(mRelOv[1]))}`;
-        else if(mRelFig) src = `/georisk/api/projects/${encodeURIComponent(S.projectId)}/figures/${encodeURIComponent(mRelFig[1])}`;
-        else if(mRelChip) src = `/georisk/api/projects/${encodeURIComponent(S.projectId)}/chips/${encodeURIComponent(mRelChip[1])}`;
-        const safeSrc = escHtml(src);
-        const safeAlt = escHtml(alt || "图像");
-        return `<figure style="margin:10px 0"><img src="${safeSrc}" alt="${safeAlt}" loading="lazy" decoding="async" onclick="openImageLightbox('${safeSrc}')" style="max-width:100%;max-height:360px;border-radius:10px;border:1px solid var(--border);cursor:zoom-in;display:block;background:var(--bg-soft)">${alt ? `<figcaption style="font-size:11.5px;color:var(--ink-3);margin-top:4px">${safeAlt}</figcaption>` : ""}</figure>`;
-      };
-      renderer.code = function(arg1, arg2){
-        const text = typeof arg1 === "object" ? (arg1.text || "") : (arg1 || "");
-        const lang = (typeof arg1 === "object" ? (arg1.lang || "") : (arg2 || "")).trim().split(/\s+/)[0] || "text";
-        return `<div class="code-box"><div class="code-box-hd"><span>${escHtml(lang)}</span><button type="button" class="code-copy-btn" onclick="copyCodeBlock(this)">复制</button></div><pre><code>${escHtml(text)}</code></pre></div>`;
-      };
-      renderer.table = function(arg1, arg2){
-        if(typeof arg1 === "object" && arg1 && Array.isArray(arg1.header)){
-          const headHtml = `<tr>${arg1.header.map((c, idx) => `<th${arg1.align?.[idx] ? ` style="text-align:${arg1.align[idx]}"` : ""}>${this.parser.parseInline(c.tokens)}</th>`).join("")}</tr>`;
-          const bodyHtml = (arg1.rows || []).map(r => `<tr>${r.map((c, idx) => `<td${arg1.align?.[idx] ? ` style="text-align:${arg1.align[idx]}"` : ""}>${this.parser.parseInline(c.tokens)}</td>`).join("")}</tr>`).join("");
-          return `<div class="md-tbl-wrap"><table><thead>${headHtml}</thead><tbody>${bodyHtml}</tbody></table></div>`;
-        }
-        return `<div class="md-tbl-wrap"><table><thead>${arg1 || ""}</thead><tbody>${arg2 || ""}</tbody></table></div>`;
-      };
       try{
-        return window.marked.parse(safeSrc, { gfm: true, breaks: true, renderer });
+        return window.marked.parse(safeSrc, { gfm: true, breaks: true, renderer: getMarkedRenderer() });
       }catch{}
     }
     const lines = escHtml(raw).split("\n");
@@ -6535,30 +7125,68 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   }
   cmdInput.addEventListener("input", () => { autoResizeInput(); syncSendButton(); });
 
+  /* 60fps RAF-Coalesced Split-Slot Streaming Renderer (Eliminates Per-Token DOM Thrashing!) */
+  let _turnRenderRaf = null;
+  let _turnRenderTimer = null;
+  let _lastTurnRenderAt = 0;
+  let _lastTraceSig = "";
+
   function ensureTurnBubble(){
     if(!S.streamingBubble){
-      S.streamingBubble = appendMsg("assistant", `<div class="step-trace"><span class="step-trace-dot"></span><span>正在分析与调用专业工具…</span></div>`);
+      S.streamingBubble = appendMsg(
+        "assistant",
+        `<div class="turn-trace-slot"><div class="step-trace"><span class="step-trace-dot"></span><span>正在分析与调用专业工具…</span></div></div><div class="turn-body-slot"></div>`
+      );
+      _lastTraceSig = "";
     }
     return S.streamingBubble;
   }
-  function renderTurnBubble(){
+  function renderTurnBubble({ immediate = false } = {}){
+    if(!immediate && S.busy){
+      const elapsed = performance.now() - _lastTurnRenderAt;
+      if(elapsed < 34){
+        if(!_turnRenderTimer){
+          _turnRenderTimer = setTimeout(() => {
+            _turnRenderTimer = null;
+            if(!_turnRenderRaf) _turnRenderRaf = requestAnimationFrame(() => { _turnRenderRaf = null; _flushTurnBubble(); });
+          }, Math.max(8, 34 - elapsed));
+        }
+        return;
+      }
+      if(!_turnRenderRaf){
+        _turnRenderRaf = requestAnimationFrame(() => { _turnRenderRaf = null; _flushTurnBubble(); });
+      }
+      return;
+    }
+    if(_turnRenderTimer){ clearTimeout(_turnRenderTimer); _turnRenderTimer = null; }
+    if(_turnRenderRaf){ cancelAnimationFrame(_turnRenderRaf); _turnRenderRaf = null; }
+    _flushTurnBubble();
+  }
+  function _flushTurnBubble(){
+    _lastTurnRenderAt = performance.now();
     const b = ensureTurnBubble();
-    const prevWidgets = window.GeoRiskIUI ? window.GeoRiskIUI.snapshotMountedWidgets(b) : null;
-    const prevTraceOpen = Boolean(b.querySelector(".step-trace-box")?.open);
-    const traceHtml = buildTraceHtml(S.turnToolCounts, S.busy);
+    const traceSlot = b.querySelector(".turn-trace-slot") || b;
+    const bodySlot = b.querySelector(".turn-body-slot") || b;
+    const traceSig = `${S.busy ? "1" : "0"}|${[...S.turnToolCounts.entries()].map(([k, v]) => `${k}:${v}`).join(",")}`;
+    if(traceSig !== _lastTraceSig){
+      const prevTraceOpen = Boolean(traceSlot.querySelector(".step-trace-box")?.open);
+      traceSlot.innerHTML = buildTraceHtml(S.turnToolCounts, S.busy);
+      if(prevTraceOpen){
+        const tb = traceSlot.querySelector(".step-trace-box");
+        if(tb) tb.open = true;
+      }
+      _lastTraceSig = traceSig;
+    }
+    const prevWidgets = window.GeoRiskIUI ? window.GeoRiskIUI.snapshotMountedWidgets(bodySlot) : null;
     const rich = S.streamingText
       ? renderMdRich(S.streamingText, { allowUi: true, streaming: S.busy })
       : { html: S.busy ? `<p style="color:var(--ink-3)">正在整理实算结果…</p>` : "", slots: [] };
-    b.innerHTML = traceHtml + rich.html;
-    if(prevTraceOpen){
-      const tb = b.querySelector(".step-trace-box");
-      if(tb) tb.open = true;
-    }
+    bodySlot.innerHTML = rich.html + (S.busy && S.streamingText ? `<span class="stream-cursor" aria-hidden="true"></span>` : "");
     if(window.GeoRiskIUI && rich.slots.length){
-      window.GeoRiskIUI.mountInto(b, rich.slots, IUI_HOST, prevWidgets);
+      window.GeoRiskIUI.mountInto(bodySlot, rich.slots, IUI_HOST, prevWidgets);
     }
-    if(S.busy) scheduleStreamMath(b);
-    else renderMathIn(b);
+    if(S.busy) scheduleStreamMath(bodySlot);
+    else renderMathIn(bodySlot);
     scrollChatIfPinned();
   }
   function recordTurnTool(rawName, callId){
@@ -6573,7 +7201,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     if(tname.includes("gis_") || tname.includes("insar_") || tname.includes("landslide_")) S.turnUsedMap = true;
     if(tname.startsWith("kb_")) S.turnUsedKb = true;
     S.turnToolCounts.set(tname, (S.turnToolCounts.get(tname) || 0) + 1);
-    renderTurnBubble();
+    renderTurnBubble({ immediate: true });
   }
 
   function attachAssistantFootActions(bubbleEl, rawMarkdown){
@@ -6696,7 +7324,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           const cid = c.id || c.toolCallId;
           if(c.name && cid) recordTurnTool(c.name, cid);
         }
-      } else if(f.type === "end"){ if(S.streamingText) renderTurnBubble(); pollEvents(); }
+      } else if(f.type === "end"){ if(S.streamingText) renderTurnBubble({ immediate: true }); pollEvents(); }
       return;
     }
     if(payload.kind === "event" && payload.event){
@@ -6725,7 +7353,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         setBusy(false);
         const completedText = S.streamingText || "";
         const completedSid = S.sessionId;
-        if(S.streamingBubble && S.streamingText) renderTurnBubble();
+        if(S.streamingBubble && S.streamingText) renderTurnBubble({ immediate: true });
         pollEvents().then(() => {
           appendPostTurnActions();
           const lastArt = (S.turnArtifacts && S.turnArtifacts.length) ? S.turnArtifacts[S.turnArtifacts.length - 1] : null;
@@ -6820,6 +7448,24 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
   /* ---------- Spatial Refresh & Event Sync ---------- */
   S.spatialAssetsLoaded = false;
+  S._boundsFitted = false;
+
+  function deriveBoundsFromLayers(ld){
+    if(!ld || typeof ld !== "object") return null;
+    const pb = ld.project?.bounds_wgs84 || ld.project?.bounds;
+    if(Array.isArray(pb) && pb.length === 4 && pb.every(n => Number.isFinite(Number(n)))) return pb.map(Number);
+    let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+    for(const item of [...(ld.rasters || []), ...(ld.vectors || [])]){
+      const b = item?.bounds_wgs84;
+      if(Array.isArray(b) && b.length === 4 && b.every(n => Number.isFinite(Number(n)))){
+        minx = Math.min(minx, Number(b[0]));
+        miny = Math.min(miny, Number(b[1]));
+        maxx = Math.max(maxx, Number(b[2]));
+        maxy = Math.max(maxy, Number(b[3]));
+      }
+    }
+    return Number.isFinite(minx) ? [minx, miny, maxx, maxy] : null;
+  }
 
   async function ensureSpatialAssetsLoaded(){
     if(S.spatialAssetsLoaded) return;
@@ -6828,6 +7474,12 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       ...S.rasterLayers.filter(r => r.active).map(loadRasterLayer),
       ...S.vectorLayers.filter(v => v.active).map(loadVectorLayer),
     ]);
+    if(!S._boundsFitted && Array.isArray(S.bounds) && S.bounds.length === 4){
+      const rlWithBounds = S.rasterLayers.find(r => r.meta?.bounds_wgs84);
+      if(rlWithBounds && !S._hasRealBounds) S.bounds = rlWithBounds.meta.bounds_wgs84;
+      S._boundsFitted = true;
+      fitBounds(S.bounds, false);
+    }
     const insarL = S.rasterLayers.find(r => r.id === "insar_los_vel");
     if(insarL && !insarL.img) loadRasterLayer(insarL);
     if(!S.insarGrid) loadInsarGrid();
@@ -6881,9 +7533,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       if(lr.ok){
         const ld = await lr.json();
         if(ld.my_role) S.myProjectRole = ld.my_role;
-        const b = ld.project?.bounds_wgs84 || ld.project?.bounds;
+        const b = deriveBoundsFromLayers(ld);
         S.projectHasData = Boolean((ld.rasters?.length || 0) + (ld.vectors?.length || 0));
-        if(Array.isArray(b) && b.length === 4) S.bounds = b;
+        if(b){ S.bounds = b; S._hasRealBounds = true; }
       }
       if(rr.ok) S.reportInfo = await rr.json();
       if(loadHeavyAssets){
@@ -7192,7 +7844,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       }
     }
     document.getElementById("ctxBar").classList.remove("show");
-    S.rasterLayers.forEach(r => { r.img = null; r.meta = null; });
+    closeProbeCard();
+    S.spatialAssetsLoaded = false;
+    S.rasterLayers.forEach(r => { try{ r.img?.close?.(); }catch{} r.img = null; r.meta = null; });
     S.vectorLayers.forEach(v => { v.data = null; });
     fetch(`${API}/projects/active`, {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -7305,11 +7959,37 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       <td style="white-space:nowrap"><b>${escHtml(row.filename)}</b></td>
       <td style="white-space:nowrap"><span class="chip-tag ${row.cat === "raster" ? "ct-sky" : "ct-teal"}">${row.catLabel}</span></td>
       <td style="color:var(--ink-3);font-size:12px" title="${escHtml(row.fullInfo || row.info)}">${escHtml(row.info)}</td>
-      <td style="text-align:right;white-space:nowrap">${canEdit ? `<button type="button" class="ghost-btn danger" style="height:26px;padding:0 9px;font-size:11.5px" data-del-layer="${row.cat}:${escHtml(row.id)}">删除</button>` : `<span style="font-size:11.5px;color:var(--ink-3)">只读</span>`}</td>
+      <td style="text-align:right;white-space:nowrap">
+        <button type="button" class="ghost-btn" style="height:26px;padding:0 9px;font-size:11.5px;margin-right:4px" data-peek-layer="${row.cat}:${escHtml(row.id)}">地图查看</button>
+        ${canEdit ? `<button type="button" class="ghost-btn danger" style="height:26px;padding:0 9px;font-size:11.5px" data-del-layer="${row.cat}:${escHtml(row.id)}">删除</button>` : `<span style="font-size:11.5px;color:var(--ink-3)">只读</span>`}
+      </td>
     </tr>`).join("");
+    tb.querySelectorAll("[data-peek-layer]").forEach(b => b.addEventListener("click", async () => {
+      const [cat, lid] = b.dataset.peekLayer.split(":");
+      if(cat === "raster"){
+        let rl = S.rasterLayers.find(x => x.id === lid);
+        if(!rl){
+          rl = { id: lid, label: lid, active: true, opacity: 0.70, loading: false, error: null, img: null, meta: null, color: "#0D9488", _loadPromise: null };
+          S.rasterLayers.push(rl);
+        }
+        rl.active = true;
+        if(!rl.img) loadRasterLayer(rl);
+      } else {
+        let vl = S.vectorLayers.find(x => x.id === lid);
+        if(!vl){
+          vl = { id: lid, label: lid, active: true, data: null, color: "#0284C7" };
+          S.vectorLayers.push(vl);
+        }
+        vl.active = true;
+        if(!vl.data) loadVectorLayer(vl);
+      }
+      buildLayerControls(); updateMapBadges(); updateLegend();
+      switchNav("map");
+      showToast(`已在地图中激活图层「${lid}」`);
+    }));
     tb.querySelectorAll("[data-del-layer]").forEach(b => b.addEventListener("click", async () => {
       const [cat, lid] = b.dataset.delLayer.split(":");
-      if(!confirm(`确认删除图层 ${lid} 吗？`)) return;
+      if(!(await uiConfirm({ title: "删除空间图层", message: `确认从本项目删除图层「${lid}」吗？`, confirmText: "确认删除", danger: true }))) return;
       const dr = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/layers/${cat}/${encodeURIComponent(lid)}`, { method: "DELETE" });
       if(dr.ok){ await loadProjectInventory(); await refreshSpatial({ loadHeavyAssets: false }); showToast(`已删除图层 ${lid}`); }
       else { const err = await dr.json().catch(() => ({})); showToast(err.detail || "删除失败"); }
@@ -7545,7 +8225,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }));
     tb.querySelectorAll("[data-del-mem]").forEach(b => b.addEventListener("click", async () => {
       const uname = b.dataset.delMem;
-      if(!confirm(`确认将 ${uname} 移出当前项目吗？`)) return;
+      if(!(await uiConfirm({ title: "移除项目成员", message: `确认将「${uname}」移出当前项目吗？移除后该成员将无法查看本项目数据与成果。`, confirmText: "确认移除", danger: true }))) return;
       const dr = await fetch(`${API}/projects/${encodeURIComponent(S.projectId)}/members/${encodeURIComponent(uname)}`, { method: "DELETE" });
       if(dr.ok){ showToast(`已移除成员 ${uname}`); await loadProjectMembersTab(); }
       else { const err = await dr.json().catch(() => ({})); showToast(err.detail || "移除失败"); }
@@ -7628,7 +8308,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   document.getElementById("btnDeleteCurrentProject")?.addEventListener("click", async () => {
     if(!S.projectId) return;
     const pname = S.projectName || S.projectId;
-    if(!confirm(`确认永久删除项目「${pname}」及其全部栅格/矢量数据、私有知识库与成果快照吗？此操作不可撤销！`)) return;
+    if(!(await uiConfirm({ title: "永久删除项目", message: `确认永久删除项目「${pname}」及其全部栅格/矢量数据、私有知识库与成果快照吗？此操作不可撤销！`, confirmText: "永久删除", danger: true }))) return;
     const pid = S.projectId;
     const dr = await fetch(`${API}/projects/${encodeURIComponent(pid)}`, { method: "DELETE" });
     if(dr.ok){
@@ -7687,7 +8367,8 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     const msgEl = document.getElementById("upLayerMsg");
     if(!file){ msgEl.textContent = "请先选择本地文件"; return; }
     if(lid === "__custom__"){
-      lid = prompt("请输入自定义图层英文标识（如 custom_dem）：", file.name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_-]/g, "_")) || "";
+      const defId = file.name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_-]/g, "_");
+      lid = await uiPrompt({ title: "自定义图层标识", message: "请输入该图层的英文标识（仅限字母、数字与下划线，例如 custom_dem）：", defaultValue: defId, placeholder: "custom_dem" }) || "";
       if(!lid.trim()) return;
     }
     msgEl.textContent = `正在上传并校验 ${file.name}…`;
@@ -8157,21 +8838,72 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       document.getElementById("cfgHardLimit").checked = Boolean(b.enforceHardLimit);
     }
 
-    // Daily trend bar chart
+    // Interactive SVG Hybrid Area + Bar Daily Trend Chart
     const daily = d.daily || [];
     const barsEl = document.getElementById("costDailyBars");
     if(!daily.length){
       barsEl.innerHTML = `<div style="margin:auto;color:var(--ink-4);font-size:12px">近 ${S.costDays} 天暂无模型调用记录</div>`;
     } else {
       const maxCost = Math.max(...daily.map(x => x.costCny), 0.0001);
-      barsEl.innerHTML = daily.map(x => {
-        const h = Math.max(6, Math.round((x.costCny / maxCost) * 76));
-        return `<div class="cbar-col" title="${x.day}：${fmtCny(x.costCny)}（${fmtTokens(x.totalTokens)} Tokens）">
-          <span class="cbar-val">${fmtCny(x.costCny)}</span>
-          <div class="cbar-bar" style="height:${h}px"></div>
-          <span class="cbar-day">${x.day.slice(5)}</span>
-        </div>`;
+      const W = 720, H = 152, padL = 48, padR = 16, padT = 16, padB = 26;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const n = daily.length;
+      const slotW = plotW / Math.max(1, n);
+      const barW = Math.max(8, Math.min(28, slotW * 0.56));
+      const pts = daily.map((x, idx) => {
+        const cx = padL + slotW * (idx + 0.5);
+        const cy = padT + plotH - (x.costCny / maxCost) * plotH;
+        return { x: cx, y: cy, d: x };
+      });
+      const yTicks = [0, 0.5, 1].map(r => {
+        const val = maxCost * r;
+        const y = padT + plotH * (1 - r);
+        return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--border-soft)" stroke-dasharray="${r === 0 ? "" : "3 3"}"/>
+          <text x="${padL - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="var(--ink-4)" font-size="10" font-family="var(--mono)">${fmtCny(val)}</text>`;
       }).join("");
+      const linePath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+      const areaPath = pts.length > 1
+        ? `${linePath} L${pts[pts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} L${pts[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`
+        : "";
+      const stepLbl = Math.max(1, Math.ceil(n / 10));
+      const barsSvg = pts.map((p, idx) => {
+        const bh = Math.max(3, (padT + plotH) - p.y);
+        const showLbl = idx === 0 || idx === n - 1 || idx % stepLbl === 0;
+        return `<g class="cost-svg-bar" data-cidx="${idx}" style="cursor:pointer">
+          <rect x="${(p.x - barW / 2).toFixed(1)}" y="${p.y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="4" fill="url(#grCostBar)" opacity="0.86"/>
+          <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.2" fill="var(--bg-elev)" stroke="var(--accent)" stroke-width="1.8"/>
+          ${showLbl ? `<text x="${p.x.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="var(--ink-4)" font-size="10" font-family="var(--mono)">${p.d.day.slice(5)}</text>` : ""}
+        </g>`;
+      }).join("");
+      barsEl.style.display = "block";
+      barsEl.style.height = "auto";
+      barsEl.innerHTML = `<div class="cost-svg-wrap" id="costSvgWrap">
+        <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;overflow:visible">
+          <defs>
+            <linearGradient id="grCostArea" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0D9488" stop-opacity="0.22"/><stop offset="100%" stop-color="#0D9488" stop-opacity="0.01"/></linearGradient>
+            <linearGradient id="grCostBar" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0D9488"/><stop offset="100%" stop-color="#0284C7"/></linearGradient>
+          </defs>
+          ${yTicks}
+          ${areaPath ? `<path d="${areaPath}" fill="url(#grCostArea)"/>` : ""}
+          ${pts.length > 1 ? `<path d="${linePath}" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity="0.65"/>` : ""}
+          ${barsSvg}
+        </svg>
+        <div class="cost-svg-tip" id="costSvgTip"></div>
+      </div>`;
+      const svgWrap = document.getElementById("costSvgWrap");
+      const svgTip = document.getElementById("costSvgTip");
+      svgWrap?.querySelectorAll(".cost-svg-bar").forEach(g => {
+        g.addEventListener("mouseenter", () => {
+          const item = daily[Number(g.dataset.cidx)];
+          if(!item || !svgTip) return;
+          svgTip.innerHTML = `<b>${escHtml(item.day)}</b> · ${fmtCny(item.costCny)}<br><span style="color:var(--ink-3)">${fmtTokens(item.totalTokens)} Tokens · ${item.steps || 0} 步</span>`;
+          const gr = g.getBoundingClientRect(), wr = svgWrap.getBoundingClientRect();
+          svgTip.style.left = `${Math.max(8, Math.min(wr.width - 170, gr.left - wr.left + gr.width / 2 - 70))}px`;
+          svgTip.style.top = `${Math.max(4, gr.top - wr.top - 48)}px`;
+          svgTip.classList.add("show");
+        });
+        g.addEventListener("mouseleave", () => svgTip?.classList.remove("show"));
+      });
     }
 
     // By User table (admin only)
@@ -8248,33 +8980,358 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }
   });
 
-  /* ---------- Init (Route-Aware 2-Phase Priority Boot + Adaptive Visibility-Aware Polling) ---------- */
+  /* ---------- Global Command Palette (⌘K) + Slash Commands (/) + Keyboard Shortcuts ---------- */
+  const cmdkModal = document.getElementById("cmdkModal");
+  const cmdkInput = document.getElementById("cmdkInput");
+  const cmdkList = document.getElementById("cmdkList");
+  let _cmdkItems = [];
+  let _cmdkIdx = 0;
+
+  function buildCmdKItems(query){
+    const q = String(query || "").trim().toLowerCase();
+    const out = [];
+    const pushIf = (group, item) => {
+      const hay = `${item.title} ${item.sub || ""} ${item.keywords || ""}`.toLowerCase();
+      if(!q || hay.includes(q)) out.push({ group, ...item });
+    };
+    pushIf("快捷操作", { ic: "+", title: "新建对话", sub: "⌘⇧O", keywords: "new chat 对话", run: () => openNewChat() });
+    pushIf("快捷操作", { ic: "◎", title: "打开空间地图", sub: "实时 60fps 地图", keywords: "map 地图", run: () => switchNav("map") });
+    pushIf("快捷操作", { ic: "DB", title: "空间数据与图层导入", sub: "/data", keywords: "data upload zip tif", run: () => switchNav("data") });
+    pushIf("快捷操作", { ic: "KB", title: "知识库与规范检索", sub: `${S.kbDocs.length} 份文档`, keywords: "kb 知识库 规范", run: () => switchNav("kb") });
+    pushIf("快捷操作", { ic: "★", title: "成果库与报告版本", sub: `${S.artifactsMeta?.total_all || S.artifacts.length} 份成果`, keywords: "artifacts deliverables 成果 报告", run: () => switchNav("deliverables") });
+    pushIf("快捷操作", { ic: "⚙", title: "项目设置、成员与审计", sub: "/settings", keywords: "settings members audit 设置 成员", run: () => switchNav("settings") });
+    pushIf("快捷操作", { ic: "¥", title: "成本与用量统计", sub: document.getElementById("costMonthBadge")?.textContent || "", keywords: "cost usage 成本", run: () => switchNav("cost") });
+    pushIf("快捷操作", { ic: "⇄", title: "开启 / 关闭地图卷帘对比", sub: "对比底图与专题层", keywords: "swipe 卷帘 对比", run: () => { switchNav("map"); setTimeout(() => document.getElementById("btnSwipe")?.click(), 80); } });
+    pushIf("快捷操作", { ic: "◐", title: `切换为${S.theme === "light" ? "深色" : "浅色"}主题`, sub: "外观", keywords: "theme dark light 主题 深色 浅色", run: () => applyTheme(S.theme === "light" ? "dark" : "light") });
+    pushIf("快捷操作", { ic: "⊞", title: "新建研究区项目", sub: "自动成为 owner", keywords: "create project 新建项目", run: () => openCreateProjectModal() });
+
+    for(const p of (S.projectsList || [])){
+      pushIf("切换项目", {
+        ic: (p.name || "P").slice(0, 1).toUpperCase(),
+        title: p.name || p.project_id,
+        sub: `/p/${p.slug || p.project_id}${p.project_id === S.projectId ? " · 当前" : ""}`,
+        keywords: `project ${p.slug || ""} ${p.region || ""}`,
+        run: () => switchProject(p.project_id),
+      });
+    }
+    for(const item of (S.sessions || []).slice(0, 10)){
+      const sid = item.sessionId || item.id;
+      const m = S.sessionMeta[sid] || {};
+      const title = m.title || item.title || sid.slice(0, 10);
+      pushIf("历史对话", {
+        ic: "💬",
+        title,
+        sub: fmtTime(m.updatedAt || item.updatedAt),
+        keywords: `session ${title}`,
+        run: () => loadSession(sid),
+      });
+    }
+    for(const art of (S.artifacts || []).slice(0, 8)){
+      pushIf("成果预览", {
+        ic: ART_KIND_ICONS[art.kind] || "D",
+        title: art.title || art.filename,
+        sub: `${art.version_label} · ${art.kind_label || ""}`,
+        keywords: `artifact ${art.filename || ""}`,
+        run: () => openRightPanel("artifact", { artifactId: art.artifact_id, version: art.current_version }),
+      });
+    }
+    for(const doc of (S.kbDocs || []).slice(0, 8)){
+      pushIf("知识库文档", {
+        ic: "📄",
+        title: doc.filename,
+        sub: kbCatInfo(doc.kb_id).name,
+        keywords: `kb doc ${doc.rel_path || ""}`,
+        run: () => openRightPanel("doc", { docId: doc.doc_id }),
+      });
+    }
+    return out.slice(0, 24);
+  }
+
+  function renderCmdK(){
+    _cmdkItems = buildCmdKItems(cmdkInput.value);
+    if(_cmdkIdx >= _cmdkItems.length) _cmdkIdx = 0;
+    if(!_cmdkItems.length){
+      cmdkList.innerHTML = `<div style="padding:24px;text-align:center;font-size:12.5px;color:var(--ink-3)">未找到匹配项</div>`;
+      return;
+    }
+    let html = "", lastGrp = "";
+    _cmdkItems.forEach((it, idx) => {
+      if(it.group !== lastGrp){ lastGrp = it.group; html += `<div class="cmdk-grp">${escHtml(lastGrp)}</div>`; }
+      html += `<button type="button" class="cmdk-item ${idx === _cmdkIdx ? "active" : ""}" data-cmdk-idx="${idx}">
+        <span class="cmdk-item-l"><span class="cmdk-item-ic">${escHtml(it.ic)}</span><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(it.title)}</span></span>
+        <span class="cmdk-item-sub">${escHtml(it.sub || "")}</span>
+      </button>`;
+    });
+    cmdkList.innerHTML = html;
+    cmdkList.querySelectorAll("[data-cmdk-idx]").forEach(btn => {
+      btn.addEventListener("mouseenter", () => {
+        _cmdkIdx = Number(btn.dataset.cmdkIdx);
+        cmdkList.querySelectorAll(".cmdk-item").forEach((x, i) => x.classList.toggle("active", i === _cmdkIdx));
+      });
+      btn.addEventListener("click", () => runCmdKAt(Number(btn.dataset.cmdkIdx)));
+    });
+  }
+  function openCmdK(){
+    closeProjPopover(); closeRowActionMenu(); userPop?.classList.remove("open");
+    cmdkInput.value = ""; _cmdkIdx = 0;
+    renderCmdK();
+    cmdkModal.classList.add("open");
+    setTimeout(() => cmdkInput.focus(), 20);
+  }
+  function closeCmdK(){ cmdkModal.classList.remove("open"); }
+  function runCmdKAt(idx){
+    const it = _cmdkItems[idx];
+    if(!it) return;
+    closeCmdK();
+    try{ it.run(); }catch{}
+  }
+  window.openCmdK = openCmdK;
+  document.getElementById("btnOpenCmdK")?.addEventListener("click", openCmdK);
+  cmdkModal?.addEventListener("click", (e) => { if(e.target === cmdkModal) closeCmdK(); });
+  cmdkInput?.addEventListener("input", () => { _cmdkIdx = 0; renderCmdK(); });
+  cmdkInput?.addEventListener("keydown", (e) => {
+    if(e.key === "ArrowDown"){ e.preventDefault(); _cmdkIdx = (_cmdkIdx + 1) % Math.max(1, _cmdkItems.length); renderCmdK(); cmdkList.querySelector(".cmdk-item.active")?.scrollIntoView({ block: "nearest" }); }
+    else if(e.key === "ArrowUp"){ e.preventDefault(); _cmdkIdx = (_cmdkIdx - 1 + Math.max(1, _cmdkItems.length)) % Math.max(1, _cmdkItems.length); renderCmdK(); cmdkList.querySelector(".cmdk-item.active")?.scrollIntoView({ block: "nearest" }); }
+    else if(e.key === "Enter"){ e.preventDefault(); runCmdKAt(_cmdkIdx); }
+    else if(e.key === "Escape"){ e.preventDefault(); closeCmdK(); }
+  });
+
+  /* Slash Commands (/) in Chat Composer */
+  const SLASH_CMDS = [
+    { cmd: "/stats", title: "多图层空间统计", desc: "坡度/断层/岩性叠置分析", fill: "请对当前研究区（如我已框选 ROI 则以 ROI 为准）执行多 GIS 联合空间统计，分析坡度>25°且距断裂带≤500m 叠加区内的岩性占比和滑坡密度，并高亮同步地图。" },
+    { cmd: "/susc", title: "区域易发性评价与报告", desc: "空间 CV 建模 + Word 报告", fill: "请基于当前研究区运行区域滑坡易发性评价，汇总五级分区占比与验证精度，发布专题图层并生成可下载的 Word 评估报告。" },
+    { cmd: "/insar", title: "InSAR 滑坡识别与复核", desc: "形变靶区提取 + 切片初筛", fill: "请基于 InSAR 形变速率提取活动滑坡候选靶区并完成光学切片初筛，把候选区同步高亮到地图供我逐个复核。" },
+    { cmd: "/kb", title: "规范与项目资料检索", desc: "带原文页码条款对照", fill: "请查询 T/CAGHP 团体标准中的滑坡易发性分级与安全系数要求，并检索当前研究区历史排查资料，给出带原文页码的对比结论。" },
+    { cmd: "/map", title: "打开空间地图", desc: "切换实时 60fps 地图", run: () => openRightPanel("map") },
+    { cmd: "/report", title: "预览最新评估报告", desc: "分屏打开 Word 原版式", run: () => openRightPanel("report") },
+    { cmd: "/data", title: "管理研究区空间数据", desc: "批量导入 GeoTIFF / ZIP", run: () => switchNav("data") },
+  ];
+  const slashPop = document.getElementById("slashPop");
+  let _slashFiltered = [];
+  let _slashIdx = 0;
+
+  function closeSlashPop(){ slashPop?.classList.remove("open"); _slashFiltered = []; }
+  function renderSlashPop(){
+    const val = cmdInput.value;
+    if(!val.startsWith("/") || val.includes(" ") || val.includes("\n")){ closeSlashPop(); return; }
+    const q = val.slice(1).toLowerCase();
+    _slashFiltered = SLASH_CMDS.filter(c => !q || c.cmd.slice(1).includes(q) || c.title.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q));
+    if(!_slashFiltered.length){ closeSlashPop(); return; }
+    if(_slashIdx >= _slashFiltered.length) _slashIdx = 0;
+    slashPop.innerHTML = _slashFiltered.map((c, i) => `
+      <button type="button" class="slash-item ${i === _slashIdx ? "active" : ""}" data-sidx="${i}">
+        <span class="slash-cmd">${escHtml(c.cmd)}</span>
+        <span class="slash-title">${escHtml(c.title)}</span>
+        <span class="slash-desc">${escHtml(c.desc)}</span>
+      </button>
+    `).join("");
+    slashPop.classList.add("open");
+    slashPop.querySelectorAll("[data-sidx]").forEach(btn => btn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      applySlashCmd(Number(btn.dataset.sidx));
+    }));
+  }
+  function applySlashCmd(idx){
+    const c = _slashFiltered[idx];
+    closeSlashPop();
+    if(!c) return;
+    if(c.run){ cmdInput.value = ""; autoResizeInput(); syncSendButton(); c.run(); return; }
+    cmdInput.value = c.fill || "";
+    autoResizeInput(); syncSendButton(); cmdInput.focus();
+  }
+  cmdInput.addEventListener("input", renderSlashPop);
+  cmdInput.addEventListener("blur", () => setTimeout(closeSlashPop, 120));
+  cmdInput.addEventListener("keydown", (e) => {
+    if(!slashPop?.classList.contains("open") || !_slashFiltered.length) return;
+    if(e.key === "ArrowDown"){ e.preventDefault(); e.stopImmediatePropagation(); _slashIdx = (_slashIdx + 1) % _slashFiltered.length; renderSlashPop(); }
+    else if(e.key === "ArrowUp"){ e.preventDefault(); e.stopImmediatePropagation(); _slashIdx = (_slashIdx - 1 + _slashFiltered.length) % _slashFiltered.length; renderSlashPop(); }
+    else if(e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)){ e.preventDefault(); e.stopImmediatePropagation(); applySlashCmd(_slashIdx); }
+    else if(e.key === "Escape"){ e.preventDefault(); closeSlashPop(); }
+  }, true);
+
+  document.addEventListener("keydown", (e) => {
+    const mod = e.metaKey || e.ctrlKey;
+    if(mod && e.key.toLowerCase() === "k"){
+      e.preventDefault();
+      if(cmdkModal.classList.contains("open")) closeCmdK();
+      else openCmdK();
+      return;
+    }
+    if(mod && e.key === "\\"){
+      e.preventDefault();
+      document.getElementById("btnCollapse")?.click();
+      return;
+    }
+    if(mod && e.shiftKey && e.key.toLowerCase() === "o"){
+      e.preventDefault();
+      openNewChat();
+      return;
+    }
+    if(e.key === "Escape"){
+      if(uiDialogBg?.classList.contains("open")){ _closeUiDialog(null); return; }
+      if(cmdkModal?.classList.contains("open")){ closeCmdK(); return; }
+      if(S.drawing){ S.drawing = false; S.drawRect = null; mapRoot.classList.remove("drawing"); document.getElementById("btnDraw")?.classList.remove("active"); scheduleRender({ overlay: true }); return; }
+      if(S.lensOn){ S.lensOn = false; S.lensPos = null; mapRoot.classList.remove("lens-mode"); document.getElementById("btnLens")?.classList.remove("active"); scheduleRender({ overlay: true }); return; }
+      if(mapProbeCard?.classList.contains("open")){ closeProbeCard(); return; }
+    }
+  });
+
+  /* ---------- Init (0ms SWR Hydration + 1-RTT Aggregated Bootstrap + Adaptive Polling) ---------- */
   initPaneResizers();
   applyTheme(S.theme, { persist: false, syncBasemap: false });
   setBasemap(S.basemap, false);
   syncSendButton();
-  initEventCursor();
 
   // Restore exact target view from URL before first paint (zero blank-home flash on reload)
   applyRouteFromLocation({ isInitial: true });
 
-  // Phase 1: Critical lightweight UI state (no heavy rasters/grids blocking startup)
-  refreshUserAndModelStatus();
-  refreshSessions().then(() => {
-    if(S.nav === "chat" && S.sessionId && S.sessionMeta[S.sessionId]?.title){
-      setChatTitleDisplay(S.sessionMeta[S.sessionId].title);
+  // Phase 0: Instant 0ms SWR shell hydration from sessionStorage (projects + badges)
+  const SWR_KEY = "georisk_boot_swr_v1";
+  function hydrateFromBootstrapPayload(boot, { fromCache = false } = {}){
+    if(!boot || typeof boot !== "object") return;
+    if(boot.actor){
+      const uname = boot.actor.name ? String(boot.actor.name) : "团队成员";
+      S.userName = uname;
+      S.userRole = boot.actor.role === "admin" ? "admin" : "user";
+      S.isSysAdmin = Boolean(boot.actor.isSysAdmin || S.userRole === "admin");
+      const isAdmin = S.userRole === "admin";
+      document.getElementById("avatarInitial").textContent = uname.trim().slice(0, 1).toUpperCase() || "U";
+      document.getElementById("umName").textContent = uname;
+      document.getElementById("umRole").textContent = isAdmin ? "系统管理员" : "团队成员";
+      document.getElementById("btnOpenAdminUsers").classList.toggle("hidden", !isAdmin);
+      document.getElementById("btnOpenSettings").classList.toggle("hidden", !isAdmin);
+      document.getElementById("histScopeBar").classList.toggle("hidden", !isAdmin);
     }
-  });
-  refreshKbDocs();
-  refreshDeliverables();
-  refreshCostBadge();
-  refreshSpatial({ loadHeavyAssets: false }).then(() => {
+    if(boot.models){
+      const d = boot.models;
+      const ok = d.hasDeepSeekKey || (d.catalog?.routableProviders?.length > 0);
+      S.hasDeepSeekKey = Boolean(ok); S.hasVlmKey = Boolean(d.hasVlmKey);
+      document.getElementById("modelDot").className = ok ? "dot-ok" : "dot-warn";
+      document.getElementById("modelLabel").textContent = ok ? "已就绪" : "待配置";
+      document.getElementById("avatarWarnDot").classList.toggle("show", S.userRole === "admin" && !ok);
+      document.getElementById("dsKeyState").textContent = ok ? "● 已配置" : "未配置";
+      document.getElementById("vlmKeyState").textContent = d.hasVlmKey ? "● 已配置" : "未启用";
+      if(d.vlmModel) document.getElementById("inpVlmModel").value = d.vlmModel;
+    }
+    if(boot.projects){
+      const pd = boot.projects;
+      S.projectsList = pd.projects || [];
+      const activeId = boot.activeProjectId || pd.active_project || (S.projectsList[0]?.project_id || "");
+      const curObj = S.projectsList.find(p => p.project_id === activeId) || S.projectsList[0] || null;
+      if(curObj){
+        S.projectId = curObj.project_id;
+        S.projectSlug = curObj.slug || curObj.project_id;
+        S.projectName = (curObj.name || curObj.project_id).replace(/\s*[（(].*?[）)]/g, "");
+        S.myProjectRole = curObj.my_role || null;
+        const dc = document.getElementById("dataCountBadge");
+        if(dc) dc.textContent = String((curObj.raster_count || 0) + (curObj.vector_count || 0));
+      } else {
+        S.projectId = ""; S.projectSlug = ""; S.projectName = "暂无已加入项目"; S.myProjectRole = null; S.projectHasData = false;
+      }
+      renderProjectSwitcher();
+    }
+    if(boot.layers){
+      const ld = boot.layers;
+      if(ld.my_role) S.myProjectRole = ld.my_role;
+      const b = deriveBoundsFromLayers(ld);
+      S.projectHasData = Boolean((ld.rasters?.length || 0) + (ld.vectors?.length || 0));
+      if(b){
+        S.bounds = b;
+        S._hasRealBounds = true;
+        if(!fromCache){
+          S.center = [(b[1] + b[3]) / 2, (b[0] + b[2]) / 2];
+          const spanLon = Math.max(0.01, b[2] - b[0]);
+          S.zoom = Math.max(MIN_ZOOM, Math.min(13.5, Math.log2(360 / spanLon) + 0.35));
+        }
+      }
+    }
+    if(boot.reportStatus) S.reportInfo = boot.reportStatus;
+    if(typeof boot.lastEventSeq === "number") S.lastEventSeq = boot.lastEventSeq;
+    if(Array.isArray(boot.kbLibraries)){ S.kbLibraries = boot.kbLibraries; syncKbUploadOptions(); }
+    if(Array.isArray(boot.kbDocs)){
+      S.kbDocs = boot.kbDocs;
+      document.getElementById("kbCountBadge").textContent = String(S.kbDocs.length);
+      if(S.nav === "kb") renderKbTable();
+    }
+    if(boot.deliverables){
+      const dd = boot.deliverables;
+      S.artifacts = dd.items || [];
+      S.artifactsMeta = dd;
+      document.getElementById("delivCountBadge").textContent = String(dd.total_all ?? dd.total ?? 0);
+      if(S.nav === "deliverables") renderDelivTable();
+    }
+    if(boot.sessions){
+      S.sessionMetaAll = { ...S.sessionMetaAll, ...(boot.sessions.meta || {}) };
+      S.rawSessionsAll = boot.sessions.sessions || boot.sessions.items || [];
+      S.sessionsLastFetchedAt = Date.now();
+      if(boot.sessions.scope === "all") S.adminSessionsWarmed = true;
+      applySessionScopeView();
+      if(S.nav === "chat" && S.sessionId && S.sessionMeta[S.sessionId]?.title){
+        setChatTitleDisplay(S.sessionMeta[S.sessionId].title);
+      }
+    }
+    if(boot.usageSummary){
+      const m = Number(boot.usageSummary.monthCostCny || 0);
+      document.getElementById("costMonthBadge").textContent = m < 0.01 && m > 0 ? `¥${m.toFixed(3)}` : `¥${m.toFixed(2)}`;
+    }
+    if(!fromCache){
+      syncUrl({ replace: true });
+      buildLayerControls(); updateMapBadges(); updateLegend(); scheduleRender();
+    }
     if(S.nav === "chat" && !S.hasMessages && !S.sessionId) renderEmptyHome();
-    // Phase 2: Defer heavy map rasters & InSAR velocity grid until browser is idle
-    const loadDeferred = () => ensureSpatialAssetsLoaded();
-    if(window.requestIdleCallback) window.requestIdleCallback(loadDeferred, { timeout: 1200 });
-    else setTimeout(loadDeferred, 500);
-  });
+  }
+
+  try{
+    const cachedBoot = JSON.parse(sessionStorage.getItem(SWR_KEY) || "null");
+    if(cachedBoot && Date.now() - (cachedBoot._ts || 0) < 300000){
+      hydrateFromBootstrapPayload(cachedBoot, { fromCache: true });
+    }
+  }catch{}
+
+  // Phase 1: Single-RTT Aggregated Bootstrap (replaces 9 parallel requests & 2 sequential waterfalls!)
+  (async () => {
+    try{
+      const qs = new URLSearchParams();
+      if(S.projectId) qs.set("project", S.projectId);
+      const r = await fetch(`${DSH}/bootstrap${qs.toString() ? `?${qs.toString()}` : ""}`);
+      if(!r.ok) throw new Error(`HTTP ${r.status}`);
+      const boot = await r.json();
+      hydrateFromBootstrapPayload(boot, { fromCache: false });
+      try{ sessionStorage.setItem(SWR_KEY, JSON.stringify({ ...boot, _ts: Date.now() })); }catch{}
+      if(S.nav === "data") loadProjectInventory();
+      if(S.nav === "settings") loadProjectSettingsView();
+      // If admin, quietly warm full team sessions in background
+      if(S.userRole === "admin" && !S.adminSessionsWarmed){
+        setTimeout(() => refreshSessions(), 250);
+      } else {
+        setTimeout(() => {
+          for(const item of (S.sessions || []).slice(0, 5)){
+            const sid = item.sessionId || item.id;
+            if(sid && !S.sessionCache.has(sid)) fetchSessionHistory(sid).catch(() => {});
+          }
+        }, 200);
+      }
+      // Phase 2: Defer heavy map rasters & InSAR grid until idle (or load immediately if map view active)
+      const loadDeferred = () => ensureSpatialAssetsLoaded();
+      if(S.nav === "map" || S.panelTab === "map") loadDeferred();
+      else if(window.requestIdleCallback) window.requestIdleCallback(loadDeferred, { timeout: 1200 });
+      else setTimeout(loadDeferred, 500);
+    }catch{
+      // Graceful fallback to individual endpoints
+      initEventCursor();
+      refreshUserAndModelStatus();
+      refreshSessions();
+      refreshKbDocs();
+      refreshDeliverables();
+      refreshCostBadge();
+      refreshSpatial({ loadHeavyAssets: false }).then(() => {
+        if(S.nav === "chat" && !S.hasMessages && !S.sessionId) renderEmptyHome();
+        const loadDeferred = () => ensureSpatialAssetsLoaded();
+        if(window.requestIdleCallback) window.requestIdleCallback(loadDeferred, { timeout: 1200 });
+        else setTimeout(loadDeferred, 500);
+      });
+    }
+  })();
 
   // Visibility-aware adaptive polling: pauses in background tabs, 3s when AI is busy, 15s when idle
   let pollTimer = null;

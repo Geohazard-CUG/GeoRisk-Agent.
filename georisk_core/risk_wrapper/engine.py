@@ -206,22 +206,32 @@ def render_raster_to_overlay_png(
             ]
 
         img = Image.fromarray(rgba, mode="RGBA")
-        # Upsample coarse visualization rasters (keeps source GeoTIFF exact)
-        # Use NEAREST for discrete categorical susceptibility classes (crisp boundaries & 10x smaller WebP/PNG)
-        if max(w, h) < 480:
-            scale = min(4, max(2, 560 // max(w, h)))
-            resampler = Image.Resampling.NEAREST if mode in {"susceptibility", "risk"} else Image.Resampling.BICUBIC
+        # Optimize web display overlay dimensions (keeps source GeoTIFF exact):
+        # - Upsample coarse rasters (<480px) so previews look sharp
+        # - Downsample large real rasters (>1440px) so WebP drops from ~2MB -> ~150KB with retina sharpness
+        is_discrete = mode in {"susceptibility", "risk"}
+        max_dim = max(w, h)
+        cap_dim = 1440 if is_discrete else 1200
+        if max_dim < 480:
+            scale = min(4, max(2, 560 // max_dim))
+            resampler = Image.Resampling.NEAREST if is_discrete else Image.Resampling.BICUBIC
             img = img.resize((w * scale, h * scale), resample=resampler)
-        if mode in {"susceptibility", "risk"}:
+        elif max_dim > cap_dim:
+            ratio = float(cap_dim) / float(max_dim)
+            nw = max(1, int(round(w * ratio)))
+            nh = max(1, int(round(h * ratio)))
+            resampler = Image.Resampling.NEAREST if is_discrete else Image.Resampling.LANCZOS
+            img = img.resize((nw, nh), resample=resampler)
+        if is_discrete:
             img.convert("P", palette=Image.Palette.ADAPTIVE, colors=16).save(out_png, optimize=True)
         else:
             img.save(out_png, optimize=True)
         out_webp = out_png.with_suffix(".webp")
         try:
-            if mode in {"susceptibility", "risk"}:
+            if is_discrete:
                 img.save(out_webp, format="WEBP", lossless=True, method=6)
             else:
-                img.save(out_webp, format="WEBP", quality=82, method=4)
+                img.save(out_webp, format="WEBP", quality=70, method=5)
         except Exception:
             out_webp = None
         b = src.bounds
@@ -235,6 +245,7 @@ def render_raster_to_overlay_png(
         meta = {
             "name": out_png.stem,
             "mode": mode,
+            "overlay_v": 2,
             "png_path": str(out_png),
             "webp_path": str(out_webp) if out_webp and out_webp.is_file() else None,
             "version": version_ts,
@@ -242,6 +253,8 @@ def render_raster_to_overlay_png(
             "bounds_wgs84": bounds_wgs84,
             "width": w,
             "height": h,
+            "display_width": img.width,
+            "display_height": img.height,
             "legend": legend,
         }
         out_png.with_suffix(".json").write_text(

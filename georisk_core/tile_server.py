@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import os
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -9,7 +12,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
 
 from .config import GeoRiskSettings
@@ -148,7 +151,37 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     _inventory_cache: dict[str, tuple[str, dict[str, Any]]] = {}
     _report_preview_cache: dict[str, tuple[str, dict[str, Any]]] = {}
     _insar_grid_cache: dict[str, tuple[str, dict[str, Any]]] = {}
+    _geojson_cache: dict[str, tuple[tuple[int, int], bytes]] = {}
     _kb_last_sync: dict[str, float] = {}
+
+    def _etag_json(
+        request: Request,
+        payload: dict[str, Any],
+        *,
+        etag_seed: str,
+        cache_control: str = "private, max-age=0, must-revalidate",
+    ) -> Response:
+        etag = f'W/"{hashlib.sha1(etag_seed.encode("utf-8")).hexdigest()[:16]}"'
+        inm = (request.headers.get("if-none-match") or "").strip()
+        if inm and inm == etag:
+            return Response(status_code=304, headers={"ETag": etag, "Cache-Control": cache_control})
+        return JSONResponse(content=payload, headers={"ETag": etag, "Cache-Control": cache_control})
+
+    def _file_response_etag(
+        request: Request,
+        target: Path,
+        *,
+        media_type: str,
+        cache_control: str = "private, max-age=86400",
+        extra_headers: dict[str, str] | None = None,
+    ) -> Response:
+        st = target.stat()
+        etag = f'W/"{hashlib.sha1(f"{target}:{st.st_mtime_ns}:{st.st_size}".encode("utf-8")).hexdigest()[:16]}"'
+        hdrs = {"ETag": etag, "Cache-Control": cache_control, **(extra_headers or {})}
+        inm = (request.headers.get("if-none-match") or "").strip()
+        if inm and inm == etag:
+            return Response(status_code=304, headers=hdrs)
+        return FileResponse(target, media_type=media_type, headers=hdrs)
 
     def _require_project(request: Request, project_id: str, min_role: str = "viewer") -> tuple[str, str, str]:
         """Enforce two-tier RBAC on project endpoints (accepts project_id or slug)."""
@@ -395,17 +428,17 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/inventory")
-    def project_inventory(project_id: str, request: Request) -> dict[str, Any]:
+    def project_inventory(project_id: str, request: Request) -> Response:
         _require_project(request, project_id, min_role="viewer")
         try:
             pdir = store.project_dir(project_id)
             sig = _dir_signature(pdir)
             hit = _inventory_cache.get(project_id)
             if hit and hit[0] == sig:
-                return hit[1]
+                return _etag_json(request, hit[1], etag_seed=f"inv:{project_id}:{sig}")
             data = store.data_inventory(project_id)
             _inventory_cache[project_id] = (sig, data)
-            return data
+            return _etag_json(request, data, etag_seed=f"inv:{project_id}:{sig}")
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -421,7 +454,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         raw_bytes = await request.body()
         try:
             canonical = store.resolve_project_id(project_id)
-            res = store.save_uploaded_layer(
+            res = await asyncio.to_thread(
+                store.save_uploaded_layer,
                 canonical,
                 category=category,
                 layer_id=layer_id,
@@ -458,7 +492,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         raw_bytes = await request.body()
         try:
             canonical = store.resolve_project_id(project_id)
-            res = store.import_zip_bundle(
+            res = await asyncio.to_thread(
+                store.import_zip_bundle,
                 canonical,
                 raw_bytes=raw_bytes,
                 filename=filename,
@@ -505,24 +540,24 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/layers")
-    def list_layers(project_id: str, request: Request) -> dict[str, Any]:
+    def list_layers(project_id: str, request: Request) -> Response:
         _, _, eff = _require_project(request, project_id, min_role="viewer")
         try:
             pdir = store.project_dir(project_id)
             sig = _dir_signature(pdir)
             hit = _layers_cache.get(project_id)
             if hit and hit[0] == sig:
-                return {**hit[1], "my_role": eff}
+                return _etag_json(request, {**hit[1], "my_role": eff}, etag_seed=f"layers:{project_id}:{eff}:{sig}")
             meta = store.get_project_meta(project_id)
             layers = stats.list_layers(project_id)
             layers["project"] = meta
             _layers_cache[project_id] = (sig, layers)
-            return {**layers, "my_role": eff}
+            return _etag_json(request, {**layers, "my_role": eff}, etag_seed=f"layers:{project_id}:{eff}:{sig}")
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/api/projects/{project_id}/geojson/{layer_id:path}")
-    def get_geojson(project_id: str, layer_id: str, request: Request) -> JSONResponse:
+    def get_geojson(project_id: str, layer_id: str, request: Request) -> Response:
         _require_project(request, project_id, min_role="viewer")
         pdir = store.project_dir(project_id)
         if layer_id.startswith("output:"):
@@ -532,8 +567,22 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             target = pdir / "vectors" / f"{layer_id}.geojson"
         if not target.is_file():
             raise HTTPException(status_code=404, detail=f"矢量图层不存在：{layer_id}")
-        data = json.loads(target.read_text(encoding="utf-8"))
-        return JSONResponse(content=data)
+        st = target.stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+        etag = f'W/"{hashlib.sha1(f"{target}:{st.st_mtime_ns}:{st.st_size}".encode("utf-8")).hexdigest()[:16]}"'
+        hdrs = {"ETag": etag, "Cache-Control": "private, max-age=0, must-revalidate"}
+        if (request.headers.get("if-none-match") or "").strip() == etag:
+            return Response(status_code=304, headers=hdrs)
+        cache_key = str(target)
+        hit = _geojson_cache.get(cache_key)
+        if hit and hit[0] == stamp:
+            raw = hit[1]
+        else:
+            raw = target.read_bytes()
+            if len(_geojson_cache) > 64:
+                _geojson_cache.pop(next(iter(_geojson_cache)), None)
+            _geojson_cache[cache_key] = (stamp, raw)
+        return Response(content=raw, media_type="application/json; charset=utf-8", headers=hdrs)
 
     def _ensure_overlay(project_id: str, layer_id: str) -> tuple[dict[str, Any], Path, Path | None]:
         pdir = store.project_dir(project_id)
@@ -542,25 +591,43 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         meta_path = ov_dir / f"{clean}.json"
         png_path = ov_dir / f"{clean}.png"
         webp_path = ov_dir / f"{clean}.webp"
-        if not meta_path.is_file() or not png_path.is_file() or not webp_path.is_file():
-            candidates = [
-                pdir / "outputs" / "susceptibility_run" / "prediction" / f"{clean}.tif",
-                pdir / "outputs" / "susceptibility_run" / "rasters" / f"{clean}.tif",
-                pdir / "rasters" / f"{clean}.tif",
-            ]
-            src = next((c for c in candidates if c.is_file()), None)
+        candidates = [
+            pdir / "outputs" / "susceptibility_run" / "prediction" / f"{clean}.tif",
+            pdir / "outputs" / "susceptibility_run" / "rasters" / f"{clean}.tif",
+            pdir / "rasters" / f"{clean}.tif",
+        ]
+        src = next((c for c in candidates if c.is_file()), None)
+        need_render = not (meta_path.is_file() and png_path.is_file() and webp_path.is_file())
+        meta: dict[str, Any] | None = None
+        if not need_render:
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                # Auto-upgrade oversized v1 overlays (>1440px) or stale caches when source raster is available
+                if src is not None and (
+                    int(meta.get("overlay_v") or 1) < 2
+                    or src.stat().st_mtime_ns > png_path.stat().st_mtime_ns
+                ):
+                    need_render = True
+            except Exception:
+                need_render = True
+        if need_render:
             if src is None:
-                raise HTTPException(status_code=404, detail=f"栅格图层不存在：{clean}")
-            mode = (
-                "susceptibility"
-                if "susceptibility" in clean
-                else "insar"
-                if "insar" in clean
-                else "terrain"
-            )
-            meta = render_raster_to_overlay_png(src, png_path, mode=mode)
-        else:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                if meta is not None and png_path.is_file():
+                    pass
+                else:
+                    raise HTTPException(status_code=404, detail=f"栅格图层不存在：{clean}")
+            else:
+                mode = (
+                    "susceptibility"
+                    if "susceptibility" in clean
+                    else "risk"
+                    if "risk" in clean
+                    else "insar"
+                    if "insar" in clean
+                    else "terrain"
+                )
+                meta = render_raster_to_overlay_png(src, png_path, mode=mode)
+        assert meta is not None
         ver = meta.get("version") or int(png_path.stat().st_mtime)
         meta["version"] = ver
         meta["png_url"] = f"/georisk/api/projects/{project_id}/overlay/{clean}.png?v={ver}"
@@ -572,33 +639,126 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         return meta, png_path, (webp_path if webp_path.is_file() else None)
 
     @app.get("/api/projects/{project_id}/overlay/{layer_id}.webp")
-    def get_overlay_webp(project_id: str, layer_id: str, request: Request) -> FileResponse:
+    def get_overlay_webp(project_id: str, layer_id: str, request: Request) -> Response:
         _require_project(request, project_id, min_role="viewer")
         _, png_path, webp_path = _ensure_overlay(project_id, layer_id)
         target = webp_path if webp_path and webp_path.is_file() else png_path
         mt = "image/webp" if target.suffix == ".webp" else "image/png"
-        return FileResponse(
-            target,
-            media_type=mt,
-            headers={"Cache-Control": "private, max-age=86400"},
-        )
+        return _file_response_etag(request, target, media_type=mt, cache_control="private, max-age=86400")
 
     @app.get("/api/projects/{project_id}/overlay/{layer_id}.png")
-    def get_overlay_png(project_id: str, layer_id: str, request: Request) -> FileResponse:
+    def get_overlay_png(project_id: str, layer_id: str, request: Request) -> Response:
         _require_project(request, project_id, min_role="viewer")
         _, png_path, webp_path = _ensure_overlay(project_id, layer_id)
         accept = (request.headers.get("accept") or "").lower()
         if "image/webp" in accept and webp_path and webp_path.is_file():
-            return FileResponse(
+            return _file_response_etag(
+                request,
                 webp_path,
                 media_type="image/webp",
-                headers={"Cache-Control": "private, max-age=86400", "Vary": "Accept"},
+                cache_control="private, max-age=86400",
+                extra_headers={"Vary": "Accept"},
             )
-        return FileResponse(
+        return _file_response_etag(
+            request,
             png_path,
             media_type="image/png",
-            headers={"Cache-Control": "private, max-age=86400", "Vary": "Accept"},
+            cache_control="private, max-age=86400",
+            extra_headers={"Vary": "Accept"},
         )
+
+    @app.get("/api/projects/{project_id}/sample")
+    def sample_point(
+        project_id: str,
+        request: Request,
+        lon: float = Query(...),
+        lat: float = Query(...),
+    ) -> dict[str, Any]:
+        """Ultra-fast windowed multi-raster pixel probe at a WGS84 (lon, lat) point."""
+        _require_project(request, project_id, min_role="viewer")
+        import math
+        import rasterio
+        from rasterio.warp import transform as warp_transform
+        from rasterio.windows import Window
+
+        pdir = store.project_dir(project_id)
+        targets = [
+            ("susceptibility_class", "滑坡易发性", "class", [
+                pdir / "outputs" / "susceptibility_run" / "prediction" / "susceptibility_class.tif",
+                pdir / "rasters" / "susceptibility_class.tif",
+            ]),
+            ("risk_class", "综合风险等级", "risk", [
+                pdir / "outputs" / "susceptibility_run" / "prediction" / "risk_class.tif",
+                pdir / "rasters" / "risk_class.tif",
+            ]),
+            ("elevation", "高程 DEM", "m", [pdir / "rasters" / "elevation.tif"]),
+            ("slope", "坡度", "°", [pdir / "rasters" / "slope.tif"]),
+            ("aspect", "坡向", "°", [pdir / "rasters" / "aspect.tif"]),
+            ("insar_los_vel", "InSAR LOS 形变", "mm/yr", [pdir / "rasters" / "insar_los_vel.tif"]),
+            ("ndvi", "植被指数 NDVI", "", [pdir / "rasters" / "ndvi.tif"]),
+            ("twi", "地形湿度指数 TWI", "", [pdir / "rasters" / "twi.tif"]),
+            ("lithology", "地层岩性代码", "", [pdir / "rasters" / "lithology.tif"]),
+        ]
+        susc_labels = {1: "极低易发", 2: "低易发", 3: "中易发", 4: "高易发", 5: "极高易发"}
+        risk_labels = {1: "极低风险", 2: "低风险", 3: "中风险", 4: "高风险", 5: "极高风险"}
+        samples: list[dict[str, Any]] = []
+        crs_pt_cache: dict[str, tuple[float, float]] = {}
+
+        with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
+            for lid, label, unit, cands in targets:
+                fp = next((c for c in cands if c.is_file()), None)
+                if fp is None:
+                    continue
+                try:
+                    with rasterio.open(fp) as src:
+                        crs_obj = src.crs
+                        crs_key = crs_obj.wkt if crs_obj else "EPSG:4326"
+                        if crs_key in crs_pt_cache:
+                            px, py = crs_pt_cache[crs_key]
+                        elif crs_obj and not crs_obj.is_geographic:
+                            xs, ys = warp_transform("EPSG:4326", crs_obj, [lon], [lat])
+                            px, py = float(xs[0]), float(ys[0])
+                            crs_pt_cache[crs_key] = (px, py)
+                        else:
+                            px, py = lon, lat
+                            crs_pt_cache[crs_key] = (px, py)
+                        row, col = src.index(px, py)
+                        if row < 0 or col < 0 or row >= src.height or col >= src.width:
+                            continue
+                        arr = src.read(1, window=Window(col, row, 1, 1))
+                        val = float(arr[0, 0])
+                        if not math.isfinite(val):
+                            continue
+                        if src.nodata is not None and not (isinstance(src.nodata, float) and math.isnan(src.nodata)):
+                            if abs(val - float(src.nodata)) < 1e-6:
+                                continue
+                        display: str
+                        if unit == "class":
+                            code = int(round(val))
+                            display = susc_labels.get(code, f"等级 {code}")
+                        elif unit == "risk":
+                            code = int(round(val))
+                            display = risk_labels.get(code, f"等级 {code}")
+                        elif lid == "lithology":
+                            display = str(int(round(val)))
+                        elif unit:
+                            display = f"{val:.1f} {unit}"
+                        else:
+                            display = f"{val:.3f}"
+                        samples.append({
+                            "id": lid,
+                            "label": label,
+                            "value": round(val, 4),
+                            "unit": unit,
+                            "display": display,
+                        })
+                except Exception:
+                    continue
+        return {
+            "lon": round(lon, 6),
+            "lat": round(lat, 6),
+            "samples": samples,
+        }
 
     @app.get("/api/projects/{project_id}/overlay/{layer_id}")
     def get_overlay_meta(project_id: str, layer_id: str, request: Request) -> dict[str, Any]:

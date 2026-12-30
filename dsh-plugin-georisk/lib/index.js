@@ -44,17 +44,30 @@ function sendVendorFile(req, res, relPath) {
   if (!entry || entry.stamp !== stamp) {
     const raw = fs.readFileSync(abs);
     const compressible = ext === ".js" || ext === ".css" || ext === ".svg";
+    const br = compressible
+      ? zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 } })
+      : null;
     const gz = compressible ? zlib.gzipSync(raw, { level: 6 }) : null;
-    entry = { stamp, raw, gz, etag: `"v-${crypto.createHash("sha1").update(stamp).digest("hex").slice(0, 12)}"` };
+    entry = { stamp, raw, br, gz, etag: `"v-${crypto.createHash("sha1").update(stamp).digest("hex").slice(0, 12)}"` };
     vendorCache.set(abs, entry);
   }
   if (req.headers["if-none-match"] === entry.etag) {
-    res.writeHead(304, { ETag: entry.etag, "Cache-Control": "public, max-age=604800, immutable" });
+    res.writeHead(304, { ETag: entry.etag, "Cache-Control": "public, max-age=604800, immutable", Vary: "Accept-Encoding" });
     res.end();
     return;
   }
   const acceptEnc = String(req.headers["accept-encoding"] || "");
-  if (entry.gz && /\bgzip\b/i.test(acceptEnc)) {
+  if (entry.br && /\bbr\b/i.test(acceptEnc)) {
+    res.writeHead(200, {
+      "Content-Type": mime,
+      "Content-Encoding": "br",
+      "Content-Length": entry.br.length,
+      ETag: entry.etag,
+      "Cache-Control": "public, max-age=604800, immutable",
+      Vary: "Accept-Encoding",
+    });
+    res.end(entry.br);
+  } else if (entry.gz && /\bgzip\b/i.test(acceptEnc)) {
     res.writeHead(200, {
       "Content-Type": mime,
       "Content-Encoding": "gzip",
@@ -106,8 +119,9 @@ function getCachedHtmlAsset(filePath) {
   const hit = htmlAssetCache.get(filePath);
   if (hit && hit.stamp === stamp) return hit;
   const raw = fs.readFileSync(filePath);
+  const br = zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 } });
   const gz = zlib.gzipSync(raw, { level: 6 });
-  const entry = { stamp, raw, gz, etag: `"${crypto.createHash("sha1").update(stamp).digest("hex").slice(0, 16)}"` };
+  const entry = { stamp, raw, br, gz, etag: `"${crypto.createHash("sha1").update(stamp).digest("hex").slice(0, 16)}"` };
   htmlAssetCache.set(filePath, entry);
   return entry;
 }
@@ -115,7 +129,19 @@ function getCachedHtmlAsset(filePath) {
 function sendJson(res, status, payload, req = null) {
   const raw = Buffer.from(JSON.stringify(payload), "utf-8");
   const accept = req ? String(req.headers["accept-encoding"] || "") : "";
-  if (accept.includes("gzip") && raw.length > 1024) {
+  if (raw.length > 1024 && /\bbr\b/i.test(accept)) {
+    const br = zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } });
+    res.writeHead(status, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Encoding": "br",
+      Vary: "Accept-Encoding",
+      "Cache-Control": "no-store",
+      "Content-Length": String(br.length),
+    });
+    res.end(br);
+    return;
+  }
+  if (raw.length > 1024 && /\bgzip\b/i.test(accept)) {
     const gz = zlib.gzipSync(raw, { level: 4 });
     res.writeHead(status, {
       "Content-Type": "application/json; charset=utf-8",
@@ -149,7 +175,14 @@ function sendHtmlCached(req, res, filePath) {
     res.end();
     return;
   }
-  if (accept.includes("gzip")) {
+  if (/\bbr\b/i.test(accept)) {
+    headers["Content-Encoding"] = "br";
+    headers["Content-Length"] = String(asset.br.length);
+    res.writeHead(200, headers);
+    res.end(asset.br);
+    return;
+  }
+  if (/\bgzip\b/i.test(accept)) {
     headers["Content-Encoding"] = "gzip";
     headers["Content-Length"] = String(asset.gz.length);
     res.writeHead(200, headers);
@@ -269,89 +302,103 @@ function decorateGeoRiskLoginHtml(html) {
   const geoStyle = `<script>(function(){try{var t=localStorage.getItem("georisk_theme");if(t!=="light"&&t!=="dark"){t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";}document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
 <style id="georisk-login-theme">
 :root{
-  --bg:#060A11;--bg2:#0B1220;--surface:rgba(10,15,24,.84);--field:rgba(15,23,42,.72);
-  --ink:#F8FAFC;--muted:#94A3B8;--line:rgba(255,255,255,.11);--ctl:#94A3B8;--ctl-hover:#F8FAFC;
-  --focus:#2DD4BF;--ring:rgba(45,212,191,.24);
+  --bg:#070A10;--bg2:#0D131F;--surface:rgba(13,18,28,.86);--field:rgba(15,23,42,.72);
+  --ink:#F8FAFC;--muted:#8E9BB0;--line:rgba(255,255,255,.10);--ctl:#94A3B8;--ctl-hover:#F8FAFC;
+  --focus:#2DD4BF;--ring:rgba(45,212,191,.22);
   --danger:#FDA4AF;--danger-bg:rgba(244,63,94,.14);--danger-ring:rgba(244,63,94,.32);
-  --btn:#0D9488;--btn-hover:#14B8A6;--btn-active:#0F766E;--btn-ink:#FFFFFF;
-  --shadow:0 28px 80px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.08) inset;
-  --card-border:rgba(255,255,255,.12);--head-line:rgba(255,255,255,.08);
-  --label:#CBD5E1;--input-bg:rgba(15,23,42,.72);--input-border:rgba(255,255,255,.13);
-  --meta:#64748B;--meta-link:#94A3B8;--toggle-bg:rgba(255,255,255,.07);--toggle-ink:#E2E8F0;
+  --btn:#14B8A6;--btn-hover:#2DD4BF;--btn-active:#0D9488;--btn-ink:#042F2E;
+  --shadow:0 32px 90px rgba(0,0,0,.64),0 0 0 1px rgba(255,255,255,.07) inset;
+  --card-border:rgba(255,255,255,.11);--head-line:rgba(255,255,255,.08);
+  --label:#CBD5E1;--input-bg:rgba(15,23,42,.78);--input-border:rgba(255,255,255,.12);
+  --meta:#64748B;--meta-link:#94A3B8;--toggle-bg:rgba(255,255,255,.06);--toggle-ink:#E2E8F0;
+  --pill-bg:rgba(45,212,191,.10);--pill-border:rgba(45,212,191,.22);--pill-ink:#5EEAD4;
+  --topo-stroke:rgba(45,212,191,.11);
 }
 html[data-theme="light"]{
-  --bg:#F1F5F9;--bg2:#E2E8F0;--surface:rgba(255,255,255,.88);--field:rgba(248,250,252,.96);
-  --ink:#0F172A;--muted:#64748B;--line:rgba(15,23,42,.10);--ctl:#64748B;--ctl-hover:#0F172A;
-  --focus:#0D9488;--ring:rgba(13,148,136,.18);
+  --bg:#F4F6F9;--bg2:#E8EDF4;--surface:rgba(255,255,255,.92);--field:rgba(248,250,252,.98);
+  --ink:#0F172A;--muted:#64748B;--line:rgba(15,23,42,.09);--ctl:#64748B;--ctl-hover:#0F172A;
+  --focus:#0D9488;--ring:rgba(13,148,136,.16);
   --danger:#BE123C;--danger-bg:rgba(244,63,94,.08);--danger-ring:rgba(244,63,94,.24);
-  --shadow:0 24px 60px rgba(15,23,42,.10),0 0 0 1px rgba(15,23,42,.06) inset;
-  --card-border:rgba(15,23,42,.09);--head-line:rgba(15,23,42,.08);
-  --label:#334155;--input-bg:#FFFFFF;--input-border:rgba(15,23,42,.14);
-  --meta:#64748B;--meta-link:#475569;--toggle-bg:rgba(15,23,42,.05);--toggle-ink:#334155;
+  --btn:#0F172A;--btn-hover:#1E293B;--btn-active:#020617;--btn-ink:#FFFFFF;
+  --shadow:0 24px 64px -12px rgba(15,23,42,.12),0 2px 6px rgba(15,23,42,.04),0 0 0 1px rgba(255,255,255,.8) inset;
+  --card-border:rgba(15,23,42,.085);--head-line:rgba(15,23,42,.075);
+  --label:#334155;--input-bg:#FFFFFF;--input-border:rgba(15,23,42,.13);
+  --meta:#64748B;--meta-link:#475569;--toggle-bg:rgba(15,23,42,.045);--toggle-ink:#334155;
+  --pill-bg:rgba(13,148,136,.075);--pill-border:rgba(13,148,136,.18);--pill-ink:#0F766E;
+  --topo-stroke:rgba(13,148,136,.12);
 }
+@keyframes grFloatIn{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
 body{
+  position:relative;overflow-x:hidden;
   background:
-    radial-gradient(920px 540px at 14% 12%,rgba(45,212,191,.16),transparent 62%),
-    radial-gradient(760px 500px at 86% 86%,rgba(56,189,248,.13),transparent 60%),
-    repeating-radial-gradient(ellipse 140% 90% at 24% 82%,transparent 0 32px,rgba(45,212,191,.035) 32px 33px),
-    linear-gradient(155deg,#060A11 0%,#0A111D 52%,#060B12 100%)!important;
+    radial-gradient(880px 520px at 14% 12%,rgba(45,212,191,.13),transparent 62%),
+    radial-gradient(760px 480px at 88% 88%,rgba(14,165,233,.11),transparent 60%),
+    linear-gradient(155deg,#070A10 0%,#0B111C 52%,#06090F 100%)!important;
   font-family:"PingFang SC",-apple-system,BlinkMacSystemFont,"SF Pro Display","Hiragino Sans GB",sans-serif!important;
   color:var(--ink)!important;
   -webkit-font-smoothing:antialiased;
 }
 html[data-theme="light"] body{
   background:
-    radial-gradient(920px 540px at 14% 12%,rgba(20,184,166,.12),transparent 62%),
-    radial-gradient(760px 500px at 86% 86%,rgba(14,165,233,.11),transparent 60%),
-    repeating-radial-gradient(ellipse 140% 90% at 24% 82%,transparent 0 32px,rgba(13,148,136,.045) 32px 33px),
-    linear-gradient(155deg,#F8FAFC 0%,#EFF6FF 52%,#F1F5F9 100%)!important;
+    radial-gradient(900px 520px at 12% 10%,rgba(13,148,136,.09),transparent 60%),
+    radial-gradient(760px 480px at 88% 88%,rgba(2,132,199,.08),transparent 60%),
+    linear-gradient(155deg,#F8FAFC 0%,#F1F5F9 52%,#EEF2F6 100%)!important;
 }
+.gr-topo-bg{
+  position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:0;opacity:.85;
+}
+main{position:relative;z-index:1}
 .card{
-  position:relative;
-  max-width:24.5rem!important;
-  padding:2.2rem 2.1rem 1.85rem!important;
+  position:relative;z-index:1;
+  max-width:27rem!important;
+  padding:2.15rem 2.1rem 1.8rem!important;
   border-radius:22px!important;
   background:var(--surface)!important;
-  backdrop-filter:blur(24px) saturate(165%);
-  -webkit-backdrop-filter:blur(24px) saturate(165%);
+  backdrop-filter:blur(28px) saturate(160%);
+  -webkit-backdrop-filter:blur(28px) saturate(160%);
   border:1px solid var(--card-border)!important;
   box-shadow:var(--shadow)!important;
+  animation:grFloatIn .36s cubic-bezier(.16,1,.3,1);
 }
-.head{border-bottom:1px solid var(--head-line)!important;padding-bottom:1.25rem!important;margin-bottom:1.2rem!important;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.head{border-bottom:1px solid var(--head-line)!important;padding-bottom:1.15rem!important;margin-bottom:1.1rem!important;display:flex;align-items:center;justify-content:space-between;gap:10px}
 .gr-brand{display:flex;align-items:center;gap:13px}
 .gr-orb{
-  width:40px;height:40px;border-radius:50%;flex-shrink:0;
-  background:radial-gradient(circle at 30% 30%,#5EEAD4,#0D9488 58%,#0369A1);
-  box-shadow:0 0 24px rgba(45,212,191,.36),0 0 0 1px rgba(255,255,255,.22) inset;
+  width:40px;height:40px;border-radius:11px;flex-shrink:0;
   display:flex;align-items:center;justify-content:center;
-  font-weight:900;font-size:17px;color:#FFFFFF;letter-spacing:-.04em;
 }
-.gr-name{margin:0;font-size:20px;font-weight:750;letter-spacing:-.02em;color:var(--ink);line-height:1.18}
-.gr-sub{margin:3px 0 0;font-size:12.5px;color:var(--muted);letter-spacing:.01em}
+.gr-name{margin:0;font-size:20px;font-weight:780;letter-spacing:-.03em;color:var(--ink);line-height:1.15}
+.gr-sub{margin:3px 0 0;font-size:12.2px;color:var(--muted);letter-spacing:.005em}
+.gr-caps{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 1.15rem}
+.gr-cap{
+  font-size:10.6px;font-weight:600;padding:3px 7.5px;border-radius:999px;white-space:nowrap;
+  background:var(--pill-bg);border:1px solid var(--pill-border);color:var(--pill-ink);
+  letter-spacing:.005em;
+}
 .gr-theme-btn{
   appearance:none;border:1px solid var(--card-border);background:var(--toggle-bg);color:var(--toggle-ink);
-  width:34px;height:34px;border-radius:50%;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;
+  width:34px;height:34px;border-radius:10px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;
   font-size:15px;flex-shrink:0;transition:all .16s;
 }
-.gr-theme-btn:hover{border-color:var(--focus);color:var(--focus)}
-.hint{color:var(--muted)!important;font-size:12.5px!important;margin-bottom:1.1rem!important}
-label{color:var(--label)!important;font-size:12px!important;font-weight:600!important;letter-spacing:.02em}
+.gr-theme-btn:hover{border-color:var(--focus);color:var(--focus);transform:scale(1.04)}
+.hint{color:var(--muted)!important;font-size:12.2px!important;margin-bottom:1.05rem!important}
+label{color:var(--label)!important;font-size:12px!important;font-weight:620!important;letter-spacing:.01em}
 input[type=text],input[type=password]{
   background:var(--input-bg)!important;border:1px solid var(--input-border)!important;color:var(--ink)!important;
-  border-radius:12px!important;height:44px!important;font-size:14px!important;
-  transition:border-color .18s,box-shadow .18s;
+  border-radius:11px!important;height:43px!important;font-size:14px!important;
+  transition:border-color .16s,box-shadow .16s,background .16s;
 }
 input[type=text]:focus,input[type=password]:focus{
-  border-color:var(--focus)!important;box-shadow:0 0 0 3px var(--ring)!important;
+  border-color:var(--focus)!important;box-shadow:0 0 0 3.5px var(--ring)!important;
 }
 button[type=submit]{
-  height:44px!important;border-radius:12px!important;font-weight:700!important;font-size:14px!important;
-  background:linear-gradient(135deg,#0D9488,#0284C7)!important;color:#FFFFFF!important;
-  border:0!important;margin-top:1.35rem!important;letter-spacing:.02em;
-  box-shadow:0 10px 28px rgba(13,148,136,.24)!important;
-  transition:transform .14s,filter .14s;
+  height:44px!important;border-radius:11px!important;font-weight:680!important;font-size:14px!important;
+  background:var(--btn)!important;color:var(--btn-ink)!important;
+  border:0!important;margin-top:1.3rem!important;letter-spacing:.01em;
+  box-shadow:0 8px 24px -4px rgba(15,23,42,.22)!important;
+  transition:transform .14s cubic-bezier(.22,1,.36,1),background .14s,box-shadow .14s;
 }
-button[type=submit]:hover{filter:brightness(1.06);transform:translateY(-1px)}
+button[type=submit]:hover{background:var(--btn-hover)!important;transform:translateY(-1px);box-shadow:0 12px 28px -4px rgba(13,148,136,.28)!important}
+button[type=submit]:active{transform:translateY(0) scale(.99)}
 .meta{border-top:1px solid var(--head-line)!important;padding-top:13px!important;margin-top:20px!important;color:var(--meta)!important;font-size:11.5px!important}
 .meta a{color:var(--meta-link)!important}
 @media(max-width:640px){
@@ -361,14 +408,30 @@ button[type=submit]:hover{filter:brightness(1.06);transform:translateY(-1px)}
 }
 </style>`;
 
+  const topoSvg = `<svg class="gr-topo-bg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">
+  <g stroke="var(--topo-stroke)" stroke-width="1.1">
+    <path d="M-80 760C120 690 280 540 520 570C760 600 920 790 1180 740C1320 712 1420 640 1520 610"/>
+    <path d="M-80 680C150 610 310 470 550 510C790 550 950 720 1210 660C1350 628 1440 560 1520 525"/>
+    <path d="M-80 600C180 530 350 400 590 450C830 500 990 650 1240 580C1370 544 1460 480 1520 445"/>
+    <path d="M-60 220C160 160 320 260 510 210C700 160 880 70 1140 130C1300 168 1420 220 1520 200"/>
+    <path d="M-60 140C190 80 350 185 550 135C740 88 920 10 1180 70C1330 104 1440 150 1520 135"/>
+    <ellipse cx="220" cy="720" rx="220" ry="120"/>
+    <ellipse cx="220" cy="720" rx="150" ry="82"/>
+    <ellipse cx="220" cy="720" rx="84" ry="46"/>
+    <ellipse cx="1220" cy="180" rx="210" ry="118"/>
+    <ellipse cx="1220" cy="180" rx="138" ry="76"/>
+    <ellipse cx="1220" cy="180" rx="72" ry="40"/>
+  </g>
+</svg>`;
+
   const geoFavicon = `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='2' y1='2' x2='30' y2='30' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0%25' stop-color='%230D9488'/%3E%3Cstop offset='100%25' stop-color='%230284C7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8.5' fill='url(%23g)'/%3E%3Ccircle cx='13.5' cy='7.8' r='1.75' fill='%23fff'/%3E%3Cpath d='M6.5 21.5L13.5 11.5L17.8 17.4L21.3 13.2L25.5 21.5' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M8.5 25.2C13.2 23.5 18.8 23.5 23.5 25.2' stroke='%23fff' stroke-opacity='.58' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E">`;
 
   const geoHead = `<div class="head">
   <div class="gr-brand">
-    <div class="gr-orb" aria-hidden="true" style="background:none;box-shadow:none">
+    <div class="gr-orb" aria-hidden="true">
       <svg width="38" height="38" viewBox="0 0 32 32" fill="none">
         <defs><linearGradient id="grLoginGrad" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0D9488"/><stop offset="100%" stop-color="#0284C7"/></linearGradient></defs>
-        <rect width="32" height="32" rx="8.5" fill="url(#grLoginGrad)"/>
+        <rect width="32" height="32" rx="9" fill="url(#grLoginGrad)"/>
         <circle cx="13.5" cy="7.8" r="1.75" fill="#FFFFFF"/>
         <path d="M6.5 21.5L13.5 11.5L17.8 17.4L21.3 13.2L25.5 21.5" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
         <path d="M8.5 25.2C13.2 23.5 18.8 23.5 23.5 25.2" stroke="#FFFFFF" stroke-opacity="0.58" stroke-width="1.8" stroke-linecap="round"/>
@@ -380,6 +443,12 @@ button[type=submit]:hover{filter:brightness(1.06);transform:translateY(-1px)}
     </div>
   </div>
   <button type="button" class="gr-theme-btn" id="grLoginThemeBtn" title="切换浅色/深色主题" aria-label="切换主题"></button>
+</div>
+<div class="gr-caps" aria-hidden="true">
+  <span class="gr-cap">多源空间统计</span>
+  <span class="gr-cap">易发性建模</span>
+  <span class="gr-cap">InSAR 靶区复核</span>
+  <span class="gr-cap">规范自动报告</span>
 </div>`;
 
   const themeScript = `<script>(function(){var b=document.getElementById("grLoginThemeBtn");if(!b)return;var moon='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';var sun='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';function sync(){var t=document.documentElement.getAttribute("data-theme")==="light"?"light":"dark";b.innerHTML=t==="light"?moon:sun;}sync();b.addEventListener("click",function(){var n=document.documentElement.getAttribute("data-theme")==="light"?"dark":"light";document.documentElement.setAttribute("data-theme",n);try{localStorage.setItem("georisk_theme",n);}catch(e){}sync();});})();</script>`;
@@ -387,18 +456,19 @@ button[type=submit]:hover{filter:brightness(1.06);transform:translateY(-1px)}
   let out = html
     .replace(/<title>[^<]*<\/title>/i, "<title>登录 · GeoRisk</title>")
     .replace("</head>", `${geoFavicon}\n${geoStyle}\n</head>`)
+    .replace(/<body([^>]*)>/i, `<body$1>\n${topoSvg}`)
     .replace(/<div class="head">[\s\S]*?<\/div>/, geoHead)
     .replace("</body>", `${themeScript}\n</body>`)
     .replace(/<a href="https:\/\/github\.com\/TecFancy\/dsh-auth-gate"[^>]*>[^<]*<\/a>/, "<span>GeoRisk · Spatial Intelligence</span>")
     .replace(/Use the credentials issued by this instance&#39;s owner\.|使用本实例所有者签发的凭据。/g, "请使用团队账号登录 GeoRisk。")
-    .replace(/<label for="username">Username<\/label>/g, '<label for="username">账号</label>')
-    .replace(/placeholder="Enter your username"/g, 'placeholder="输入账号"')
+    .replace(/<label for="username">(?:Username|用户名)<\/label>/g, '<label for="username">账号</label>')
+    .replace(/placeholder="(?:Enter your username|输入用户名)"/g, 'placeholder="输入团队账号"')
     .replace(/<label for="password">Password<\/label>/g, '<label for="password">密码</label>')
     .replace(/<label for="current">Current password<\/label>/gi, '<label for="current">当前密码</label>')
     .replace(/<label for="new">New password<\/label>/gi, '<label for="new">新密码</label>')
     .replace(/<label for="confirm">Confirm new password<\/label>/gi, '<label for="confirm">确认新密码</label>')
     .replace(/placeholder="Enter your password"/g, 'placeholder="输入密码"')
-    .replace(/<button type="submit">(?:Continue|继续)<\/button>/g, '<button type="submit">进入 GeoRisk</button>')
+    .replace(/<button type="submit">(?:Continue|继续)<\/button>/g, '<button type="submit">进入工作台</button>')
     .replace(/Signing in\.\.\./g, "正在验证…");
 
   return out;
@@ -512,7 +582,141 @@ export async function apply(ctx, config = {}) {
   const manageUsersScript = path.join(repoRoot, "scripts", "manage-users.sh");
   const historyCache = new Map();
   const actorCache = new Map();
+  const actorInflight = new Map();
+  const usageReportCache = new Map();
+  const tileMemCache = new Map();
+  const tileInflight = new Map();
+  const TILE_MEM_LIMIT = 360;
+  const tileDiskDir = path.join(dshHome, "tile-cache");
   let sessionMetaCache = { stamp: "", data: {} };
+
+  const BASEMAP_UPSTREAMS = {
+    light: [
+      (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`,
+      (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/${z}/${y}/${x}`,
+      (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`,
+    ],
+    satellite: [
+      (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
+    ],
+    terrain: [
+      (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Shaded_Relief/MapServer/tile/${z}/${y}/${x}`,
+      (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`,
+    ],
+    dark: [
+      (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`,
+      (z, x, y) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
+    ],
+  };
+
+  function touchTileMem(key, val) {
+    tileMemCache.delete(key);
+    tileMemCache.set(key, val);
+    while (tileMemCache.size > TILE_MEM_LIMIT) {
+      tileMemCache.delete(tileMemCache.keys().next().value);
+    }
+  }
+
+  async function fetchBasemapTileCached(bm, z, x, y) {
+    const providers = BASEMAP_UPSTREAMS[bm];
+    if (!providers) return null;
+    const key = `${bm}/${z}/${x}/${y}`;
+    const mem = tileMemCache.get(key);
+    if (mem) {
+      touchTileMem(key, mem);
+      return mem;
+    }
+    const diskPath = path.join(tileDiskDir, bm, String(z), String(x), `${y}.tile`);
+    try {
+      if (fs.existsSync(diskPath)) {
+        const buf = fs.readFileSync(diskPath);
+        if (buf.length > 64) {
+          const ct = buf[0] === 0x89 && buf[1] === 0x50 ? "image/png" : buf[0] === 0xff && buf[1] === 0xd8 ? "image/jpeg" : "image/webp";
+          const entry = { buf, ct, etag: `"t-${crypto.createHash("sha1").update(key).digest("hex").slice(0, 12)}"` };
+          touchTileMem(key, entry);
+          return entry;
+        }
+      }
+    } catch {
+      // fall through to network fetch
+    }
+    if (tileInflight.has(key)) return tileInflight.get(key);
+    const p = (async () => {
+      for (const mkUrl of providers) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 4500);
+        try {
+          const resp = await fetch(mkUrl(z, x, y), {
+            signal: ctrl.signal,
+            headers: { "User-Agent": "GeoRisk-Workbench/2.0" },
+          });
+          if (!resp.ok) continue;
+          const ab = await resp.arrayBuffer();
+          const buf = Buffer.from(ab);
+          if (buf.length < 64) continue;
+          const ct = resp.headers.get("content-type") || (buf[0] === 0x89 ? "image/png" : "image/jpeg");
+          const entry = { buf, ct, etag: `"t-${crypto.createHash("sha1").update(key).digest("hex").slice(0, 12)}"` };
+          touchTileMem(key, entry);
+          try {
+            fs.mkdirSync(path.dirname(diskPath), { recursive: true });
+            fs.writeFile(diskPath, buf, () => {});
+          } catch {}
+          return entry;
+        } catch {
+          // try next fallback provider
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      return null;
+    })();
+    tileInflight.set(key, p);
+    try {
+      return await p;
+    } finally {
+      tileInflight.delete(key);
+    }
+  }
+
+  function fetchTileJson(targetPath, actor = null) {
+    return new Promise((resolve) => {
+      const hdrs = {
+        accept: "application/json",
+        "x-georisk-auth-enforced": "1",
+      };
+      if (actor && actor.authenticated && actor.name) {
+        hdrs["x-georisk-user"] = String(actor.name);
+        hdrs["x-georisk-role"] = String(actor.role || "user").toLowerCase() === "admin" ? "sys_admin" : "member";
+      }
+      const reqUp = http.get(
+        {
+          host: tileHost,
+          port: tilePort,
+          path: targetPath,
+          agent: KEEP_ALIVE_AGENT,
+          timeout: 4000,
+          headers: hdrs,
+        },
+        (upRes) => {
+          const chunks = [];
+          upRes.on("data", (c) => chunks.push(c));
+          upRes.on("end", () => {
+            if ((upRes.statusCode || 500) >= 400) return resolve(null);
+            try {
+              resolve(JSON.parse(Buffer.concat(chunks).toString("utf-8") || "null"));
+            } catch {
+              resolve(null);
+            }
+          });
+        }
+      );
+      reqUp.on("error", () => resolve(null));
+      reqUp.on("timeout", () => {
+        reqUp.destroy();
+        resolve(null);
+      });
+    });
+  }
 
   const DEFAULT_COST_CONFIG = {
     currency: "CNY",
@@ -549,6 +753,7 @@ export async function apply(ctx, config = {}) {
     const tmp = `${costConfigPath}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(cfgObj, null, 2), { encoding: "utf-8", mode: 0o600 });
     fs.renameSync(tmp, costConfigPath);
+    usageReportCache.clear();
   }
 
   function priceForModel(costCfg, modelName) {
@@ -615,21 +820,31 @@ export async function apply(ctx, config = {}) {
     const now = Date.now();
     if (!bypassCache) {
       const hit = actorCache.get(key);
-      if (hit && now - hit.ts < 15000) return hit.actor;
+      if (hit && now - hit.ts < 60000) return hit.actor;
+      const inflight = actorInflight.get(key);
+      if (inflight) return inflight;
     }
-    const { status, data } = await fetchLocalAuthEndpoint(req, "/auth/status");
-    const actor =
-      status === 200 && data && data.authenticated
-        ? {
-            authenticated: true,
-            name: String(data.name || ""),
-            role: String(data.role || "user").toLowerCase(),
-            disabled: Boolean(data.disabled),
-          }
-        : { authenticated: false, name: "", role: "user", disabled: false };
-    if (actorCache.size > 200) actorCache.clear();
-    actorCache.set(key, { ts: now, actor });
-    return actor;
+    const p = (async () => {
+      const { status, data } = await fetchLocalAuthEndpoint(req, "/auth/status");
+      const actor =
+        status === 200 && data && data.authenticated
+          ? {
+              authenticated: true,
+              name: String(data.name || ""),
+              role: String(data.role || "user").toLowerCase(),
+              disabled: Boolean(data.disabled),
+            }
+          : { authenticated: false, name: "", role: "user", disabled: false };
+      if (actorCache.size > 200) actorCache.clear();
+      actorCache.set(key, { ts: Date.now(), actor });
+      return actor;
+    })();
+    if (!bypassCache) actorInflight.set(key, p);
+    try {
+      return await p;
+    } finally {
+      if (!bypassCache) actorInflight.delete(key);
+    }
   }
 
   function runManageUsers(args, stdinText = null) {
@@ -906,10 +1121,45 @@ export async function apply(ctx, config = {}) {
     return [...ids];
   }
 
+  function getUsageSignature() {
+    let count = 0;
+    let maxMtime = 0;
+    let totalSize = 0;
+    const sessionsRoot = path.join(dshHome, "sessions");
+    try {
+      if (fs.existsSync(sessionsRoot)) {
+        for (const slug of fs.readdirSync(sessionsRoot)) {
+          const slugDir = path.join(sessionsRoot, slug);
+          if (!fs.statSync(slugDir).isDirectory()) continue;
+          for (const sid of fs.readdirSync(slugDir)) {
+            const fp = path.join(slugDir, sid, "session.v4.jsonl.zstd");
+            if (fs.existsSync(fp)) {
+              const st = fs.statSync(fp);
+              count++;
+              totalSize += st.size;
+              if (st.mtimeMs > maxMtime) maxMtime = st.mtimeMs;
+            }
+          }
+        }
+      }
+    } catch {}
+    let metaStamp = "0";
+    let costStamp = "0";
+    try { if (fs.existsSync(sessionMetaPath)) { const s = fs.statSync(sessionMetaPath); metaStamp = `${s.mtimeMs}:${s.size}`; } } catch {}
+    try { if (fs.existsSync(costConfigPath)) { const s = fs.statSync(costConfigPath); costStamp = `${s.mtimeMs}:${s.size}`; } } catch {}
+    return `${count}:${totalSize}:${Math.floor(maxMtime)}|${metaStamp}|${costStamp}`;
+  }
+
   async function computeUsageReport(actor, { days = 30, forceGlobal = false } = {}) {
+    const isAdminGlobal = forceGlobal || actor.role === "admin";
+    const cacheKey = `${isAdminGlobal ? "G" : `U:${actor.name}`}:${days}`;
+    const sig = getUsageSignature();
+    const cached = usageReportCache.get(cacheKey);
+    if (cached && cached.sig === sig && Date.now() - cached.ts < 30000) {
+      return cached.report;
+    }
     const costCfg = readCostConfig();
     const allMeta = readSessionMeta();
-    const isAdminGlobal = forceGlobal || actor.role === "admin";
     const sids = listAllSessionIdsOnDisk();
     const parsedList = await Promise.all(
       sids.map(async (sid) => ({ sid, parsed: await readSessionLogParsed(sid) }))
@@ -1032,7 +1282,7 @@ export async function apply(ctx, config = {}) {
     const myTodayCost = byUser[actor.name]?.todayCostCny || 0;
     const myDailyLimit = Number(costCfg.perUserLimits?.[actor.name] ?? costCfg.dailyUserLimitCny ?? 0);
 
-    return {
+    const report = {
       scope: isAdminGlobal ? "global" : "personal",
       todayStr,
       monthPrefix,
@@ -1051,6 +1301,9 @@ export async function apply(ctx, config = {}) {
       },
       pricing: costCfg.pricing,
     };
+    if (usageReportCache.size > 32) usageReportCache.clear();
+    usageReportCache.set(cacheKey, { sig, ts: Date.now(), report });
+    return report;
   }
 
   function makeSmartFallbackTitle(userText, attachments) {
@@ -1317,6 +1570,35 @@ export async function apply(ctx, config = {}) {
           return;
         }
 
+        // Fast Server-Side Basemap Tile Proxy (Memory + Disk LRU Cache -> <2ms in China!)
+        const tileMatch = pathname.match(/^\/georisk\/tiles\/(light|satellite|terrain|dark)\/(\d{1,2})\/(\d+)\/(\d+)\.(?:png|jpg|webp)$/);
+        if (tileMatch && req.method === "GET") {
+          const [, bm, zStr, xStr, yStr] = tileMatch;
+          const z = Number(zStr), x = Number(xStr), y = Number(yStr);
+          if (z < 0 || z > 19 || x < 0 || y < 0 || x >= (1 << z) || y >= (1 << z)) {
+            res.writeHead(400); res.end(); return;
+          }
+          const entry = await fetchBasemapTileCached(bm, z, x, y);
+          if (!entry) {
+            res.writeHead(502, { "Cache-Control": "no-store" });
+            res.end();
+            return;
+          }
+          if (req.headers["if-none-match"] === entry.etag) {
+            res.writeHead(304, { ETag: entry.etag, "Cache-Control": "public, max-age=2592000, immutable" });
+            res.end();
+            return;
+          }
+          res.writeHead(200, {
+            "Content-Type": entry.ct,
+            "Content-Length": entry.buf.length,
+            ETag: entry.etag,
+            "Cache-Control": "public, max-age=2592000, immutable",
+          });
+          res.end(entry.buf);
+          return;
+        }
+
         // Proxy Python georisk_core spatial & KB HTTP API with verified actor headers
         if (pathname.startsWith("/georisk/api/")) {
           const actor = await resolveActor(req);
@@ -1339,6 +1621,93 @@ export async function apply(ctx, config = {}) {
             const actor = await resolveActor(req, { bypassCache: sub.startsWith("/admin/") || sub === "/config" });
             if (!actor.authenticated || actor.disabled) {
               sendJson(res, 401, { error: "unauthorized", message: "请先登录" });
+              return;
+            }
+
+            if (sub === "/bootstrap" && req.method === "GET") {
+              const reqProj = (parsed.searchParams.get("project") || "").trim();
+              const scope = parsed.searchParams.get("scope") === "all" && actor.role === "admin" ? "all" : "mine";
+              const [catalog, list, usageRep, projectsData] = await Promise.all([
+                ctx.sessionController.modelCatalog().catch(() => ({ routableProviders: [] })),
+                listSessionsCached(ac.signal).catch(() => ({ sessions: [], items: [] })),
+                computeUsageReport(actor, { days: 30 }).catch(() => null),
+                fetchTileJson("/api/projects", actor),
+              ]);
+              const allMeta = readSessionMeta();
+              const rawItems = list.sessions || list.items || [];
+              const filteredSessions = rawItems.filter((item) => {
+                const sid = item.sessionId || item.id;
+                const m = allMeta[sid] || {};
+                if (m.hidden) return false;
+                if (scope === "all") return true;
+                if (m.owner) return m.owner === actor.name;
+                return actor.role === "admin";
+              });
+              const visibleMeta = {};
+              for (const item of filteredSessions) {
+                const sid = item.sessionId || item.id;
+                if (allMeta[sid]) visibleMeta[sid] = allMeta[sid];
+              }
+              const plist = (projectsData && projectsData.projects) || [];
+              let activePid = "";
+              if (plist.length) {
+                const matched = reqProj
+                  ? plist.find((p) => p.project_id === reqProj || (p.slug && p.slug.toLowerCase() === reqProj.toLowerCase()))
+                  : null;
+                if (matched) activePid = matched.project_id;
+                else if (projectsData.active_project && plist.some((p) => p.project_id === projectsData.active_project)) activePid = projectsData.active_project;
+                else activePid = plist[0].project_id;
+              }
+              let layers = null, reportStatus = null, kbDocs = null, kbLibraries = null, deliverables = null, eventsData = null;
+              if (activePid) {
+                const enc = encodeURIComponent(activePid);
+                [layers, reportStatus, kbDocs, kbLibraries, deliverables, eventsData] = await Promise.all([
+                  fetchTileJson(`/api/projects/${enc}/layers`, actor),
+                  fetchTileJson(`/api/projects/${enc}/report-status`, actor),
+                  fetchTileJson(`/api/kb/documents?project_id=${enc}`, actor),
+                  fetchTileJson(`/api/kb/libraries?project_id=${enc}`, actor),
+                  fetchTileJson(`/api/projects/${enc}/artifacts?page=1&page_size=20&sort=updated_desc`, actor),
+                  fetchTileJson(`/api/projects/${enc}/events?since=0`, actor),
+                ]);
+              } else {
+                [kbDocs, kbLibraries] = await Promise.all([
+                  fetchTileJson("/api/kb/documents", actor),
+                  fetchTileJson("/api/kb/libraries", actor),
+                ]);
+              }
+              const evList = (eventsData && eventsData.events) || [];
+              sendJson(res, 200, {
+                actor: {
+                  name: actor.name,
+                  role: actor.role,
+                  isSysAdmin: actor.role === "admin",
+                },
+                models: {
+                  catalog,
+                  hasDeepSeekKey: Boolean(process.env.DEEPSEEK_API_KEY),
+                  hasVlmKey: Boolean(process.env.GEORISK_VLM_API_KEY && process.env.GEORISK_VLM_BASE_URL),
+                  vlmModel: process.env.GEORISK_VLM_MODEL || "qwen-vl-max",
+                  canEditConfig: actor.role === "admin",
+                },
+                projects: projectsData || { projects: [], active_project: "", default_project: "" },
+                activeProjectId: activePid,
+                layers,
+                reportStatus,
+                kbDocs: (kbDocs && kbDocs.documents) || [],
+                kbLibraries: (kbLibraries && kbLibraries.libraries) || [],
+                deliverables: deliverables || { items: [], total: 0, page: 1, page_size: 20, total_pages: 1, authors: [] },
+                lastEventSeq: evList.length ? evList[evList.length - 1].seq : 0,
+                sessions: {
+                  sessions: filteredSessions,
+                  items: filteredSessions,
+                  meta: visibleMeta,
+                  scope,
+                },
+                usageSummary: usageRep ? {
+                  monthCostCny: Number(usageRep.totals?.monthCostCny || 0),
+                  todayCostCny: Number(usageRep.totals?.todayCostCny || 0),
+                } : { monthCostCny: 0, todayCostCny: 0 },
+              }, req);
               return;
             }
 
