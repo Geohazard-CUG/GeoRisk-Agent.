@@ -252,8 +252,14 @@ function proxyToTileServer(req, res, host, port, targetPath, actor = null) {
         error: "georisk_tile_server_unavailable",
         message: `无法连接 georisk_core 空间服务 (${host}:${port})：${err.message}`,
       });
+    } else if (!res.writableEnded) {
+      res.destroy();
     }
   });
+  res.on("close", () => {
+    if (!res.writableEnded) upstream.destroy();
+  });
+  req.on("error", () => upstream.destroy());
   req.pipe(upstream);
 }
 
@@ -694,7 +700,7 @@ export async function apply(ctx, config = {}) {
           port: tilePort,
           path: targetPath,
           agent: KEEP_ALIVE_AGENT,
-          timeout: 4000,
+          timeout: 8000,
           headers: hdrs,
         },
         (upRes) => {
@@ -786,7 +792,7 @@ export async function apply(ctx, config = {}) {
           port,
           path: authPath,
           agent: KEEP_ALIVE_AGENT,
-          timeout: 1500,
+          timeout: 5000,
           headers: {
             cookie: req.headers.cookie || "",
             accept: "application/json",
@@ -825,7 +831,12 @@ export async function apply(ctx, config = {}) {
       if (inflight) return inflight;
     }
     const p = (async () => {
-      const { status, data } = await fetchLocalAuthEndpoint(req, "/auth/status");
+      let resAuth = await fetchLocalAuthEndpoint(req, "/auth/status");
+      if (resAuth.status >= 500) {
+        await new Promise((r) => setTimeout(r, 80));
+        resAuth = await fetchLocalAuthEndpoint(req, "/auth/status");
+      }
+      const { status, data } = resAuth;
       const actor =
         status === 200 && data && data.authenticated
           ? {
@@ -835,8 +846,13 @@ export async function apply(ctx, config = {}) {
               disabled: Boolean(data.disabled),
             }
           : { authenticated: false, name: "", role: "user", disabled: false };
-      if (actorCache.size > 200) actorCache.clear();
-      actorCache.set(key, { ts: Date.now(), actor });
+      // Only cache positive authentication results; never poison cache on transient errors or unauthenticated states
+      if (actor.authenticated) {
+        if (actorCache.size > 200) actorCache.clear();
+        actorCache.set(key, { ts: Date.now(), actor });
+      } else {
+        actorCache.delete(key);
+      }
       return actor;
     })();
     if (!bypassCache) actorInflight.set(key, p);
@@ -1456,21 +1472,71 @@ export async function apply(ctx, config = {}) {
   function invalidateSessionListCache() {
     sessionListCache = { ts: 0, list: null, inflight: null };
   }
-  async function listSessionsCached(signal) {
+  // IMPORTANT: Never tie a shared server-side cache promise to a single caller's AbortSignal,
+  // otherwise a page refresh cancelling request #1 poisons request #2 with AbortError.
+  async function listSessionsCached() {
     const now = Date.now();
     if (sessionListCache.list && now - sessionListCache.ts < 5000) {
       return sessionListCache.list;
     }
     if (sessionListCache.inflight) return sessionListCache.inflight;
-    const p = ctx.sessionController.list({}, signal).then((res) => {
-      sessionListCache = { ts: Date.now(), list: res, inflight: null };
-      return res;
-    }).catch((err) => {
-      sessionListCache.inflight = null;
-      throw err;
-    });
+    const runOnce = () => {
+      const intAc = new AbortController();
+      const timer = setTimeout(() => intAc.abort(), 12000);
+      return ctx.sessionController.list({}, intAc.signal).finally(() => clearTimeout(timer));
+    };
+    const p = (async () => {
+      try {
+        const res = await runOnce();
+        sessionListCache = { ts: Date.now(), list: res, inflight: null };
+        return res;
+      } catch (firstErr) {
+        await new Promise((r) => setTimeout(r, 120));
+        try {
+          const res = await runOnce();
+          sessionListCache = { ts: Date.now(), list: res, inflight: null };
+          return res;
+        } catch (err) {
+          sessionListCache.inflight = null;
+          throw err || firstErr;
+        }
+      }
+    })();
     sessionListCache.inflight = p;
     return p;
+  }
+
+  let modelCatalogCache = { ts: 0, data: null, inflight: null };
+  function invalidateModelCatalogCache() {
+    modelCatalogCache = { ts: 0, data: null, inflight: null };
+  }
+  async function modelCatalogCached({ maxWaitMs = 0 } = {}) {
+    const now = Date.now();
+    if (modelCatalogCache.data && now - modelCatalogCache.ts < 60000) {
+      return modelCatalogCache.data;
+    }
+    if (!modelCatalogCache.inflight) {
+      modelCatalogCache.inflight = ctx.sessionController
+        .modelCatalog()
+        .then((res) => {
+          modelCatalogCache = { ts: Date.now(), data: res, inflight: null };
+          return res;
+        })
+        .catch(() => {
+          modelCatalogCache.inflight = null;
+          return modelCatalogCache.data || { routableProviders: process.env.DEEPSEEK_API_KEY ? ["deepseek-api-key"] : [] };
+        });
+    }
+    const fallback = modelCatalogCache.data || {
+      routableProviders: process.env.DEEPSEEK_API_KEY ? ["deepseek-api-key"] : [],
+    };
+    if (maxWaitMs > 0) {
+      return Promise.race([
+        modelCatalogCache.inflight,
+        new Promise((resolve) => setTimeout(() => resolve(fallback), maxWaitMs)),
+      ]);
+    }
+    return modelCatalogCache.inflight;
   }
 
   // 1. Register clean SPA entry routes for the GeoRisk-Agent Spatial Workbench
@@ -1626,29 +1692,45 @@ export async function apply(ctx, config = {}) {
 
             if (sub === "/bootstrap" && req.method === "GET") {
               const reqProj = (parsed.searchParams.get("project") || "").trim();
-              const scope = parsed.searchParams.get("scope") === "all" && actor.role === "admin" ? "all" : "mine";
-              const [catalog, list, usageRep, projectsData] = await Promise.all([
-                ctx.sessionController.modelCatalog().catch(() => ({ routableProviders: [] })),
-                listSessionsCached(ac.signal).catch(() => ({ sessions: [], items: [] })),
-                computeUsageReport(actor, { days: 30 }).catch(() => null),
+              const scopeParam = parsed.searchParams.get("scope");
+              // Return scope=all by default for admins so client has both mine & team views in 1 RTT without a second /sessions call
+              const scope = actor.role === "admin" && scopeParam !== "mine" ? "all" : "mine";
+              const usagePromise = computeUsageReport(actor, { days: 30 }).catch(() => null);
+              const [catalog, sessionsRes, usageRep, projectsData] = await Promise.all([
+                modelCatalogCached({ maxWaitMs: 1200 }).catch(() => ({
+                  routableProviders: process.env.DEEPSEEK_API_KEY ? ["deepseek-api-key"] : [],
+                })),
+                listSessionsCached()
+                  .then((list) => ({ ok: true, list }))
+                  .catch(() => ({ ok: false, list: null })),
+                Promise.race([
+                  usagePromise,
+                  new Promise((resolve) => setTimeout(() => resolve(null), 800)),
+                ]),
                 fetchTileJson("/api/projects", actor),
               ]);
               const allMeta = readSessionMeta();
-              const rawItems = list.sessions || list.items || [];
-              const filteredSessions = rawItems.filter((item) => {
-                const sid = item.sessionId || item.id;
-                const m = allMeta[sid] || {};
-                if (m.hidden) return false;
-                if (scope === "all") return true;
-                if (m.owner) return m.owner === actor.name;
-                return actor.role === "admin";
-              });
+              const sessionsOk = Boolean(sessionsRes && sessionsRes.ok && sessionsRes.list);
+              const rawItems = sessionsOk ? (sessionsRes.list.sessions || sessionsRes.list.items || []) : [];
+              const filteredSessions = sessionsOk
+                ? rawItems.filter((item) => {
+                    const sid = item.sessionId || item.id;
+                    const m = allMeta[sid] || {};
+                    if (m.hidden) return false;
+                    if (scope === "all") return true;
+                    if (m.owner) return m.owner === actor.name;
+                    return actor.role === "admin";
+                  })
+                : [];
               const visibleMeta = {};
-              for (const item of filteredSessions) {
-                const sid = item.sessionId || item.id;
-                if (allMeta[sid]) visibleMeta[sid] = allMeta[sid];
+              if (sessionsOk) {
+                for (const item of filteredSessions) {
+                  const sid = item.sessionId || item.id;
+                  if (allMeta[sid]) visibleMeta[sid] = allMeta[sid];
+                }
               }
-              const plist = (projectsData && projectsData.projects) || [];
+              const projectsOk = Boolean(projectsData && Array.isArray(projectsData.projects));
+              const plist = projectsOk ? projectsData.projects : [];
               let activePid = "";
               if (plist.length) {
                 const matched = reqProj
@@ -1689,7 +1771,8 @@ export async function apply(ctx, config = {}) {
                   vlmModel: process.env.GEORISK_VLM_MODEL || "qwen-vl-max",
                   canEditConfig: actor.role === "admin",
                 },
-                projects: projectsData || { projects: [], active_project: "", default_project: "" },
+                projectsOk,
+                projects: projectsOk ? projectsData : null,
                 activeProjectId: activePid,
                 layers,
                 reportStatus,
@@ -1697,22 +1780,25 @@ export async function apply(ctx, config = {}) {
                 kbLibraries: (kbLibraries && kbLibraries.libraries) || [],
                 deliverables: deliverables || { items: [], total: 0, page: 1, page_size: 20, total_pages: 1, authors: [] },
                 lastEventSeq: evList.length ? evList[evList.length - 1].seq : 0,
-                sessions: {
-                  sessions: filteredSessions,
-                  items: filteredSessions,
-                  meta: visibleMeta,
-                  scope,
-                },
+                sessionsOk,
+                sessions: sessionsOk
+                  ? {
+                      sessions: filteredSessions,
+                      items: filteredSessions,
+                      meta: visibleMeta,
+                      scope,
+                    }
+                  : null,
                 usageSummary: usageRep ? {
                   monthCostCny: Number(usageRep.totals?.monthCostCny || 0),
                   todayCostCny: Number(usageRep.totals?.todayCostCny || 0),
-                } : { monthCostCny: 0, todayCostCny: 0 },
+                } : null,
               }, req);
               return;
             }
 
             if (sub === "/models" && req.method === "GET") {
-              const catalog = await ctx.sessionController.modelCatalog();
+              const catalog = await modelCatalogCached();
               sendJson(res, 200, {
                 catalog,
                 hasDeepSeekKey: Boolean(process.env.DEEPSEEK_API_KEY),
@@ -1759,7 +1845,8 @@ export async function apply(ctx, config = {}) {
               if (Object.keys(envUpdates).length > 0) {
                 upsertEnvFile(path.join(repoRoot, ".env"), envUpdates);
               }
-              const catalog = await ctx.sessionController.modelCatalog();
+              invalidateModelCatalogCache();
+              const catalog = await modelCatalogCached();
               sendJson(res, 200, {
                 ok: true,
                 routableProviders: catalog.routableProviders || [],
@@ -2025,13 +2112,23 @@ export async function apply(ctx, config = {}) {
                 return;
               }
               const shouldTouch = body.touch === true || !prev.updatedAt;
+              let nextProjectId = prev.projectId;
+              if (typeof body.projectId === "string" && body.projectId.trim()) {
+                const incomingPid = body.projectId.trim();
+                // Prevent a pre-bootstrap URL slug (e.g. "zigui") from overwriting a canonical project ID ("proj_...")
+                const prevIsCanonical = typeof prev.projectId === "string" && prev.projectId.startsWith("proj_");
+                const incomingIsCanonical = incomingPid.startsWith("proj_");
+                if (!prevIsCanonical || incomingIsCanonical) {
+                  nextProjectId = incomingPid;
+                }
+              }
               all[sid] = {
                 ...prev,
                 owner: prev.owner || actor.name,
                 ...(typeof body.title === "string" ? { title: body.title.trim().slice(0, 80) } : {}),
                 ...(typeof body.titleLocked === "boolean" ? { titleLocked: body.titleLocked } : {}),
                 ...(typeof body.titleSource === "string" ? { titleSource: body.titleSource } : {}),
-                ...(typeof body.projectId === "string" ? { projectId: body.projectId } : {}),
+                ...(nextProjectId ? { projectId: nextProjectId } : {}),
                 ...(typeof body.dot === "string" ? { dot: body.dot } : {}),
                 ...(body.lastPanel !== undefined ? { lastPanel: body.lastPanel } : {}),
                 ...(body.lastDocId !== undefined ? { lastDocId: body.lastDocId } : {}),
@@ -2109,7 +2206,7 @@ export async function apply(ctx, config = {}) {
             if (sub === "/sessions" && req.method === "GET") {
               const scope = parsed.searchParams.get("scope") === "all" && actor.role === "admin" ? "all" : "mine";
               const projectFilter = (parsed.searchParams.get("projectId") || "").trim();
-              const list = await listSessionsCached(ac.signal);
+              const list = await listSessionsCached();
               const allMeta = readSessionMeta();
               const rawItems = list.sessions || list.items || [];
               const filtered = rawItems.filter((item) => {

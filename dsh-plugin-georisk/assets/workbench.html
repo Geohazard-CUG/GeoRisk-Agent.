@@ -5185,8 +5185,68 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     return null;
   }
 
+  function canonicalProjectId(ref){
+    const raw = String(ref || "").trim();
+    if(!raw) return "";
+    const low = raw.toLowerCase();
+    const list = Array.isArray(S.projectsList) ? S.projectsList : [];
+    const hit = list.find(p =>
+      p && (p.project_id === raw || (p.slug && String(p.slug).toLowerCase() === low))
+    );
+    if(hit && hit.project_id) return hit.project_id;
+    if(S.projectSlug && String(S.projectSlug).toLowerCase() === low && S.projectId){
+      return S.projectId;
+    }
+    return raw;
+  }
+
+  function isSameProjectRef(a, b){
+    const sa = String(a || "").trim();
+    const sb = String(b || "").trim();
+    if(!sa || !sb) return sa === sb;
+    if(sa === sb || sa.toLowerCase() === sb.toLowerCase()) return true;
+    const ca = canonicalProjectId(sa);
+    const cb = canonicalProjectId(sb);
+    if(ca && cb && ca === cb) return true;
+    const curId = String(S.projectId || "").trim();
+    const curSlug = String(S.projectSlug || "").trim().toLowerCase();
+    if(curId && curSlug){
+      const aIsCur = sa === curId || sa.toLowerCase() === curSlug;
+      const bIsCur = sb === curId || sb.toLowerCase() === curSlug;
+      if(aIsCur && bIsCur) return true;
+    }
+    return false;
+  }
+
+  function migratePanelProjectKeys(oldPid, newPid){
+    const oldS = String(oldPid || "").trim();
+    const newS = String(newPid || "").trim();
+    if(!oldS || !newS || oldS === newS) return;
+    const rewrite = (k) => {
+      if(!k || typeof k !== "string") return k;
+      const parts = k.split("::");
+      if(parts.length >= 2 && parts[1] === oldS){
+        parts[1] = newS;
+        return parts.join("::");
+      }
+      return k;
+    };
+    const entries = Array.from(S.panelViewCache.entries());
+    S.panelViewCache.clear();
+    for(const [k, v] of entries){
+      const nk = rewrite(k);
+      if(v && typeof v === "object") v.key = nk;
+      S.panelViewCache.set(nk, v);
+    }
+    if(S.panelActiveViewKey) S.panelActiveViewKey = rewrite(S.panelActiveViewKey);
+    if(S.panelPendingViewKey) S.panelPendingViewKey = rewrite(S.panelPendingViewKey);
+    if(S.reportPreview && S.reportPreview._projectId === oldS){
+      S.reportPreview._projectId = newS;
+    }
+  }
+
   function resolveExpectedViewKey(tabId, { docId = null, artifactId = null, version = null } = {}){
-    const pid = S.projectId || "";
+    const pid = canonicalProjectId(S.projectId || "");
     if(tabId === "report") return `report::${pid}`;
     if(tabId === "charts") return `charts::${pid}`;
     if(tabId === "doc"){
@@ -5346,23 +5406,49 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
   S.kbDocCache = new Map();
   let _docxLibsPromise = null;
+  const _scriptPromises = new Map();
 
   function loadScriptOnce(src){
-    return new Promise((resolve, reject) => {
-      if(document.querySelector(`script[src="${src}"]`)){ resolve(); return; }
-      const s = document.createElement("script");
-      s.src = src; s.async = true;
-      s.onload = () => resolve();
-      s.onerror = () => reject(new Error(`加载渲染组件失败：${src}`));
-      document.head.appendChild(s);
+    const existingP = _scriptPromises.get(src);
+    if(existingP) return existingP;
+    const existingTag = document.querySelector(`script[src="${src}"]`);
+    if(existingTag && existingTag.dataset.loaded === "1") return Promise.resolve();
+    const p = new Promise((resolve, reject) => {
+      const s = existingTag || document.createElement("script");
+      const onLoad = () => {
+        s.dataset.loaded = "1";
+        resolve();
+      };
+      const onErr = () => {
+        _scriptPromises.delete(src);
+        try{ s.remove(); }catch{}
+        reject(new Error(`加载渲染组件失败：${src}`));
+      };
+      s.addEventListener("load", onLoad, { once: true });
+      s.addEventListener("error", onErr, { once: true });
+      if(!existingTag){
+        s.src = src; s.async = true;
+        document.head.appendChild(s);
+      }
     });
+    _scriptPromises.set(src, p);
+    return p;
   }
 
   function ensureDocxPreview(){
-    if(window.docx && window.JSZip) return Promise.resolve();
+    if(window.docx && typeof window.docx.renderAsync === "function" && window.JSZip) return Promise.resolve();
     if(!_docxLibsPromise){
       _docxLibsPromise = loadScriptOnce("/georisk/vendor/jszip.min.js")
-        .then(() => loadScriptOnce("/georisk/vendor/docx-preview.min.js"));
+        .then(() => loadScriptOnce("/georisk/vendor/docx-preview.min.js"))
+        .then(() => {
+          if(!window.JSZip || !window.docx || typeof window.docx.renderAsync !== "function"){
+            throw new Error("Word 渲染组件初始化未完成");
+          }
+        })
+        .catch(err => {
+          _docxLibsPromise = null;
+          throw err;
+        });
     }
     return _docxLibsPromise;
   }
@@ -5426,18 +5512,28 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       touchLru(S.docxBufCache, rawUrl, p, 5);
       return p;
     }
-    const p = fetch(rawUrl).then(resp => {
+    const fetchOnce = async () => {
+      const resp = await fetch(rawUrl);
       if(!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      return resp.arrayBuffer();
-    }).catch(err => {
-      if(S.docxBufCache.get(rawUrl) === p) S.docxBufCache.delete(rawUrl);
-      throw err;
-    });
+      const buf = await resp.arrayBuffer();
+      if(!buf || buf.byteLength === 0) throw new Error("空文档响应");
+      return buf;
+    };
+    const p = fetchOnce()
+      .catch(async (firstErr) => {
+        await new Promise(r => setTimeout(r, 350));
+        try{ return await fetchOnce(); }
+        catch{ throw firstErr; }
+      })
+      .catch(err => {
+        if(S.docxBufCache.get(rawUrl) === p) S.docxBufCache.delete(rawUrl);
+        throw err;
+      });
     touchLru(S.docxBufCache, rawUrl, p, 5);
     return p;
   }
 
-  async function renderDocxInto(hostEl, rawUrl, fallbackBlocks = null, { isStale = null } = {}){
+  async function renderDocxInto(hostEl, rawUrl, fallbackBlocks = null, { isStale = null, retryTab = null } = {}){
     if(!hostEl) return false;
     hostEl.innerHTML = `<div style="padding:24px;text-align:center;color:var(--ink-3);font-size:12.4px">正在按 Word 原版式渲染…</div>`;
     try{
@@ -5477,7 +5573,10 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         hostEl.classList.remove("docx-paper");
         hostEl.innerHTML = renderFallbackDocxBlocks(fallbackBlocks);
       } else {
-        hostEl.innerHTML = `<div style="padding:20px;color:var(--ink-3);font-size:12.4px">Word 原版式渲染异常（${escHtml(err.message)}），请点击右上角下载原件查看。</div>`;
+        const retryBtn = retryTab
+          ? ` <button type="button" class="ghost-btn" style="margin-left:8px;height:26px;padding:0 10px;font-size:12px" onclick="openRightPanel('${escHtml(retryTab)}',{force:true})">重新渲染</button>`
+          : "";
+        hostEl.innerHTML = `<div style="padding:20px;color:var(--ink-3);font-size:12.4px">Word 原版式渲染异常（${escHtml(err.message)}），可尝试重试或点击右上角下载原件查看。${retryBtn}</div>`;
       }
       return false;
     }
@@ -5656,7 +5755,12 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     };
 
     if(!force && S.kbDocCache.has(docId)){
-      await renderDocObj(S.kbDocCache.get(docId));
+      try{ await renderDocObj(S.kbDocCache.get(docId)); }
+      finally {
+        if(mySeq === S.panelRenderSeq && S.panelPendingViewKey && S.panelPendingViewKey.startsWith("doc::")){
+          S.panelPendingViewKey = null;
+        }
+      }
       return;
     }
     stashActivePanelView();
@@ -5672,31 +5776,44 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       if(isStale()) return;
       S.panelPendingViewKey = null;
       S.panelActiveViewKey = null;
-      wrap.innerHTML = `<div class="sheet"><p style="color:var(--rose)">加载文档失败：${escHtml(err.message)}</p></div>`;
+      wrap.innerHTML = `<div class="sheet"><p style="color:var(--rose)">加载文档失败：${escHtml(err.message)}</p><button type="button" class="ghost-btn" style="margin-top:8px" onclick="openRightPanel('doc',{force:true})">重试加载</button></div>`;
+    } finally {
+      if(mySeq === S.panelRenderSeq && S.panelPendingViewKey && S.panelPendingViewKey.startsWith("doc::")){
+        S.panelPendingViewKey = null;
+      }
     }
   }
 
-  async function loadReportPreview({ force = false } = {}){
-    const pid = S.projectId;
+  async function loadReportPreview({ force = false, pidOverride = null } = {}){
+    const pid = canonicalProjectId(pidOverride || S.projectId || "");
+    if(!pid) return null;
     const knownSig = S.reportInfo?.docx_sig || null;
-    if(!force && S.reportPreview && S.reportPreview._projectId === pid){
+    if(!force && S.reportPreview && isSameProjectRef(S.reportPreview._projectId, pid)){
       if(!knownSig || !S.reportPreview.docx_sig || S.reportPreview.docx_sig === knownSig){
         return S.reportPreview;
       }
     }
-    const r = await fetch(`${API}/projects/${pid}/report-preview`);
-    if(r.ok){
-      const data = await r.json();
-      data._projectId = pid;
-      if(S.projectId === pid) S.reportPreview = data;
-      return data;
+    const fetchOnce = async () => {
+      const r = await fetch(`${API}/projects/${encodeURIComponent(pid)}/report-preview`);
+      if(!r.ok) throw new Error(`加载评估报告失败 (HTTP ${r.status})`);
+      return r.json();
+    };
+    let data;
+    try{
+      data = await fetchOnce();
+    }catch(firstErr){
+      await new Promise(r => setTimeout(r, 300));
+      try{ data = await fetchOnce(); }
+      catch{ throw firstErr; }
     }
-    return S.reportPreview;
+    data._projectId = canonicalProjectId(pid);
+    if(isSameProjectRef(S.projectId, pid)) S.reportPreview = data;
+    return data;
   }
 
   async function renderArtifactPreview({ force = false } = {}){
     const wrap = document.getElementById("panelDocWrap");
-    const pid = S.projectId || "";
+    const pid = canonicalProjectId(S.projectId || "");
     const aid = S.activeArtifactId;
     if(!aid){
       stashActivePanelView();
@@ -5704,6 +5821,13 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       S.panelPendingViewKey = null;
       wrap.classList.remove("bleed", "docx-surface");
       wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">点击左侧任意成果即可在此预览内容与历史版本。</p></div>`;
+      return;
+    }
+    if(!pid){
+      stashActivePanelView();
+      S.panelPendingViewKey = null;
+      wrap.classList.remove("bleed", "docx-surface");
+      wrap.innerHTML = `<div class="sheet">${skelHtml(6)}</div>`;
       return;
     }
 
@@ -5719,7 +5843,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }
 
     const mySeq = ++S.panelRenderSeq;
-    const isStale = () => mySeq !== S.panelRenderSeq || S.projectId !== pid || S.panelTab !== "artifact" || S.activeArtifactId !== aid;
+    const isStale = () => mySeq !== S.panelRenderSeq || !isSameProjectRef(S.projectId, pid) || S.panelTab !== "artifact" || S.activeArtifactId !== aid;
     S.panelPendingViewKey = ver ? `artifact::${pid}::${aid}::v${ver}` : `artifact::${pid}::${aid}::pending`;
 
     stashActivePanelView();
@@ -5727,13 +5851,13 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     wrap.innerHTML = `<div class="sheet">${skelHtml(6)}</div>`;
     try{
       if(!ver){
-        const metaRes = await fetch(`${API}/projects/${pid}/artifacts/${encodeURIComponent(aid)}`);
+        const metaRes = await fetch(`${API}/projects/${encodeURIComponent(pid)}/artifacts/${encodeURIComponent(aid)}`);
         if(isStale()) return;
         if(!metaRes.ok) throw new Error("成果不存在或已删除");
         const md = await metaRes.json();
         ver = md.artifact?.current_version || 1;
         S.activeArtifactVersion = ver;
-        const resolvedKey = `artifact::${pid}::${aid}::v${ver}`;
+        const resolvedKey = `artifact::${canonicalProjectId(pid)}::${aid}::v${ver}`;
         S.panelPendingViewKey = resolvedKey;
         if(!force){
           const cached = S.panelViewCache.get(resolvedKey);
@@ -5743,9 +5867,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           }
         }
       }
-      const viewKey = `artifact::${pid}::${aid}::v${ver}`;
+      const viewKey = `artifact::${canonicalProjectId(pid)}::${aid}::v${ver}`;
       S.panelPendingViewKey = viewKey;
-      const r = await fetch(`${API}/projects/${pid}/artifacts/${encodeURIComponent(aid)}/v${ver}/preview`);
+      const r = await fetch(`${API}/projects/${encodeURIComponent(pid)}/artifacts/${encodeURIComponent(aid)}/v${ver}/preview`);
       if(isStale()) return;
       if(!r.ok) throw new Error(`加载失败 (HTTP ${r.status})`);
       const d = await r.json();
@@ -5957,7 +6081,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
       let renderOk = true;
       if(isDocx){
-        renderOk = await renderDocxInto(paneEl.querySelector(".art-docx-host"), d.raw_url, d.blocks, { isStale });
+        renderOk = await renderDocxInto(paneEl.querySelector(".art-docx-host"), d.raw_url, d.blocks, { isStale, retryTab: "artifact" });
         if(isStale()) return;
       } else if(d.preview_type === "markdown"){
         const hostEl = paneEl.querySelector(".art-md-host");
@@ -5967,11 +6091,12 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         renderXlsxInto(paneEl.querySelector(".art-xlsx-host"), d.sheets || []);
       }
 
+      const finalKey = `artifact::${canonicalProjectId(pid)}::${aid}::v${ver}`;
       S.panelPendingViewKey = null;
-      S.panelActiveViewKey = viewKey;
+      S.panelActiveViewKey = finalKey;
       if(renderOk && d.preview_type !== "pdf"){
-        touchLru(S.panelViewCache, viewKey, {
-          key: viewKey,
+        touchLru(S.panelViewCache, finalKey, {
+          key: finalKey,
           el: paneEl,
           scrollTop: 0,
           docxSurface: isDocx,
@@ -5985,13 +6110,24 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       if(isStale()) return;
       S.panelPendingViewKey = null;
       S.panelActiveViewKey = null;
-      wrap.innerHTML = `<div class="sheet"><p style="color:var(--rose)">${escHtml(err.message)}</p></div>`;
+      wrap.innerHTML = `<div class="sheet"><p style="color:var(--rose)">${escHtml(err.message)}</p><button type="button" class="ghost-btn" style="margin-top:8px" onclick="openRightPanel('artifact',{force:true})">重试加载</button></div>`;
+    } finally {
+      if(mySeq === S.panelRenderSeq && S.panelPendingViewKey && S.panelPendingViewKey.startsWith("artifact::")){
+        S.panelPendingViewKey = null;
+      }
     }
   }
 
   async function renderReportPreview({ force = false } = {}){
     const wrap = document.getElementById("panelDocWrap");
-    const pid = S.projectId;
+    const pid = canonicalProjectId(S.projectId || "");
+    if(!pid){
+      stashActivePanelView();
+      S.panelPendingViewKey = null;
+      wrap.classList.remove("bleed", "docx-surface");
+      wrap.innerHTML = `<div class="sheet">${skelHtml(7)}</div>`;
+      return;
+    }
     const viewKey = `report::${pid}`;
     const cached = S.panelViewCache.get(viewKey);
     const knownSig = S.reportInfo?.docx_sig || null;
@@ -6002,80 +6138,109 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
     const mySeq = ++S.panelRenderSeq;
     S.panelPendingViewKey = viewKey;
-    const isStale = () => mySeq !== S.panelRenderSeq || S.projectId !== pid || S.panelTab !== "report";
+    const isStale = () => mySeq !== S.panelRenderSeq || !isSameProjectRef(S.projectId, pid) || S.panelTab !== "report";
 
-    // When force-rechecking an already-cached report (e.g. after turn/end), check metadata first without flashing skeleton.
-    if(!cached || !cached.ready){
+    try{
+      // When force-rechecking an already-cached report (e.g. after turn/end), check metadata first without flashing skeleton.
+      if(!cached || !cached.ready){
+        stashActivePanelView();
+        wrap.classList.remove("bleed", "docx-surface");
+        wrap.innerHTML = `<div class="sheet">${skelHtml(7)}</div>`;
+      }
+      const rp = await loadReportPreview({ force: Boolean(force || !cached), pidOverride: pid });
+      if(isStale()) return;
+      const curPid = canonicalProjectId(pid);
+      const finalKey = `report::${curPid}`;
+      if(!rp || !rp.exists){
+        invalidatePanelCacheByPrefix(`report::${curPid}`);
+        S.panelPendingViewKey = null;
+        S.panelActiveViewKey = null;
+        wrap.classList.remove("bleed", "docx-surface");
+        wrap.innerHTML = `<div class="sheet"><h2>尚未生成评估报告</h2><p>可在左侧对话中点击或输入「区域易发性评价与报告」自动生成 Word 文档。</p></div>`;
+        return;
+      }
+      const verSig = rp.docx_sig || `${rp.filename || ""}:${rp.updated_at || ""}`;
+      const freshCached = S.panelViewCache.get(finalKey) || cached;
+      if(freshCached && freshCached.ready && freshCached.verSig === verSig){
+        mountPanelView(freshCached);
+        return;
+      }
+
+      const paneEl = document.createElement("div");
+      paneEl.className = "panel-pane-view";
+      paneEl.innerHTML = `
+        <div class="sheet">
+          <div class="sheet-hd">
+            <div>
+              <h2>${escHtml(rp.filename || "地质灾害评价报告.docx")}</h2>
+              <div class="sheet-meta">更新时间：${fmtTime(rp.updated_at)}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="ghost-btn" onclick="openSaveArtifactModal({ sourceKey:'report_docx', defaultTitle:'${escHtml(S.projectName)}地质灾害评价报告', kind:'report' })">存入成果库</button>
+              <a class="ghost-btn" href="${escHtml(rp.download_url)}?format=pdf" download>导出 PDF</a>
+              <a class="ghost-btn primary" href="${escHtml(rp.download_url)}" download>下载 Word</a>
+            </div>
+          </div>
+          <div class="docx-flow rep-docx-host"></div>
+        </div>
+      `;
       stashActivePanelView();
-      wrap.classList.remove("bleed", "docx-surface");
-      wrap.innerHTML = `<div class="sheet">${skelHtml(7)}</div>`;
-    }
-    const rp = await loadReportPreview({ force: Boolean(force || !cached) });
-    if(isStale()) return;
-    if(!rp || !rp.exists){
-      invalidatePanelCacheByPrefix(`report::${pid}`);
+      wrap.classList.remove("bleed");
+      wrap.classList.add("docx-surface");
+      wrap.replaceChildren(paneEl);
+      wrap.scrollTop = 0;
+
+      const ok = await renderDocxInto(paneEl.querySelector(".rep-docx-host"), rp.raw_url || rp.download_url, rp.blocks, { isStale, retryTab: "report" });
+      if(isStale()) return;
+      S.panelPendingViewKey = null;
+      if(ok){
+        const doneKey = `report::${canonicalProjectId(pid)}`;
+        S.panelActiveViewKey = doneKey;
+        touchLru(S.panelViewCache, doneKey, {
+          key: doneKey,
+          el: paneEl,
+          scrollTop: 0,
+          docxSurface: true,
+          bleed: false,
+          verSig,
+          restoreHeader: null,
+          ready: true,
+        }, 8);
+      } else {
+        S.panelActiveViewKey = null;
+      }
+    }catch(err){
+      if(isStale()) return;
       S.panelPendingViewKey = null;
       S.panelActiveViewKey = null;
       wrap.classList.remove("bleed", "docx-surface");
-      wrap.innerHTML = `<div class="sheet"><h2>尚未生成评估报告</h2><p>可在左侧对话中点击或输入「区域易发性评价与报告」自动生成 Word 文档。</p></div>`;
-      return;
-    }
-    const verSig = rp.docx_sig || `${rp.filename || ""}:${rp.updated_at || ""}`;
-    if(cached && cached.ready && cached.verSig === verSig){
-      mountPanelView(cached);
-      return;
-    }
-
-    const paneEl = document.createElement("div");
-    paneEl.className = "panel-pane-view";
-    paneEl.innerHTML = `
-      <div class="sheet">
-        <div class="sheet-hd">
-          <div>
-            <h2>${escHtml(rp.filename || "地质灾害评价报告.docx")}</h2>
-            <div class="sheet-meta">更新时间：${fmtTime(rp.updated_at)}</div>
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <button type="button" class="ghost-btn" onclick="openSaveArtifactModal({ sourceKey:'report_docx', defaultTitle:'${escHtml(S.projectName)}地质灾害评价报告', kind:'report' })">存入成果库</button>
-            <a class="ghost-btn" href="${escHtml(rp.download_url)}?format=pdf" download>导出 PDF</a>
-            <a class="ghost-btn primary" href="${escHtml(rp.download_url)}" download>下载 Word</a>
-          </div>
+      wrap.innerHTML = `<div class="sheet">
+        <h2>评估报告加载失败</h2>
+        <p style="color:var(--rose)">${escHtml(err?.message || "网络或服务响应异常")}</p>
+        <div style="margin-top:10px;display:flex;gap:8px">
+          <button type="button" class="ghost-btn primary" onclick="openRightPanel('report',{force:true})">重试加载</button>
         </div>
-        <div class="docx-flow rep-docx-host"></div>
-      </div>
-    `;
-    stashActivePanelView();
-    wrap.classList.remove("bleed");
-    wrap.classList.add("docx-surface");
-    wrap.replaceChildren(paneEl);
-    wrap.scrollTop = 0;
-
-    const ok = await renderDocxInto(paneEl.querySelector(".rep-docx-host"), rp.raw_url || rp.download_url, rp.blocks, { isStale });
-    if(isStale()) return;
-    S.panelPendingViewKey = null;
-    if(ok){
-      S.panelActiveViewKey = viewKey;
-      touchLru(S.panelViewCache, viewKey, {
-        key: viewKey,
-        el: paneEl,
-        scrollTop: 0,
-        docxSurface: true,
-        bleed: false,
-        verSig,
-        restoreHeader: null,
-        ready: true,
-      }, 8);
-    } else {
-      S.panelActiveViewKey = null;
+      </div>`;
+    } finally {
+      if(mySeq === S.panelRenderSeq && S.panelPendingViewKey && S.panelPendingViewKey.startsWith("report::")){
+        S.panelPendingViewKey = null;
+      }
     }
   }
 
   async function renderChartsPreview({ force = false } = {}){
     const wrap = document.getElementById("panelDocWrap");
-    const pid = S.projectId;
+    const pid = canonicalProjectId(S.projectId || "");
+    if(!pid){
+      stashActivePanelView();
+      S.panelPendingViewKey = null;
+      wrap.classList.remove("bleed", "docx-surface");
+      wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">正在加载模型精度图表…</p></div>`;
+      return;
+    }
     const viewKey = `charts::${pid}`;
     const cached = S.panelViewCache.get(viewKey);
-    const knownSig = S.reportPreview?._projectId === pid
+    const knownSig = S.reportPreview && isSameProjectRef(S.reportPreview._projectId, pid)
       ? (S.reportPreview.version_sig || S.reportPreview.docx_sig || null)
       : (S.reportInfo?.docx_sig || null);
     if(!force && cached && cached.ready && (!knownSig || !cached.verSig || cached.verSig === knownSig || cached.docxSig === knownSig)){
@@ -6085,53 +6250,71 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
     const mySeq = ++S.panelRenderSeq;
     S.panelPendingViewKey = viewKey;
-    const isStale = () => mySeq !== S.panelRenderSeq || S.projectId !== pid || S.panelTab !== "charts";
+    const isStale = () => mySeq !== S.panelRenderSeq || !isSameProjectRef(S.projectId, pid) || S.panelTab !== "charts";
 
-    if(!cached || !cached.ready){
+    try{
+      if(!cached || !cached.ready){
+        stashActivePanelView();
+        wrap.classList.remove("bleed", "docx-surface");
+        wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">正在加载模型精度图表…</p></div>`;
+      }
+      const rp = await loadReportPreview({ force: Boolean(force), pidOverride: pid });
+      if(isStale()) return;
+      const doneKey = `charts::${canonicalProjectId(pid)}`;
+      const verSig = rp?.version_sig || rp?.docx_sig || `${rp?.updated_at || ""}`;
+      const freshCached = S.panelViewCache.get(doneKey) || cached;
+      if(freshCached && freshCached.ready && freshCached.verSig === verSig){
+        mountPanelView(freshCached);
+        return;
+      }
+      const m = rp?.evaluation?.models?.[0];
+      const kpiHtml = m ? `
+        <div class="kpi-row">
+          <div class="kpi"><span>空间 CV ROC-AUC</span><strong style="color:var(--accent-ink)">${Number(m.roc_auc_mean).toFixed(3)}</strong></div>
+          <div class="kpi"><span>PR-AUC</span><strong>${Number(m.average_precision_mean).toFixed(3)}</strong></div>
+          <div class="kpi"><span>校准 Brier 分数</span><strong>${Number(m.calibrated_brier_mean).toFixed(3)}</strong></div>
+          <div class="kpi"><span>校准误差 ECE</span><strong>${Number(m.calibrated_ece_mean).toFixed(3)}</strong></div>
+        </div>` : "";
+      const figs = rp?.figures || [];
+      const figsHtml = figs.length
+        ? `<div class="fig-grid">${figs.map(f => `<div class="fig-card"><div class="fig-cap">${escHtml(f.label)}</div><img src="${escHtml(f.url)}" alt="${escHtml(f.label)}"></div>`).join("")}</div>`
+        : `<div class="sheet"><p>暂无验证图表，运行区域易发性评价后会自动生成。</p></div>`;
+      const paneEl = document.createElement("div");
+      paneEl.className = "panel-pane-view";
+      paneEl.innerHTML = kpiHtml + figsHtml;
+
       stashActivePanelView();
       wrap.classList.remove("bleed", "docx-surface");
-      wrap.innerHTML = `<div class="sheet"><p style="color:var(--ink-3)">正在加载模型精度图表…</p></div>`;
+      wrap.replaceChildren(paneEl);
+      wrap.scrollTop = 0;
+      S.panelPendingViewKey = null;
+      S.panelActiveViewKey = doneKey;
+      touchLru(S.panelViewCache, doneKey, {
+        key: doneKey,
+        el: paneEl,
+        scrollTop: 0,
+        docxSurface: false,
+        bleed: false,
+        verSig,
+        docxSig: rp?.docx_sig || null,
+        restoreHeader: null,
+        ready: true,
+      }, 8);
+    }catch(err){
+      if(isStale()) return;
+      S.panelPendingViewKey = null;
+      S.panelActiveViewKey = null;
+      wrap.classList.remove("bleed", "docx-surface");
+      wrap.innerHTML = `<div class="sheet">
+        <h2>验证图表加载失败</h2>
+        <p style="color:var(--rose)">${escHtml(err?.message || "网络或服务响应异常")}</p>
+        <button type="button" class="ghost-btn primary" style="margin-top:8px" onclick="openRightPanel('charts',{force:true})">重试加载</button>
+      </div>`;
+    } finally {
+      if(mySeq === S.panelRenderSeq && S.panelPendingViewKey && S.panelPendingViewKey.startsWith("charts::")){
+        S.panelPendingViewKey = null;
+      }
     }
-    const rp = await loadReportPreview({ force: Boolean(force) });
-    if(isStale()) return;
-    const verSig = rp?.version_sig || rp?.docx_sig || `${rp?.updated_at || ""}`;
-    if(cached && cached.ready && cached.verSig === verSig){
-      mountPanelView(cached);
-      return;
-    }
-    const m = rp?.evaluation?.models?.[0];
-    const kpiHtml = m ? `
-      <div class="kpi-row">
-        <div class="kpi"><span>空间 CV ROC-AUC</span><strong style="color:var(--accent-ink)">${Number(m.roc_auc_mean).toFixed(3)}</strong></div>
-        <div class="kpi"><span>PR-AUC</span><strong>${Number(m.average_precision_mean).toFixed(3)}</strong></div>
-        <div class="kpi"><span>校准 Brier 分数</span><strong>${Number(m.calibrated_brier_mean).toFixed(3)}</strong></div>
-        <div class="kpi"><span>校准误差 ECE</span><strong>${Number(m.calibrated_ece_mean).toFixed(3)}</strong></div>
-      </div>` : "";
-    const figs = rp?.figures || [];
-    const figsHtml = figs.length
-      ? `<div class="fig-grid">${figs.map(f => `<div class="fig-card"><div class="fig-cap">${escHtml(f.label)}</div><img src="${escHtml(f.url)}" alt="${escHtml(f.label)}"></div>`).join("")}</div>`
-      : `<div class="sheet"><p>暂无验证图表，运行区域易发性评价后会自动生成。</p></div>`;
-    const paneEl = document.createElement("div");
-    paneEl.className = "panel-pane-view";
-    paneEl.innerHTML = kpiHtml + figsHtml;
-
-    stashActivePanelView();
-    wrap.classList.remove("bleed", "docx-surface");
-    wrap.replaceChildren(paneEl);
-    wrap.scrollTop = 0;
-    S.panelPendingViewKey = null;
-    S.panelActiveViewKey = viewKey;
-    touchLru(S.panelViewCache, viewKey, {
-      key: viewKey,
-      el: paneEl,
-      scrollTop: 0,
-      docxSurface: false,
-      bleed: false,
-      verSig,
-      docxSig: rp?.docx_sig || null,
-      restoreHeader: null,
-      ready: true,
-    }, 8);
   }
 
   /* ---------- Navigation & Theme ---------- */
@@ -6900,6 +7083,8 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   S.rawSessionsAll = null;
   S.sessionMetaAll = {};
   S.adminSessionsWarmed = false;
+  S.sessionsLoaded = false;
+  S.sessionsError = false;
   S.sessionsFetchSeq = 0;
   S.sessionsLastFetchedAt = 0;
 
@@ -6913,7 +7098,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       const m = allMeta[sid] || {};
       if(m.hidden) return false;
       if(S.projectId){
-        if(m.projectId && m.projectId !== S.projectId) return false;
+        if(m.projectId && !isSameProjectRef(m.projectId, S.projectId)) return false;
       }
       if(scope !== "all"){
         if(m.owner){
@@ -6934,31 +7119,45 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   }
 
   /* ---------- Multi-Session Management & Real DSH Chat ---------- */
-  async function refreshSessions(){
+  async function refreshSessions({ retries = 2 } = {}){
     const reqSeq = ++S.sessionsFetchSeq;
-    try{
-      // For admins, always fetch scope=all once so switching between 「我的」 and 「全部成员」 is 0ms instant in memory
-      const fetchScope = S.userRole === "admin" ? "all" : "mine";
-      const r = await fetch(`${DSH}/sessions?scope=${encodeURIComponent(fetchScope)}`);
-      if(!r.ok || reqSeq !== S.sessionsFetchSeq) return;
-      const d = await r.json();
-      if(reqSeq !== S.sessionsFetchSeq) return;
-      if(d.actor?.name && !S.userName) S.userName = d.actor.name;
-      if(d.actor?.role === "admin") S.userRole = "admin";
-      S.sessionMetaAll = { ...S.sessionMetaAll, ...(d.meta || {}) };
-      S.rawSessionsAll = d.sessions || d.items || (Array.isArray(d) ? d : []);
-      S.sessionsLastFetchedAt = Date.now();
-      if(fetchScope === "all") S.adminSessionsWarmed = true;
-      applySessionScopeView();
-      // Silently pre-warm top recent sessions so switching threads is 0ms instant
-      setTimeout(() => {
-        for(const item of S.sessions.slice(0, 6)){
-          const sid = item.sessionId || item.id;
-          if(sid && !S.sessionCache.has(sid)) fetchSessionHistory(sid).catch(() => {});
+    const fetchScope = S.userRole === "admin" ? "all" : "mine";
+    for(let attempt = 0; attempt <= retries; attempt++){
+      try{
+        const r = await fetch(`${DSH}/sessions?scope=${encodeURIComponent(fetchScope)}`);
+        if(reqSeq !== S.sessionsFetchSeq) return;
+        if(!r.ok) throw new Error(`HTTP ${r.status}`);
+        const d = await r.json();
+        if(reqSeq !== S.sessionsFetchSeq) return;
+        if(d.actor?.name && !S.userName) S.userName = d.actor.name;
+        if(d.actor?.role === "admin") S.userRole = "admin";
+        S.sessionMetaAll = { ...S.sessionMetaAll, ...(d.meta || {}) };
+        S.rawSessionsAll = d.sessions || d.items || (Array.isArray(d) ? d : []);
+        S.sessionsLoaded = true;
+        S.sessionsError = false;
+        S.sessionsLastFetchedAt = Date.now();
+        if(fetchScope === "all") S.adminSessionsWarmed = true;
+        applySessionScopeView();
+        // Silently pre-warm top recent sessions so switching threads is 0ms instant
+        setTimeout(() => {
+          for(const item of S.sessions.slice(0, 6)){
+            const sid = item.sessionId || item.id;
+            if(sid && !S.sessionCache.has(sid)) fetchSessionHistory(sid).catch(() => {});
+          }
+        }, 150);
+        return;
+      }catch{
+        if(reqSeq !== S.sessionsFetchSeq) return;
+        if(attempt < retries){
+          await new Promise(res => setTimeout(res, 300 * (attempt + 1)));
+          continue;
         }
-      }, 150);
-    }catch{}
+        S.sessionsError = true;
+        if(!S.sessionsLoaded) renderThreadList();
+      }
+    }
   }
+  window.refreshSessions = refreshSessions;
   document.querySelectorAll("#histScopeBar [data-scope]").forEach(btn => btn.addEventListener("click", () => {
     const nextScope = btn.dataset.scope;
     if(nextScope === S.sessionScope) return;
@@ -7251,6 +7450,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   async function persistSessionMeta(patch, { touch = false } = {}){
     if(!S.sessionId) return;
     const prev = S.sessionMeta[S.sessionId] || {};
+    const resolvedPid = canonicalProjectId(S.projectId || prev.projectId || "");
     const nextEntry = {
       ...prev,
       ...patch,
@@ -7264,13 +7464,19 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }
     fetch(`${DSH}/session-meta`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId: S.sessionId, projectId: S.projectId, ...patch, ...(touch ? { touch: true } : {}) }),
+      body: JSON.stringify({ sessionId: S.sessionId, ...(resolvedPid ? { projectId: resolvedPid } : {}), ...patch, ...(touch ? { touch: true } : {}) }),
     }).catch(() => {});
   }
 
   function renderThreadList(){
     const el = document.getElementById("threadList");
     if(!S.sessions.length){
+      if(!S.sessionsLoaded){
+        el.innerHTML = S.sessionsError
+          ? `<div class="hist-empty">会话列表加载失败 <button type="button" class="ghost-btn" style="margin-top:6px;height:24px;padding:0 9px;font-size:11.5px" onclick="refreshSessions()">点击重试</button></div>`
+          : `<div class="hist-empty" style="opacity:.7">正在加载历史对话…</div>`;
+        return;
+      }
       el.innerHTML = `<div class="hist-empty">暂无历史对话</div>`;
       return;
     }
@@ -7580,6 +7786,16 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
 
     const inner = document.getElementById("chatInner");
     const cached = S.sessionCache.get(sid);
+    // Open target right-hand panel immediately in parallel with session history fetch (saves 1 RTT & avoids layout jump)
+    if(targetPanel){
+      openRightPanel(targetPanel, {
+        docId: routeDocId || m.lastDocId || null,
+        artifactId: routeArtifactId || m.lastArtifactId || null,
+        version: routeVersion || null,
+        persist: false,
+      });
+    } else if(S.panelTab){ stashActivePanelView(); S.panelTab = null; S.panelFull = false; syncSplitLayout(); syncUrl({ replace: true }); }
+
     if(cached){
       renderSessionEvents(sid, cached);
     } else {
@@ -7600,15 +7816,6 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         inner.innerHTML = `<p style="color:var(--ink-3);text-align:center;padding:30px 0">历史记录暂不可用，你可以继续提问。</p>`;
       }
     }
-
-    if(targetPanel){
-      openRightPanel(targetPanel, {
-        docId: routeDocId || m.lastDocId || null,
-        artifactId: routeArtifactId || m.lastArtifactId || null,
-        version: routeVersion || null,
-        persist: false,
-      });
-    } else if(S.panelTab){ stashActivePanelView(); S.panelTab = null; S.panelFull = false; syncSplitLayout(); syncUrl({ replace: true }); }
   }
 
   /* ---------- Intelligent UI Host Bridge & Markdown (GFM + KaTeX + Streaming UI Blocks) ---------- */
@@ -8486,11 +8693,13 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           buildLayerControls(); updateMapBadges(); updateLegend(); scheduleRender();
           return;
         }
+        const prevPid = S.projectId;
         const ref = (S.projectId || "").trim();
         const matched = S.projectsList.find(p => p.project_id === ref || (p.slug && p.slug.toLowerCase() === ref.toLowerCase()));
         if(matched){
           S.projectId = matched.project_id;
           S.projectSlug = matched.slug || matched.project_id;
+          if(prevPid && prevPid !== S.projectId) migratePanelProjectKeys(prevPid, S.projectId);
         } else {
           const fallbackId = (pd.active_project && ids.includes(pd.active_project)) ? pd.active_project : ids[0];
           const fbObj = S.projectsList.find(p => p.project_id === fallbackId) || S.projectsList[0];
@@ -8842,7 +9051,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     }
     if(S.sessionId){
       const curMeta = (S.sessionMetaAll || {})[S.sessionId];
-      if(curMeta && curMeta.projectId && curMeta.projectId !== S.projectId){
+      if(curMeta && curMeta.projectId && !isSameProjectRef(curMeta.projectId, S.projectId)){
         S.sessionId = null;
         S.hasMessages = false;
       }
@@ -10198,11 +10407,11 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   setBasemap(S.basemap, false);
   syncSendButton();
 
-  // Restore exact target view from URL before first paint (zero blank-home flash on reload)
-  applyRouteFromLocation({ isInitial: true });
-
-  // Phase 0: Instant 0ms SWR shell hydration from sessionStorage (projects + badges)
+  // Phase 0: Instant 0ms SWR shell hydration from sessionStorage BEFORE route restore
+  // so canonical S.projectId, real session titles, and sidebar list are ready before first paint!
   const SWR_KEY = "georisk_boot_swr_v2";
+  const initialRoute = parseRoute(location.href);
+
   function hydrateFromBootstrapPayload(boot, { fromCache = false } = {}){
     if(!boot || typeof boot !== "object") return;
     if(boot.actor){
@@ -10229,24 +10438,39 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       document.getElementById("vlmKeyState").textContent = d.hasVlmKey ? "● 已配置" : "未启用";
       if(d.vlmModel) document.getElementById("inpVlmModel").value = d.vlmModel;
     }
-    if(boot.projects){
+    let projectMatchesBoot = true;
+    if(boot.projectsOk !== false && boot.projects){
       const pd = boot.projects;
+      const prevPid = S.projectId;
       S.projectsList = pd.projects || [];
-      const activeId = boot.activeProjectId || pd.active_project || (S.projectsList[0]?.project_id || "");
-      const curObj = S.projectsList.find(p => p.project_id === activeId) || S.projectsList[0] || null;
+      const urlRef = fromCache ? (initialRoute.project || "").trim() : "";
+      let curObj = null;
+      if(urlRef){
+        curObj = S.projectsList.find(p => p.project_id === urlRef || (p.slug && p.slug.toLowerCase() === urlRef.toLowerCase())) || null;
+      }
+      if(!curObj){
+        const activeId = boot.activeProjectId || pd.active_project || (S.projectsList[0]?.project_id || "");
+        curObj = S.projectsList.find(p => p.project_id === activeId) || S.projectsList[0] || null;
+      }
       if(curObj){
         S.projectId = curObj.project_id;
         S.projectSlug = curObj.slug || curObj.project_id;
         S.projectName = (curObj.name || curObj.project_id).replace(/\s*[（(].*?[）)]/g, "");
         S.myProjectRole = curObj.my_role || null;
+        if(prevPid && prevPid !== S.projectId && isSameProjectRef(prevPid, S.projectId)){
+          migratePanelProjectKeys(prevPid, S.projectId);
+        }
         const dc = document.getElementById("dataCountBadge");
         if(dc) dc.textContent = String((curObj.raster_count || 0) + (curObj.vector_count || 0));
-      } else {
+        if(fromCache && boot.activeProjectId && curObj.project_id !== boot.activeProjectId){
+          projectMatchesBoot = false;
+        }
+      } else if(!fromCache){
         S.projectId = ""; S.projectSlug = ""; S.projectName = "暂无已加入项目"; S.myProjectRole = null; S.projectHasData = false;
       }
       renderProjectSwitcher();
     }
-    if(boot.layers){
+    if(projectMatchesBoot && boot.layers){
       const ld = boot.layers;
       if(ld.my_role) S.myProjectRole = ld.my_role;
       const b = deriveBoundsFromLayers(ld);
@@ -10266,7 +10490,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       }
       syncLayersFromManifest(ld, { resetActive: !fromCache && S._layersProjectId !== S.projectId });
     }
-    if(boot.reportStatus){
+    if(projectMatchesBoot && boot.reportStatus){
       const prevSig = S.reportInfo?.docx_sig || null;
       const nextSig = boot.reportStatus?.docx_sig || null;
       S.reportInfo = boot.reportStatus;
@@ -10276,47 +10500,74 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         invalidatePanelCacheByPrefix(`charts::${S.projectId}`);
       }
     }
-    if(typeof boot.lastEventSeq === "number") S.lastEventSeq = boot.lastEventSeq;
+    if(projectMatchesBoot && typeof boot.lastEventSeq === "number") S.lastEventSeq = boot.lastEventSeq;
     if(Array.isArray(boot.kbLibraries)){ S.kbLibraries = boot.kbLibraries; syncKbUploadOptions(); }
     if(Array.isArray(boot.kbDocs)){
       S.kbDocs = boot.kbDocs;
       document.getElementById("kbCountBadge").textContent = String(S.kbDocs.length);
       if(S.nav === "kb") renderKbTable();
     }
-    if(boot.deliverables){
+    if(projectMatchesBoot && boot.deliverables){
       const dd = boot.deliverables;
       S.artifacts = dd.items || [];
       S.artifactsMeta = dd;
       document.getElementById("delivCountBadge").textContent = String(dd.total_all ?? dd.total ?? 0);
       if(S.nav === "deliverables") renderDelivTable();
     }
-    if(boot.sessions){
-      S.sessionMetaAll = { ...S.sessionMetaAll, ...(boot.sessions.meta || {}) };
-      S.rawSessionsAll = boot.sessions.sessions || boot.sessions.items || [];
-      S.sessionsLastFetchedAt = Date.now();
-      if(boot.sessions.scope === "all") S.adminSessionsWarmed = true;
-      applySessionScopeView();
-      if(S.nav === "chat" && S.sessionId && S.sessionMeta[S.sessionId]?.title){
-        setChatTitleDisplay(S.sessionMeta[S.sessionId].title);
+    if(boot.sessionsOk !== false && boot.sessions){
+      const sItems = boot.sessions.sessions || boot.sessions.items || [];
+      // Avoid letting an empty stale SWR snapshot mask live loading state
+      if(!fromCache || sItems.length > 0){
+        S.sessionMetaAll = { ...S.sessionMetaAll, ...(boot.sessions.meta || {}) };
+        S.rawSessionsAll = sItems;
+        S.sessionsLoaded = true;
+        S.sessionsError = false;
+        S.sessionsLastFetchedAt = Date.now();
+        if(boot.sessions.scope === "all") S.adminSessionsWarmed = true;
+        applySessionScopeView();
+        if(S.nav === "chat" && S.sessionId && S.sessionMeta[S.sessionId]?.title){
+          setChatTitleDisplay(S.sessionMeta[S.sessionId].title);
+        }
       }
+    } else if(!fromCache){
+      // Session list omitted or failed in bootstrap: keep SWR list if any & retry immediately
+      refreshSessions();
     }
     if(boot.usageSummary){
       const m = Number(boot.usageSummary.monthCostCny || 0);
       document.getElementById("costMonthBadge").textContent = m < 0.01 && m > 0 ? `¥${m.toFixed(3)}` : `¥${m.toFixed(2)}`;
+    } else if(!fromCache){
+      refreshCostBadge();
     }
     if(!fromCache){
       syncUrl({ replace: true });
       buildLayerControls(); updateMapBadges(); updateLegend(); scheduleRender();
+      // Recover right-hand panel if it waited on project resolution or failed before project resolved
+      if(S.projectId && (S.panelTab === "report" || S.panelTab === "charts" || S.panelTab === "artifact") && !S.panelActiveViewKey && !S.panelPendingViewKey){
+        openRightPanel(S.panelTab, {
+          artifactId: S.activeArtifactId,
+          version: S.activeArtifactVersion,
+          persist: false,
+          force: true,
+        });
+      }
     }
     if(S.nav === "chat" && !S.hasMessages && !S.sessionId) renderEmptyHome();
   }
 
+  let _cachedBootPrev = null;
   try{
-    const cachedBoot = JSON.parse(sessionStorage.getItem(SWR_KEY) || "null");
-    if(cachedBoot && Date.now() - (cachedBoot._ts || 0) < 300000){
-      hydrateFromBootstrapPayload(cachedBoot, { fromCache: true });
+    _cachedBootPrev = JSON.parse(sessionStorage.getItem(SWR_KEY) || "null");
+    if(_cachedBootPrev && Date.now() - (_cachedBootPrev._ts || 0) < 300000){
+      hydrateFromBootstrapPayload(_cachedBootPrev, { fromCache: true });
     }
   }catch{}
+
+  // Render initial loading indicator for sessions if SWR didn't already populate them
+  if(!S.sessionsLoaded) renderThreadList();
+
+  // Restore exact target view from URL right after 0ms SWR hydration
+  applyRouteFromLocation({ isInitial: true });
 
   // Phase 1: Single-RTT Aggregated Bootstrap (replaces 9 parallel requests & 2 sequential waterfalls!)
   (async () => {
@@ -10327,10 +10578,16 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       if(!r.ok) throw new Error(`HTTP ${r.status}`);
       const boot = await r.json();
       hydrateFromBootstrapPayload(boot, { fromCache: false });
-      try{ sessionStorage.setItem(SWR_KEY, JSON.stringify({ ...boot, _ts: Date.now() })); }catch{}
+      try{
+        const toStore = { ...boot, _ts: Date.now() };
+        if(boot.sessionsOk === false && _cachedBootPrev?.sessions) toStore.sessions = _cachedBootPrev.sessions;
+        if(boot.projectsOk === false && _cachedBootPrev?.projects) toStore.projects = _cachedBootPrev.projects;
+        sessionStorage.setItem(SWR_KEY, JSON.stringify(toStore));
+      }catch{}
+      if(boot.projectsOk === false) refreshSpatial({ loadHeavyAssets: false });
       if(S.nav === "data") loadProjectInventory();
       if(S.nav === "settings") loadProjectSettingsView();
-      // If admin, quietly warm full team sessions in background
+      // If admin and bootstrap didn't already include all sessions, warm in background
       if(S.userRole === "admin" && !S.adminSessionsWarmed){
         setTimeout(() => refreshSessions(), 250);
       } else {
@@ -10356,6 +10613,9 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       refreshCostBadge();
       refreshSpatial({ loadHeavyAssets: false }).then(() => {
         if(S.nav === "chat" && !S.hasMessages && !S.sessionId) renderEmptyHome();
+        if(S.projectId && (S.panelTab === "report" || S.panelTab === "charts" || S.panelTab === "artifact") && !S.panelActiveViewKey && !S.panelPendingViewKey){
+          openRightPanel(S.panelTab, { artifactId: S.activeArtifactId, version: S.activeArtifactVersion, persist: false, force: true });
+        }
         const loadDeferred = () => ensureSpatialAssetsLoaded();
         if(window.requestIdleCallback) window.requestIdleCallback(loadDeferred, { timeout: 1200 });
         else setTimeout(loadDeferred, 500);

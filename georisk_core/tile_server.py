@@ -127,6 +127,36 @@ def _actor_identity(request: Request) -> tuple[str, str]:
     return (uname or "system", srole)
 
 
+class _SmartGZipMiddleware:
+    """Apply GZip compression only to compressible API responses; skip already-compressed binary files."""
+
+    _BINARY_PATH_TOKENS = (
+        "/report-download",
+        "/overlay/",
+        "/figures/",
+        "/chips/",
+        "/chat-attachments/",
+        "/api/kb/file/",
+        "/api/kb/raw/",
+    )
+
+    def __init__(self, app: Any, minimum_size: int = 500) -> None:
+        self.app = app
+        self.gzip_app = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope.get("type") == "http":
+            path = str(scope.get("path") or "")
+            if (
+                any(tok in path for tok in self._BINARY_PATH_TOKENS)
+                or path.endswith("/raw")
+                or path.endswith("/download")
+            ):
+                await self.app(scope, receive, send)
+                return
+        await self.gzip_app(scope, receive, send)
+
+
 def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     cfg = settings or GeoRiskSettings.from_env()
     cfg.ensure_dirs()
@@ -138,7 +168,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     deliverables = DeliverablesService(store)
 
     app = FastAPI(title="GeoRisk-Agent Spatial & KB API", version="1.0.0")
-    app.add_middleware(GZipMiddleware, minimum_size=500)
+    app.add_middleware(_SmartGZipMiddleware, minimum_size=500)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -1017,7 +1047,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         now = time.monotonic()
         docs: list[dict[str, Any]] = []
         for lib in libs:
-            if now - _kb_last_sync.get(lib, 0.0) > 10.0:
+            if now - _kb_last_sync.get(lib, 0.0) > 60.0:
                 try:
                     kb.sync(lib)
                     _kb_last_sync[lib] = now

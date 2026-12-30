@@ -143,7 +143,10 @@ def test_report_preview_version_sig_and_cache_headers(tmp_path: Path) -> None:
     assert "no-cache" in dl_nocache.headers.get("cache-control", "")
 
     ver_qs = pv_body["raw_url"].split("?", 1)[1]
-    dl_cached = client.get(f"/api/projects/proj_rep/report-download?{ver_qs}")
+    dl_cached = client.get(f"/api/projects/proj_rep/report-download?{ver_qs}", headers={"Accept-Encoding": "gzip"})
     assert dl_cached.status_code == 200
     assert "max-age=3600" in dl_cached.headers.get("cache-control", "")
+    # Already-compressed .docx binary should bypass GZipMiddleware and preserve exact Content-Length
+    assert dl_cached.headers.get("content-encoding") is None
+    assert int(dl_cached.headers.get("content-length", "0")) == docx_path.stat().st_size
 
