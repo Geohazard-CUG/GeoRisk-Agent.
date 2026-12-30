@@ -152,6 +152,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
     _report_preview_cache: dict[str, tuple[str, dict[str, Any]]] = {}
     _insar_grid_cache: dict[str, tuple[str, dict[str, Any]]] = {}
     _geojson_cache: dict[str, tuple[tuple[int, int], bytes]] = {}
+    _township_shapes_cache: dict[str, tuple[tuple[int, int], list[tuple[str, Any]]]] = {}
     _kb_last_sync: dict[str, float] = {}
 
     def _etag_json(
@@ -796,9 +797,40 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
                         })
                 except Exception:
                     continue
+        township_name: str | None = None
+        tw_path = pdir / "vectors" / "townships.geojson"
+        if tw_path.is_file():
+            try:
+                from shapely.geometry import Point, shape as _shape
+
+                tw_st = tw_path.stat()
+                tw_stamp = (tw_st.st_mtime_ns, tw_st.st_size)
+                tw_key = str(tw_path)
+                tw_hit = _township_shapes_cache.get(tw_key)
+                if tw_hit and tw_hit[0] == tw_stamp:
+                    tw_items = tw_hit[1]
+                else:
+                    tw_fc = json.loads(tw_path.read_text(encoding="utf-8"))
+                    tw_items = []
+                    for feat in tw_fc.get("features") or []:
+                        g = feat.get("geometry")
+                        if not g:
+                            continue
+                        nm = str((feat.get("properties") or {}).get("name") or "").strip()
+                        if nm:
+                            tw_items.append((nm, _shape(g)))
+                    _township_shapes_cache[tw_key] = (tw_stamp, tw_items)
+                pt = Point(lon, lat)
+                for nm, geom in tw_items:
+                    if geom.contains(pt) or geom.touches(pt):
+                        township_name = nm
+                        break
+            except Exception:
+                township_name = None
         return {
             "lon": round(lon, 6),
             "lat": round(lat, 6),
+            "township": township_name,
             "samples": samples,
         }
 

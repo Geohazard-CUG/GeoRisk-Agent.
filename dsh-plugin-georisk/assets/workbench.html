@@ -3407,6 +3407,10 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
           f._c0 = n > 0 ? [sx / n, sy / n] : null;
         }
       }
+      const fp = f && f.properties;
+      if(fp && Number.isFinite(Number(fp.label_lon)) && Number.isFinite(Number(fp.label_lat))){
+        f._lbl0 = ll2world0(Number(fp.label_lat), Number(fp.label_lon));
+      }
     }
     fc._preprojected = true;
     return fc;
@@ -3691,25 +3695,38 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
     const townL = S.vectorLayers.find(v => v.id === "townships");
     if(townL && townL.active && townL.data){
       if(!townL.data._preprojected) preprojectGeoJson(townL.data);
-      ctx.save(); ctx.font = '600 11px "PingFang SC",sans-serif';
+      ctx.save();
+      ctx.lineJoin = "round";
+      const labelQueue = [];
       for(const f of townL.data.features || []){
-        const arr = f._r0;
-        if(!arr) continue;
-        ctx.beginPath(); traceRingFast(ctx, arr, sc, cx, cy, hw, hh); ctx.closePath();
-        ctx.fillStyle = isLightMap ? "rgba(15,23,42,0.03)" : "rgba(255,255,255,0.03)";
-        ctx.strokeStyle = isLightMap ? "rgba(51,65,85,0.42)" : "rgba(203,213,225,0.34)";
-        ctx.lineWidth = 1; ctx.fill(); ctx.stroke();
-        let minX = Infinity, minY = Infinity;
-        for(let i = 0; i < arr.length; i += 2){
-          const px = arr[i] * sc - cx + hw, py = arr[i + 1] * sc - cy + hh;
-          if(px < minX) minX = px; if(py < minY) minY = py;
+        const rings = f._r0 ? [f._r0] : (f._mp0 || []);
+        if(!rings.length) continue;
+        for(const arr of rings){
+          ctx.beginPath(); traceRingFast(ctx, arr, sc, cx, cy, hw, hh); ctx.closePath();
+          ctx.fillStyle = isLightMap ? "rgba(15,23,42,0.025)" : "rgba(255,255,255,0.03)";
+          ctx.fill();
+          ctx.strokeStyle = isLightMap ? "rgba(255,255,255,0.72)" : "rgba(6,10,17,0.68)";
+          ctx.lineWidth = 2.6; ctx.stroke();
+          ctx.strokeStyle = isLightMap ? "rgba(30,41,59,0.74)" : "rgba(226,232,240,0.78)";
+          ctx.lineWidth = 1.25; ctx.setLineDash([5, 3]); ctx.stroke(); ctx.setLineDash([]);
         }
         const nm = (f.properties && f.properties.name || "").replace(/（.*?）/g, "");
-        if(nm){
-          ctx.lineWidth = 3; ctx.strokeStyle = isLightMap ? "rgba(255,255,255,0.85)" : "rgba(6,10,17,0.75)";
-          ctx.strokeText(nm, minX + 10, minY + 18);
-          ctx.fillStyle = isLightMap ? "#334155" : "#E2E8F0"; ctx.fillText(nm, minX + 10, minY + 18);
+        const pt = f._lbl0 || f._c0;
+        if(nm && pt){
+          const lx = pt[0] * sc - cx + hw, ly = pt[1] * sc - cy + hh;
+          if(lx >= -40 && ly >= -20 && lx <= w + 40 && ly <= h + 20){
+            labelQueue.push([nm, lx, ly]);
+          }
         }
+      }
+      ctx.font = '650 11.5px "PingFang SC",sans-serif';
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      for(const [nm, lx, ly] of labelQueue){
+        ctx.lineWidth = 3.6;
+        ctx.strokeStyle = isLightMap ? "rgba(255,255,255,0.92)" : "rgba(6,10,17,0.86)";
+        ctx.strokeText(nm, lx, ly);
+        ctx.fillStyle = isLightMap ? "#0F172A" : "#F8FAFC";
+        ctx.fillText(nm, lx, ly);
       }
       ctx.restore();
     }
@@ -4140,7 +4157,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       rawVectors = list;
     }
 
-    const DEFAULT_ON_VECS = new Set(["faults", "landslides", "output:insar_candidates"]);
+    const DEFAULT_ON_VECS = new Set(["faults", "landslides", "output:insar_candidates", "townships"]);
     const nextVectors = rawVectors.map((item) => {
       const id = item.layer_id;
       const old = prevVectors.get(id);
@@ -4727,9 +4744,10 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
   document.getElementById("btnCloseProbe")?.addEventListener("click", closeProbeCard);
   document.getElementById("btnAskProbe")?.addEventListener("click", () => {
     if(!S.probePin) return;
-    const { lon, lat, samples } = S.probePin;
+    const { lon, lat, samples, township } = S.probePin;
     const summary = (samples || []).slice(0, 4).map(s => `${s.label}=${s.display}`).join("、");
-    const promptTxt = `请重点分析坐标 (${lon.toFixed(5)}°E, ${lat.toFixed(5)}°N) 周边 500m 的地质灾害风险特征（当前像素探查：${summary || "待进一步空间统计"}），给出成因判断与防治建议。`;
+    const locPrefix = township ? `${township} ` : "";
+    const promptTxt = `请重点分析 ${locPrefix}(${lon.toFixed(5)}°E, ${lat.toFixed(5)}°N) 周边 500m 的地质灾害风险特征（当前像素探查：${summary || "待进一步空间统计"}），给出成因判断与防治建议。`;
     switchNav("chat");
     openRightPanel("map");
     sendPrompt(promptTxt);
@@ -4744,7 +4762,7 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
         return;
       }
     }
-    S.probePin = { lat, lon, samples: [] };
+    S.probePin = { lat, lon, samples: [], township: null };
     scheduleRender({ overlay: true });
     document.getElementById("probeCoordTxt").textContent = `${lon.toFixed(5)}°E, ${lat.toFixed(5)}°N`;
     document.getElementById("probeGrid").innerHTML = `<div class="map-probe-cell" style="grid-column:1/-1"><span>正在读取多图层栅格像元…</span></div>`;
@@ -4754,13 +4772,17 @@ html[data-theme="dark"] .iui-dash-panel{background:rgba(16,19,27,.55)}
       if(!r.ok){ closeProbeCard(); return; }
       const d = await r.json();
       const samples = d.samples || [];
+      const township = d.township || null;
+      if(township){
+        document.getElementById("probeCoordTxt").textContent = `${township} · ${lon.toFixed(4)}°E, ${lat.toFixed(4)}°N`;
+      }
       if(!samples.length){
         document.getElementById("probeGrid").innerHTML = `<div class="map-probe-cell" style="grid-column:1/-1"><span>该点位暂无有效栅格数据</span></div>`;
         return;
       }
       const activeIds = new Set(S.rasterLayers.filter(rl => rl.active).map(rl => rl.id));
       const sortedSamples = [...samples].sort((a, b) => (activeIds.has(b.id) ? 1 : 0) - (activeIds.has(a.id) ? 1 : 0));
-      S.probePin = { lat, lon, samples: sortedSamples };
+      S.probePin = { lat, lon, samples: sortedSamples, township };
       document.getElementById("probeGrid").innerHTML = sortedSamples.slice(0, 8).map(s =>
         `<div class="map-probe-cell"><span>${escHtml(s.label)}</span><strong>${escHtml(s.display)}</strong></div>`
       ).join("");
