@@ -35,6 +35,375 @@ CLASS_LABEL_MAPS = {
     "risk_class": {1: "极低风险", 2: "低风险", 3: "中风险", 4: "高风险", 5: "极高风险"},
 }
 
+RASTER_DISPLAY_META: dict[str, dict[str, Any]] = {
+    "susceptibility_class": {
+        "label": "五级滑坡易发性区划 (RF)",
+        "short_label": "易发性(RF)",
+        "group": "model_output",
+        "color": "#F97316",
+        "default_opacity": 0.72,
+        "priority": 10,
+        "mode": "susceptibility",
+        "unit": "class",
+    },
+    "susceptibility_class_logistic_regression": {
+        "label": "五级滑坡易发性区划 (LR)",
+        "short_label": "易发性(LR)",
+        "group": "model_output",
+        "color": "#FB923C",
+        "default_opacity": 0.72,
+        "priority": 12,
+        "mode": "susceptibility",
+        "unit": "class",
+    },
+    "susceptibility_class_mlp": {
+        "label": "五级滑坡易发性区划 (MLP)",
+        "short_label": "易发性(MLP)",
+        "group": "model_output",
+        "color": "#F59E0B",
+        "default_opacity": 0.72,
+        "priority": 14,
+        "mode": "susceptibility",
+        "unit": "class",
+    },
+    "susceptibility_probability": {
+        "label": "滑坡易发性概率分布",
+        "short_label": "易发概率",
+        "group": "model_output",
+        "color": "#EA580C",
+        "default_opacity": 0.72,
+        "priority": 16,
+        "mode": "probability",
+        "unit": "prob",
+    },
+    "risk_class": {
+        "label": "五级综合风险区划 (H×V)",
+        "short_label": "综合风险",
+        "group": "model_output",
+        "color": "#BE123C",
+        "default_opacity": 0.74,
+        "priority": 18,
+        "mode": "risk",
+        "unit": "risk",
+    },
+    "risk_index": {
+        "label": "综合风险指数 (H×V)",
+        "short_label": "风险指数",
+        "group": "model_output",
+        "color": "#E11D48",
+        "default_opacity": 0.72,
+        "priority": 19,
+        "mode": "probability",
+        "unit": "",
+    },
+    "hazard_index": {
+        "label": "危险性指数 (Hazard)",
+        "short_label": "危险性",
+        "group": "model_output",
+        "color": "#E11D48",
+        "default_opacity": 0.70,
+        "priority": 20,
+        "mode": "probability",
+        "unit": "",
+    },
+    "vulnerability_index": {
+        "label": "易损性指数 (Vulnerability)",
+        "short_label": "易损性",
+        "group": "model_output",
+        "color": "#A855F7",
+        "default_opacity": 0.70,
+        "priority": 22,
+        "mode": "probability",
+        "unit": "",
+    },
+    "insar_los_vel": {
+        "label": "InSAR 年均形变速率",
+        "short_label": "InSAR形变",
+        "group": "insar",
+        "color": "#F43F5E",
+        "default_opacity": 0.78,
+        "priority": 25,
+        "mode": "insar",
+        "unit": "mm/yr",
+    },
+    "insar_coherence": {
+        "label": "InSAR 相干系数",
+        "short_label": "相干系数",
+        "group": "insar",
+        "color": "#06B6D4",
+        "default_opacity": 0.65,
+        "priority": 28,
+        "mode": "coherence",
+        "unit": "",
+    },
+    "optical_rgb": {
+        "label": "高分光学影像 RGB",
+        "short_label": "光学影像",
+        "group": "insar",
+        "color": "#0284C7",
+        "default_opacity": 0.90,
+        "priority": 30,
+        "mode": "rgb",
+        "unit": "",
+    },
+    "landslide_locations": {
+        "label": "历史滑坡样本分布",
+        "short_label": "滑坡样本",
+        "group": "label",
+        "color": "#E11D48",
+        "default_opacity": 0.90,
+        "priority": 35,
+        "mode": "landslide_mask",
+        "unit": "mask",
+    },
+    "elevation": {
+        "label": "数字高程 DEM",
+        "short_label": "高程",
+        "group": "factor",
+        "color": "#38BDF8",
+        "default_opacity": 0.66,
+        "priority": 40,
+        "mode": "elevation",
+        "unit": "m",
+    },
+    "slope": {
+        "label": "坡度地形因子",
+        "short_label": "坡度",
+        "group": "factor",
+        "color": "#14B8A6",
+        "default_opacity": 0.68,
+        "priority": 42,
+        "mode": "slope",
+        "unit": "°",
+    },
+    "aspect": {
+        "label": "坡向因子",
+        "short_label": "坡向",
+        "group": "factor",
+        "color": "#6366F1",
+        "default_opacity": 0.65,
+        "priority": 44,
+        "mode": "diverging",
+        "unit": "aspect",
+    },
+    "lithology": {
+        "label": "工程地质岩组",
+        "short_label": "地层岩性",
+        "group": "factor",
+        "color": "#D97706",
+        "default_opacity": 0.68,
+        "priority": 46,
+        "mode": "categorical",
+        "unit": "lithology",
+    },
+    "land_use": {
+        "label": "土地利用类型",
+        "short_label": "土地利用",
+        "group": "factor",
+        "color": "#22C55E",
+        "default_opacity": 0.68,
+        "priority": 48,
+        "mode": "categorical",
+        "unit": "land_use",
+    },
+    "dist_to_fault": {
+        "label": "距断裂带距离",
+        "short_label": "距断层",
+        "group": "factor",
+        "color": "#FB7185",
+        "default_opacity": 0.66,
+        "priority": 50,
+        "mode": "distance",
+        "unit": "m",
+    },
+    "dist_to_river": {
+        "label": "距水系距离",
+        "short_label": "距水系",
+        "group": "factor",
+        "color": "#0EA5E9",
+        "default_opacity": 0.66,
+        "priority": 52,
+        "mode": "hydrology",
+        "unit": "m",
+    },
+    "dist_to_road": {
+        "label": "距道路距离",
+        "short_label": "距道路",
+        "group": "factor",
+        "color": "#F59E0B",
+        "default_opacity": 0.66,
+        "priority": 54,
+        "mode": "distance",
+        "unit": "m",
+    },
+    "ndvi": {
+        "label": "植被指数 NDVI",
+        "short_label": "NDVI",
+        "group": "factor",
+        "color": "#10B981",
+        "default_opacity": 0.68,
+        "priority": 56,
+        "mode": "ndvi",
+        "unit": "",
+    },
+    "twi": {
+        "label": "地形湿度指数 TWI",
+        "short_label": "TWI",
+        "group": "factor",
+        "color": "#0284C7",
+        "default_opacity": 0.66,
+        "priority": 58,
+        "mode": "hydrology",
+        "unit": "",
+    },
+    "plan_curvature": {
+        "label": "平面曲率",
+        "short_label": "平面曲率",
+        "group": "factor",
+        "color": "#8B5CF6",
+        "default_opacity": 0.65,
+        "priority": 60,
+        "mode": "diverging",
+        "unit": "",
+    },
+    "profile_curvature": {
+        "label": "剖面曲率",
+        "short_label": "剖面曲率",
+        "group": "factor",
+        "color": "#A855F7",
+        "default_opacity": 0.65,
+        "priority": 62,
+        "mode": "diverging",
+        "unit": "",
+    },
+    "rainfall": {
+        "label": "年均降雨量",
+        "short_label": "降雨量",
+        "group": "factor",
+        "color": "#2563EB",
+        "default_opacity": 0.68,
+        "priority": 64,
+        "mode": "hydrology",
+        "unit": "mm",
+    },
+    "vulnerability": {
+        "label": "承灾体易损性",
+        "short_label": "易损性",
+        "group": "factor",
+        "color": "#EC4899",
+        "default_opacity": 0.68,
+        "priority": 66,
+        "mode": "probability",
+        "unit": "",
+    },
+}
+
+VECTOR_DISPLAY_META: dict[str, dict[str, Any]] = {
+    "faults": {"label": "活动断裂带", "color": "#FB7185", "group": "vector", "priority": 10},
+    "landslides": {"label": "历史滑坡隐患点", "color": "#F59E0B", "group": "vector", "priority": 12},
+    "output:insar_candidates": {"label": "InSAR 识别靶区", "color": "#F43F5E", "group": "analysis_output", "priority": 14},
+    "townships": {"label": "乡镇行政区界", "color": "#94A3B8", "group": "vector", "priority": 16},
+    "buildings": {"label": "居民点 / 建筑承灾体", "color": "#A855F7", "group": "vector", "priority": 18},
+    "roads": {"label": "交通干线 / 道路", "color": "#0EA5E9", "group": "vector", "priority": 20},
+    "output:last_stats_roi": {"label": "联合统计高亮区", "color": "#38BDF8", "group": "analysis_output", "priority": 30},
+}
+
+_CUSTOM_VECTOR_COLORS = ["#0D9488", "#0284C7", "#8B5CF6", "#D97706", "#EC4899", "#10B981"]
+
+
+def describe_raster_layer(layer_id: str, *, default_group: str = "factor") -> dict[str, Any]:
+    meta = RASTER_DISPLAY_META.get(layer_id)
+    if meta:
+        return dict(meta)
+    low = layer_id.lower()
+    if low.startswith("susceptibility_class_"):
+        suffix = layer_id[len("susceptibility_class_"):].replace("_", " ").upper()
+        return {
+            "label": f"五级滑坡易发性区划 ({suffix})",
+            "short_label": f"易发性({suffix[:8]})",
+            "group": "model_output",
+            "color": "#F97316",
+            "default_opacity": 0.72,
+            "priority": 15,
+            "mode": "susceptibility",
+            "unit": "class",
+        }
+    if "susceptibility" in low and "prob" in low:
+        return {
+            "label": f"滑坡易发概率 ({layer_id})",
+            "short_label": "易发概率",
+            "group": "model_output",
+            "color": "#EA580C",
+            "default_opacity": 0.72,
+            "priority": 17,
+            "mode": "probability",
+            "unit": "prob",
+        }
+    if "risk" in low:
+        is_cls = "class" in low or "grade" in low or "level" in low
+        return {
+            "label": f"风险区划 ({layer_id})" if is_cls else f"风险指数 ({layer_id})",
+            "short_label": "风险区划" if is_cls else "风险指数",
+            "group": "model_output",
+            "color": "#BE123C",
+            "default_opacity": 0.74,
+            "priority": 19,
+            "mode": "risk" if is_cls else "probability",
+            "unit": "risk" if is_cls else "",
+        }
+    return {
+        "label": layer_id.replace("_", " "),
+        "short_label": layer_id[:10],
+        "group": default_group,
+        "color": "#0D9488",
+        "default_opacity": 0.68,
+        "priority": 80,
+        "mode": "terrain",
+        "unit": "",
+    }
+
+
+def describe_vector_layer(layer_id: str, idx: int = 0) -> dict[str, Any]:
+    meta = VECTOR_DISPLAY_META.get(layer_id)
+    if meta:
+        return dict(meta)
+    is_out = layer_id.startswith("output:")
+    clean = layer_id.split(":", 1)[1] if is_out else layer_id
+    return {
+        "label": clean.replace("_", " "),
+        "color": _CUSTOM_VECTOR_COLORS[idx % len(_CUSTOM_VECTOR_COLORS)],
+        "group": "analysis_output" if is_out else "vector",
+        "priority": 40 if is_out else 25,
+    }
+
+
+def _geojson_bounds(obj: dict[str, Any]) -> list[float] | None:
+    xs: list[float] = []
+    ys: list[float] = []
+
+    def walk(c: Any) -> None:
+        if not isinstance(c, list) or not c:
+            return
+        if isinstance(c[0], (int, float)) and len(c) >= 2:
+            xs.append(float(c[0]))
+            ys.append(float(c[1]))
+        else:
+            for item in c:
+                walk(item)
+
+    if obj.get("type") == "FeatureCollection":
+        for f in obj.get("features") or []:
+            g = (f or {}).get("geometry") or {}
+            walk(g.get("coordinates"))
+    elif obj.get("type") == "Feature":
+        g = obj.get("geometry") or {}
+        walk(g.get("coordinates"))
+    elif obj.get("coordinates"):
+        walk(obj.get("coordinates"))
+    if not xs or not ys:
+        return None
+    return [round(min(xs), 6), round(min(ys), 6), round(max(xs), 6), round(max(ys), 6)]
+
 
 def _approx_length_km(geom_wgs84) -> float:
     minx, miny, maxx, maxy = geom_wgs84.bounds
@@ -116,71 +485,134 @@ class SpatialStatsEngine:
         if not pdir.exists():
             raise FileNotFoundError(f"项目不存在：{pdir.name}")
 
-        rasters = []
-        rdir = pdir / "rasters"
-        if rdir.is_dir():
-            for tif in sorted(rdir.glob("*.tif")):
-                with rasterio.open(tif) as src:
-                    b = src.bounds
-                    wgs = (
-                        transform_bounds(src.crs, "EPSG:4326", b.left, b.bottom, b.right, b.top)
-                        if src.crs
-                        else (b.left, b.bottom, b.right, b.top)
-                    )
-                    rasters.append(
-                        {
-                            "layer_id": tif.stem,
-                            "type": "raster",
-                            "filename": tif.name,
-                            "crs": str(src.crs),
-                            "width": src.width,
-                            "height": src.height,
-                            "bands": src.count,
-                            "dtype": str(src.dtypes[0]),
-                            "bounds_wgs84": [round(float(x), 6) for x in wgs],
-                        }
-                    )
+        def _inspect_tif(tif: Path, *, source_kind: str, default_group: str) -> dict[str, Any]:
+            with rasterio.open(tif) as src:
+                b = src.bounds
+                crs_obj = src.crs
+                wgs = (
+                    transform_bounds(crs_obj, "EPSG:4326", b.left, b.bottom, b.right, b.top)
+                    if crs_obj
+                    else (b.left, b.bottom, b.right, b.top)
+                )
+                epsg = crs_obj.to_epsg() if crs_obj else None
+                crs_str = f"EPSG:{epsg}" if epsg else (crs_obj.wkt if crs_obj else "")
+                dmeta = describe_raster_layer(tif.stem, default_group=default_group)
+                return {
+                    "layer_id": tif.stem,
+                    "type": "raster",
+                    "source_kind": source_kind,
+                    "filename": tif.name,
+                    "label": dmeta["label"],
+                    "short_label": dmeta["short_label"],
+                    "group": dmeta["group"],
+                    "color": dmeta["color"],
+                    "default_opacity": dmeta["default_opacity"],
+                    "priority": dmeta["priority"],
+                    "mode": dmeta["mode"],
+                    "crs": crs_str,
+                    "width": src.width,
+                    "height": src.height,
+                    "bands": src.count,
+                    "dtype": str(src.dtypes[0]),
+                    "bounds_wgs84": [round(float(x), 6) for x in wgs],
+                }
 
-        vectors = []
+        rasters: list[dict[str, Any]] = []
+        raster_catalog_by_id: dict[str, dict[str, Any]] = {}
+        with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
+            rdir = pdir / "rasters"
+            if rdir.is_dir():
+                for tif in sorted(rdir.glob("*.tif")):
+                    try:
+                        rec = _inspect_tif(tif, source_kind="input_raster", default_group="factor")
+                        rasters.append(rec)
+                        raster_catalog_by_id[tif.stem] = rec
+                    except Exception:
+                        continue
+
+            # Discover generated model prediction & risk rasters so all real outputs appear in layer panel
+            model_dirs = [
+                (pdir / "outputs" / "susceptibility_run" / "prediction", "prediction_raster"),
+                (pdir / "outputs" / "risk_run", "risk_raster"),
+            ]
+            for mdir, skind in model_dirs:
+                if not mdir.is_dir():
+                    continue
+                for tif in sorted(mdir.glob("*.tif")):
+                    try:
+                        rec = _inspect_tif(tif, source_kind=skind, default_group="model_output")
+                        raster_catalog_by_id[tif.stem] = rec
+                    except Exception:
+                        continue
+
+        vectors: list[dict[str, Any]] = []
+        vector_catalog: list[dict[str, Any]] = []
         vdir = pdir / "vectors"
+        v_idx = 0
         if vdir.is_dir():
             for gj in sorted(vdir.glob("*.geojson")):
-                data = json.loads(gj.read_text(encoding="utf-8"))
+                try:
+                    data = json.loads(gj.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
                 feats = data.get("features") or []
                 sample_props = list((feats[0].get("properties") or {}).keys()) if feats else []
                 geom_types = sorted({f.get("geometry", {}).get("type", "") for f in feats if f.get("geometry")})
-                vectors.append(
-                    {
-                        "layer_id": gj.stem,
-                        "type": "vector",
-                        "filename": gj.name,
-                        "feature_count": len(feats),
-                        "geometry_types": geom_types,
-                        "fields": sample_props,
-                    }
-                )
+                vmeta = describe_vector_layer(gj.stem, v_idx)
+                v_idx += 1
+                rec = {
+                    "layer_id": gj.stem,
+                    "type": "vector",
+                    "filename": gj.name,
+                    "label": vmeta["label"],
+                    "color": vmeta["color"],
+                    "group": vmeta["group"],
+                    "priority": vmeta["priority"],
+                    "feature_count": len(feats),
+                    "geometry_types": geom_types,
+                    "fields": sample_props,
+                    "bounds_wgs84": _geojson_bounds(data),
+                }
+                vectors.append(rec)
+                vector_catalog.append(rec)
 
         # Also check generated overlays / outputs
-        outputs = []
+        outputs: list[dict[str, Any]] = []
         odir = pdir / "outputs"
         if odir.is_dir():
             for gj in sorted(odir.glob("*.geojson")):
                 if gj.name == "current_roi.geojson":
                     continue
-                data = json.loads(gj.read_text(encoding="utf-8"))
+                try:
+                    data = json.loads(gj.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
                 feats = data.get("features") or []
-                outputs.append(
-                    {
-                        "layer_id": f"output:{gj.stem}",
-                        "type": "vector_output",
-                        "filename": gj.name,
-                        "feature_count": len(feats),
-                    }
-                )
+                lid = f"output:{gj.stem}"
+                vmeta = describe_vector_layer(lid, v_idx)
+                v_idx += 1
+                geom_types = sorted({f.get("geometry", {}).get("type", "") for f in feats if f.get("geometry")})
+                rec = {
+                    "layer_id": lid,
+                    "type": "vector_output",
+                    "filename": gj.name,
+                    "label": vmeta["label"],
+                    "color": vmeta["color"],
+                    "group": vmeta["group"],
+                    "priority": vmeta["priority"],
+                    "feature_count": len(feats),
+                    "geometry_types": geom_types,
+                    "bounds_wgs84": _geojson_bounds(data),
+                }
+                outputs.append(rec)
+                vector_catalog.append(rec)
             ovdir = odir / "overlays"
             if ovdir.is_dir():
                 for meta_p in sorted(ovdir.glob("*.json")):
-                    meta = json.loads(meta_p.read_text(encoding="utf-8"))
+                    try:
+                        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+                    except Exception:
+                        continue
                     outputs.append(
                         {
                             "layer_id": f"overlay:{meta_p.stem}",
@@ -188,12 +620,51 @@ class SpatialStatsEngine:
                             **meta,
                         }
                     )
+                    if meta_p.stem not in raster_catalog_by_id:
+                        dmeta = describe_raster_layer(meta_p.stem, default_group="model_output")
+                        raster_catalog_by_id[meta_p.stem] = {
+                            "layer_id": meta_p.stem,
+                            "type": "raster",
+                            "source_kind": "overlay_cache",
+                            "filename": f"{meta_p.stem}.png",
+                            "label": dmeta["label"],
+                            "short_label": dmeta["short_label"],
+                            "group": dmeta["group"],
+                            "color": dmeta["color"],
+                            "default_opacity": dmeta["default_opacity"],
+                            "priority": dmeta["priority"],
+                            "mode": meta.get("mode") or dmeta["mode"],
+                            "bounds_wgs84": meta.get("bounds_wgs84"),
+                            "width": meta.get("width"),
+                            "height": meta.get("height"),
+                        }
+
+        raster_layers = sorted(
+            raster_catalog_by_id.values(),
+            key=lambda item: (int(item.get("priority", 99)), str(item.get("layer_id", ""))),
+        )
+        vector_layers = sorted(
+            vector_catalog,
+            key=lambda item: (int(item.get("priority", 99)), str(item.get("layer_id", ""))),
+        )
+        insar_cand_item = next((v for v in vector_layers if v["layer_id"] == "output:insar_candidates"), None)
+        capabilities = {
+            "has_insar_raster": "insar_los_vel" in raster_catalog_by_id,
+            "has_insar_candidates": bool(insar_cand_item and int(insar_cand_item.get("feature_count") or 0) > 0),
+            "has_susceptibility": any(k.startswith("susceptibility_class") for k in raster_catalog_by_id),
+            "has_risk": "risk_class" in raster_catalog_by_id,
+            "raster_count": len(raster_layers),
+            "vector_count": len(vector_layers),
+        }
 
         return {
             "project_id": pdir.name,
             "rasters": rasters,
             "vectors": vectors,
             "outputs": outputs,
+            "raster_layers": raster_layers,
+            "vector_layers": vector_layers,
+            "capabilities": capabilities,
         }
 
     def _resolve_roi(
@@ -225,11 +696,17 @@ class SpatialStatsEngine:
             if saved and saved.get("geojson"):
                 return _extract_geometry(saved["geojson"]), "地图框选 ROI"
 
-        # Default to full study-area extent from elevation.tif
-        elev = pdir / "rasters" / "elevation.tif"
-        if not elev.is_file():
-            raise FileNotFoundError("未提供 ROI 且项目缺少 elevation.tif")
-        with rasterio.open(elev) as src:
+        # Default to full study-area extent from elevation.tif (or any available raster)
+        ref_tif = pdir / "rasters" / "elevation.tif"
+        if not ref_tif.is_file():
+            cands = sorted((pdir / "rasters").glob("*.tif")) if (pdir / "rasters").is_dir() else []
+            if not cands:
+                pred_dir = pdir / "outputs" / "susceptibility_run" / "prediction"
+                cands = sorted(pred_dir.glob("*.tif")) if pred_dir.is_dir() else []
+            if not cands:
+                raise FileNotFoundError("未提供 ROI 且项目缺少可用栅格图层")
+            ref_tif = cands[0]
+        with rasterio.open(ref_tif) as src:
             b = src.bounds
             wgs = (
                 transform_bounds(src.crs, "EPSG:4326", b.left, b.bottom, b.right, b.top)
@@ -241,7 +718,7 @@ class SpatialStatsEngine:
                 "type": "Polygon",
                 "coordinates": [[[minx, miny], [maxx, miny], [maxx, maxy], [minx, maxy], [minx, miny]]],
             }
-            return poly, "示范区全域"
+            return poly, "研究区全域"
 
     def _mask_raster(self, tif_path: Path, roi_wgs84: dict[str, Any]) -> tuple[np.ndarray, float]:
         with rasterio.open(tif_path) as src:
@@ -299,6 +776,7 @@ class SpatialStatsEngine:
         buffer_vector_layer: str | None = None,
         buffer_m: float = 500.0,
         categorical_layers: list[str] | None = None,
+        emit_map_event: bool = True,
     ) -> dict[str, Any]:
         pdir = self.store.project_dir(project_id)
         roi_wgs84, roi_label = self._resolve_roi(
@@ -584,8 +1062,8 @@ class SpatialStatsEngine:
                 except Exception:
                     buffer_analysis = None
 
-        # Vector overlay: historical landslides inside ROI
-        landslide_summary: dict[str, Any] = {"count": 0, "density_per_km2": 0.0, "points": []}
+        # Vector overlay: historical landslides inside ROI (with raster sample fallback)
+        landslide_summary: dict[str, Any] = {"count": 0, "density_per_km2": 0.0, "points": [], "source": "none"}
         ls_path = pdir / "vectors" / "landslides.geojson"
         if ls_path.is_file():
             ls_data = json.loads(ls_path.read_text(encoding="utf-8"))
@@ -598,13 +1076,40 @@ class SpatialStatsEngine:
                 if roi_shape.intersects(pt):
                     inside.append(feat.get("properties") or {})
             landslide_summary = {
+                "source": "vector",
                 "count": len(inside),
                 "density_per_km2": round(len(inside) / max(roi_area_km2, 1e-6), 4),
                 "by_scale": self._group_counts(inside, "scale"),
                 "sample_points": inside[:15],
             }
+        else:
+            ls_tif = pdir / "rasters" / "landslide_locations.tif"
+            if ls_tif.is_file():
+                try:
+                    ls_arr, ls_px_km2 = self._mask_raster(ls_tif, roi_wgs84)
+                    pos_mask = np.isfinite(ls_arr) & (ls_arr > 0.5)
+                    pos_pixels = int(np.sum(pos_mask))
+                    patch_cnt = 0
+                    if pos_pixels > 0:
+                        try:
+                            from scipy.ndimage import label as _nd_label
 
-        # Save highlight ROI GeoJSON and notify map
+                            _, patch_cnt = _nd_label(pos_mask)
+                        except Exception:
+                            patch_cnt = pos_pixels
+                    pos_area = round(float(pos_pixels * ls_px_km2), 4)
+                    landslide_summary = {
+                        "source": "raster_label",
+                        "count": int(patch_cnt),
+                        "pixel_count": pos_pixels,
+                        "area_km2": pos_area,
+                        "density_per_km2": round(float(patch_cnt) / max(roi_area_km2, 1e-6), 4),
+                        "sample_points": [],
+                    }
+                except Exception:
+                    pass
+
+        # Save highlight ROI GeoJSON and optionally notify map
         out_dir = pdir / "outputs"
         out_dir.mkdir(parents=True, exist_ok=True)
         highlight_fc = {
@@ -625,13 +1130,14 @@ class SpatialStatsEngine:
             json.dumps(highlight_fc, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
-        self.store.push_map_event(
-            pdir.name,
-            event_type="stats_highlight",
-            bbox=bbox,
-            active_layers=["slope", "landslides", "output:last_stats_roi"],
-            message=f"已完成「{roi_label}」多 GIS 联合空间统计",
-        )
+        if emit_map_event:
+            self.store.push_map_event(
+                pdir.name,
+                event_type="stats_highlight",
+                bbox=bbox,
+                active_layers=["output:last_stats_roi"],
+                message=f"已完成「{roi_label}」多 GIS 联合空间统计",
+            )
 
         return {
             "project_id": pdir.name,

@@ -215,7 +215,15 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
 
     def _dir_signature(pdir: Path) -> str:
         parts: list[str] = []
-        for sub in ("", "rasters", "vectors", "outputs", "outputs/overlays"):
+        for sub in (
+            "",
+            "rasters",
+            "vectors",
+            "outputs",
+            "outputs/overlays",
+            "outputs/susceptibility_run/prediction",
+            "outputs/risk_run",
+        ):
             d = pdir / sub if sub else pdir
             if not d.is_dir():
                 continue
@@ -584,6 +592,32 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
             _geojson_cache[cache_key] = (stamp, raw)
         return Response(content=raw, media_type="application/json; charset=utf-8", headers=hdrs)
 
+    def _infer_overlay_mode(clean: str, src: Path) -> str:
+        from .spatial_stats.engine import describe_raster_layer
+
+        dmeta = describe_raster_layer(clean)
+        mode = str(dmeta.get("mode") or "terrain")
+        low = clean.lower()
+        if mode != "terrain":
+            return mode
+        if "coher" in low:
+            return "coherence"
+        if "insar" in low:
+            return "insar"
+        if "rgb" in low or "optical" in low:
+            return "rgb"
+        if "prob" in low:
+            return "probability"
+        if "curv" in low or "aspect" in low:
+            return "diverging"
+        if "ndvi" in low:
+            return "ndvi"
+        if "twi" in low or "river" in low or "rain" in low:
+            return "hydrology"
+        if "dist_" in low or "fault" in low or "road" in low:
+            return "distance"
+        return "terrain"
+
     def _ensure_overlay(project_id: str, layer_id: str) -> tuple[dict[str, Any], Path, Path | None]:
         pdir = store.project_dir(project_id)
         clean = layer_id.split(":", 1)[1] if layer_id.startswith("overlay:") else layer_id
@@ -593,6 +627,7 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         webp_path = ov_dir / f"{clean}.webp"
         candidates = [
             pdir / "outputs" / "susceptibility_run" / "prediction" / f"{clean}.tif",
+            pdir / "outputs" / "risk_run" / f"{clean}.tif",
             pdir / "outputs" / "susceptibility_run" / "rasters" / f"{clean}.tif",
             pdir / "rasters" / f"{clean}.tif",
         ]
@@ -602,9 +637,9 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         if not need_render:
             try:
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                # Auto-upgrade oversized v1 overlays (>1440px) or stale caches when source raster is available
+                # Auto-upgrade older overlays (<v3) or stale caches when source raster is available
                 if src is not None and (
-                    int(meta.get("overlay_v") or 1) < 2
+                    int(meta.get("overlay_v") or 1) < 3
                     or src.stat().st_mtime_ns > png_path.stat().st_mtime_ns
                 ):
                     need_render = True
@@ -617,16 +652,8 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
                 else:
                     raise HTTPException(status_code=404, detail=f"栅格图层不存在：{clean}")
             else:
-                mode = (
-                    "susceptibility"
-                    if "susceptibility" in clean
-                    else "risk"
-                    if "risk" in clean
-                    else "insar"
-                    if "insar" in clean
-                    else "terrain"
-                )
-                meta = render_raster_to_overlay_png(src, png_path, mode=mode)
+                mode = _infer_overlay_mode(clean, src)
+                meta = render_raster_to_overlay_png(src, png_path, mode=mode, layer_id=clean)
         assert meta is not None
         ver = meta.get("version") or int(png_path.stat().st_mtime)
         meta["version"] = ver
@@ -674,41 +701,45 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         lon: float = Query(...),
         lat: float = Query(...),
     ) -> dict[str, Any]:
-        """Ultra-fast windowed multi-raster pixel probe at a WGS84 (lon, lat) point."""
+        """Ultra-fast windowed multi-raster pixel probe across all project rasters at a WGS84 point."""
         _require_project(request, project_id, min_role="viewer")
         import math
         import rasterio
         from rasterio.warp import transform as warp_transform
         from rasterio.windows import Window
+        from .spatial_stats.engine import CLASS_LABEL_MAPS, describe_raster_layer
 
         pdir = store.project_dir(project_id)
-        targets = [
-            ("susceptibility_class", "滑坡易发性", "class", [
-                pdir / "outputs" / "susceptibility_run" / "prediction" / "susceptibility_class.tif",
-                pdir / "rasters" / "susceptibility_class.tif",
-            ]),
-            ("risk_class", "综合风险等级", "risk", [
-                pdir / "outputs" / "susceptibility_run" / "prediction" / "risk_class.tif",
-                pdir / "rasters" / "risk_class.tif",
-            ]),
-            ("elevation", "高程 DEM", "m", [pdir / "rasters" / "elevation.tif"]),
-            ("slope", "坡度", "°", [pdir / "rasters" / "slope.tif"]),
-            ("aspect", "坡向", "°", [pdir / "rasters" / "aspect.tif"]),
-            ("insar_los_vel", "InSAR LOS 形变", "mm/yr", [pdir / "rasters" / "insar_los_vel.tif"]),
-            ("ndvi", "植被指数 NDVI", "", [pdir / "rasters" / "ndvi.tif"]),
-            ("twi", "地形湿度指数 TWI", "", [pdir / "rasters" / "twi.tif"]),
-            ("lithology", "地层岩性代码", "", [pdir / "rasters" / "lithology.tif"]),
-        ]
-        susc_labels = {1: "极低易发", 2: "低易发", 3: "中易发", 4: "高易发", 5: "极高易发"}
-        risk_labels = {1: "极低风险", 2: "低风险", 3: "中风险", 4: "高风险", 5: "极高风险"}
+        file_by_id: dict[str, Path] = {}
+        for scan_dir in (
+            pdir / "rasters",
+            pdir / "outputs" / "risk_run",
+            pdir / "outputs" / "susceptibility_run" / "prediction",
+        ):
+            if not scan_dir.is_dir():
+                continue
+            for tif in sorted(scan_dir.glob("*.tif")):
+                if tif.stem == "optical_rgb":
+                    continue
+                file_by_id[tif.stem] = tif
+
+        ordered_ids = sorted(
+            file_by_id.keys(),
+            key=lambda lid: (int(describe_raster_layer(lid).get("priority", 99)), lid),
+        )
+        susc_labels = CLASS_LABEL_MAPS["susceptibility_class"]
+        risk_labels = CLASS_LABEL_MAPS["risk_class"]
+        lith_labels = CLASS_LABEL_MAPS["lithology"]
+        lu_labels = CLASS_LABEL_MAPS["land_use"]
         samples: list[dict[str, Any]] = []
         crs_pt_cache: dict[str, tuple[float, float]] = {}
 
         with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
-            for lid, label, unit, cands in targets:
-                fp = next((c for c in cands if c.is_file()), None)
-                if fp is None:
-                    continue
+            for lid in ordered_ids:
+                fp = file_by_id[lid]
+                dmeta = describe_raster_layer(lid)
+                label = str(dmeta.get("short_label") or dmeta.get("label") or lid)
+                unit = str(dmeta.get("unit") or "")
                 try:
                     with rasterio.open(fp) as src:
                         crs_obj = src.crs
@@ -739,10 +770,21 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
                         elif unit == "risk":
                             code = int(round(val))
                             display = risk_labels.get(code, f"等级 {code}")
-                        elif lid == "lithology":
-                            display = str(int(round(val)))
+                        elif unit == "prob":
+                            display = f"{val * 100:.1f}%" if 0.0 <= val <= 1.0 else f"{val:.3f}"
+                        elif unit == "mask":
+                            display = "历史滑坡样本" if val > 0.5 else "非滑坡区"
+                        elif unit == "lithology":
+                            code = int(round(val))
+                            raw_l = lith_labels.get(code, f"岩组 {code}")
+                            display = raw_l.split("（", 1)[0]
+                        elif unit == "land_use":
+                            code = int(round(val))
+                            display = lu_labels.get(code, f"类型 {code}")
+                        elif unit == "aspect":
+                            display = f"{val:.1f}°" if abs(val) > 1.5 else f"{val:.3f}"
                         elif unit:
-                            display = f"{val:.1f} {unit}"
+                            display = f"{val:.0f} {unit}" if unit == "m" and abs(val) >= 100 else f"{val:.1f} {unit}"
                         else:
                             display = f"{val:.3f}"
                         samples.append({
@@ -768,10 +810,11 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
 
     @app.get("/api/projects/{project_id}/insar-grid")
     def get_insar_grid(project_id: str, request: Request) -> JSONResponse:
-        """Lightweight quantized InSAR LOS velocity grid (0.1 mm/yr units) for 60fps cursor readout."""
+        """Lightweight quantized InSAR LOS velocity grid (0.1 mm/yr units, capped <=360px) for 60fps cursor readout."""
         _require_project(request, project_id, min_role="viewer")
         import numpy as np
         import rasterio
+        from rasterio.enums import Resampling
         from rasterio.warp import transform_bounds
 
         pdir = store.project_dir(project_id)
@@ -779,20 +822,31 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
         if not src_path.is_file():
             raise HTTPException(status_code=404, detail="InSAR 栅格不存在")
         st = src_path.stat()
-        sig = f"{st.st_mtime_ns}:{st.st_size}"
+        sig = f"v2:{st.st_mtime_ns}:{st.st_size}"
         hit = _insar_grid_cache.get(project_id)
         if hit and hit[0] == sig:
             return JSONResponse(content=hit[1], headers={"Cache-Control": "private, max-age=3600"})
-        with rasterio.open(src_path) as src:
-            arr = src.read(1).astype(np.float64)
-            h, w = arr.shape
-            b = src.bounds
-            wgs = (
-                transform_bounds(src.crs, "EPSG:4326", b.left, b.bottom, b.right, b.top)
-                if src.crs
-                else (b.left, b.bottom, b.right, b.top)
-            )
-            vals = np.where(np.isfinite(arr), np.round(arr * 10.0), -32768).astype(np.int16).ravel().tolist()
+        with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
+            with rasterio.open(src_path) as src:
+                oh, ow = src.height, src.width
+                max_dim = max(oh, ow)
+                if max_dim > 360:
+                    ratio = 360.0 / float(max_dim)
+                    th = max(1, int(round(oh * ratio)))
+                    tw = max(1, int(round(ow * ratio)))
+                    arr = src.read(1, out_shape=(th, tw), resampling=Resampling.nearest).astype(np.float64)
+                else:
+                    arr = src.read(1).astype(np.float64)
+                if src.nodata is not None and not np.isnan(src.nodata):
+                    arr[arr == src.nodata] = np.nan
+                h, w = arr.shape
+                b = src.bounds
+                wgs = (
+                    transform_bounds(src.crs, "EPSG:4326", b.left, b.bottom, b.right, b.top)
+                    if src.crs
+                    else (b.left, b.bottom, b.right, b.top)
+                )
+                vals = np.where(np.isfinite(arr), np.round(arr * 10.0), -32768).astype(np.int16).ravel().tolist()
         payload = {
             "bounds_wgs84": [round(float(x), 6) for x in wgs],
             "width": w,
@@ -874,12 +928,18 @@ def create_app(settings: GeoRiskSettings | None = None) -> FastAPI:
                 project_id,
                 roi_geojson=roi_geojson,
                 use_saved_map_roi=(use_saved and roi_geojson is None),
+                emit_map_event=False,
             )
         except Exception as exc:
             msg = str(exc)
             if "do not overlap raster" in msg:
                 if roi_geojson is None and use_saved:
-                    return stats.joint_stats(project_id, roi_geojson=None, use_saved_map_roi=False)
+                    return stats.joint_stats(
+                        project_id,
+                        roi_geojson=None,
+                        use_saved_map_roi=False,
+                        emit_map_event=False,
+                    )
                 raise HTTPException(
                     status_code=400,
                     detail="框选区域未与项目栅格重叠，请在研究区边界内重新框选。",

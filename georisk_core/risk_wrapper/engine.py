@@ -29,23 +29,63 @@ from landslide_ai_agent.risk_brief import generate_brief_report
 from landslide_ai_agent.workflow import run_analysis_workflow
 
 # Five-level susceptibility color ramp (RGBA): very_low -> very_high
-# Balanced translucency so real satellite topography remains crisp beneath overlays.
+# Crisp uniform high alpha so the Web opacity slider linearly controls transparency without hiding low classes.
 SUSCEPTIBILITY_RGBA = {
-    1: (16, 185, 129, 64),    # 极低易发 - 透翡翠绿
-    2: (52, 211, 153, 96),    # 低易发 - 柔青绿
-    3: (250, 204, 21, 148),   # 中易发 - 琥珀黄
-    4: (249, 115, 22, 188),   # 高易发 - 亮橙红
-    5: (244, 63, 94, 222),    # 极高易发 - 绯红
+    1: (16, 185, 129, 218),   # 极低易发 - 翡翠绿
+    2: (52, 211, 153, 224),   # 低易发 - 青绿
+    3: (250, 204, 21, 232),   # 中易发 - 琥珀黄
+    4: (249, 115, 22, 238),   # 高易发 - 亮橙红
+    5: (244, 63, 94, 244),    # 极高易发 - 绯红
 }
 
 # Five-level regional risk (Hazard x Vulnerability) color ramp (RGBA)
 RISK_RGBA = {
-    1: (14, 165, 233, 62),    # 极低风险 - 淡天蓝
-    2: (34, 197, 94, 98),     # 低风险 - 柔绿
-    3: (250, 204, 21, 156),   # 中风险 - 琥珀黄
-    4: (234, 88, 12, 196),    # 高风险 - 深橙
-    5: (190, 18, 60, 232),    # 极高风险 - 警示深红
+    1: (14, 165, 233, 218),   # 极低风险 - 天蓝
+    2: (34, 197, 94, 224),    # 低风险 - 柔绿
+    3: (250, 204, 21, 232),   # 中风险 - 琥珀黄
+    4: (234, 88, 12, 238),    # 高风险 - 深橙
+    5: (190, 18, 60, 244),    # 极高风险 - 警示深红
 }
+
+# Distinct qualitative palette for categorical factors (lithology, land_use, etc.)
+CATEGORICAL_RGBA_PALETTE = [
+    (100, 116, 139, 224),  # 0 - slate
+    (16, 185, 129, 228),   # 1 - emerald
+    (245, 158, 11, 228),   # 2 - amber
+    (239, 68, 68, 228),    # 3 - coral/red
+    (14, 165, 233, 228),   # 4 - sky
+    (139, 92, 246, 228),   # 5 - violet
+    (236, 72, 153, 228),   # 6 - pink
+    (20, 184, 166, 228),   # 7 - teal
+    (132, 204, 22, 228),   # 8 - lime
+    (249, 115, 22, 228),   # 9 - orange
+]
+
+
+def _apply_color_ramp(
+    rgba: np.ndarray,
+    valid: np.ndarray,
+    norm: np.ndarray,
+    stops: list[tuple[float, tuple[int, int, int]]],
+    *,
+    alpha: int = 224,
+) -> None:
+    """Vectorized piecewise-linear RGB ramp applied across valid pixels."""
+    if not np.any(valid):
+        return
+    t = np.clip(norm[valid], 0.0, 1.0)
+    xs = np.array([s[0] for s in stops], dtype=np.float64)
+    rs = np.array([s[1][0] for s in stops], dtype=np.float64)
+    gs = np.array([s[1][1] for s in stops], dtype=np.float64)
+    bs = np.array([s[1][2] for s in stops], dtype=np.float64)
+    rgba[valid, 0] = np.interp(t, xs, rs).astype(np.uint8)
+    rgba[valid, 1] = np.interp(t, xs, gs).astype(np.uint8)
+    rgba[valid, 2] = np.interp(t, xs, bs).astype(np.uint8)
+    rgba[valid, 3] = np.uint8(alpha)
+
+
+def _rgb_hex(rgb: tuple[int, int, int]) -> str:
+    return f"#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}"
 
 RISK_SCENARIOS: dict[str, dict[str, Any]] = {
     "normal": {"label": "常规工况（多年平均降雨）", "factor": 0.80, "desc": "基于多年平均降雨与常态地下水位条件"},
@@ -94,122 +134,235 @@ def render_raster_to_overlay_png(
     out_png: Path,
     *,
     mode: str = "susceptibility",
+    layer_id: str | None = None,
 ) -> dict[str, Any]:
-    """Render a GeoTIFF into a smooth transparent RGBA PNG + WGS84 bounds for Web map overlay."""
-    out_png.parent.mkdir(parents=True, exist_ok=True)
-    with rasterio.open(raster_path) as src:
-        band = src.read(1).astype(np.float64)
-        nodata = src.nodata
-        valid = np.isfinite(band)
-        if nodata is not None and not np.isnan(nodata):
-            valid &= band != nodata
+    """Render a GeoTIFF into a crisp semantic RGBA PNG + WebP + WGS84 bounds for Web map overlay."""
+    from ..spatial_stats.engine import CLASS_LABEL_MAPS
 
-        h, w = band.shape
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    clean_id = (layer_id or out_png.stem).strip().lower()
+    with rasterio.open(raster_path) as src:
+        h, w = src.height, src.width
+        nodata = src.nodata
         rgba = np.zeros((h, w, 4), dtype=np.uint8)
 
-        if mode == "susceptibility":
-            cls_arr = np.round(band).astype(int)
-            for code, color in SUSCEPTIBILITY_RGBA.items():
-                mask = valid & (cls_arr == code)
-                rgba[mask] = color
-            legend = [
-                {"code": 1, "label": "极低易发", "color": "#10b981"},
-                {"code": 2, "label": "低易发", "color": "#34d399"},
-                {"code": 3, "label": "中易发", "color": "#facc15"},
-                {"code": 4, "label": "高易发", "color": "#f97316"},
-                {"code": 5, "label": "极高易发", "color": "#f43f5e"},
-            ]
-        elif mode == "risk":
-            cls_arr = np.round(band).astype(int)
-            for code, color in RISK_RGBA.items():
-                mask = valid & (cls_arr == code)
-                rgba[mask] = color
-            legend = [
-                {"code": 1, "label": "极低风险", "color": "#0ea5e9"},
-                {"code": 2, "label": "低风险", "color": "#22c55e"},
-                {"code": 3, "label": "中风险", "color": "#facc15"},
-                {"code": 4, "label": "高风险", "color": "#ea580c"},
-                {"code": 5, "label": "极高风险", "color": "#be123c"},
-            ]
-        elif mode == "insar":
-            # Continuous Sentinel-1 SBAS-InSAR diverging palette (mm/yr):
-            # vivid crimson/orange subsidence -> emerald-teal stable -> sky-blue uplift
-            # Ensures continuous coherent field visibility inside both full-layer & X-Ray lens.
-            v = band
-            s_strong = valid & (v <= -22.0)
-            s_mod = valid & (v > -22.0) & (v <= -8.0)
-            s_mild = valid & (v > -8.0) & (v <= -3.0)
-            stable = valid & (v > -3.0) & (v < 3.0)
-            u_mild = valid & (v >= 3.0) & (v < 8.0)
-            u_strong = valid & (v >= 8.0)
-
-            # Stable coherent background: crisp translucent teal-emerald
-            t_st = np.clip((v[stable] + 3.0) / 6.0, 0.0, 1.0)
-            rgba[stable, 0] = (20 + 18 * t_st).astype(np.uint8)
-            rgba[stable, 1] = (176 + 26 * t_st).astype(np.uint8)
-            rgba[stable, 2] = (158 + 30 * t_st).astype(np.uint8)
-            rgba[stable, 3] = 112
-
-            # Mild creep (-8 ~ -3 mm/yr): lime-amber
-            t_m = np.clip((-v[s_mild] - 3.0) / 5.0, 0.0, 1.0)
-            rgba[s_mild, 0] = (120 + 125 * t_m).astype(np.uint8)
-            rgba[s_mild, 1] = (212 - 22 * t_m).astype(np.uint8)
-            rgba[s_mild, 2] = (72 - 44 * t_m).astype(np.uint8)
-            rgba[s_mild, 3] = (145 + 45 * t_m).astype(np.uint8)
-
-            # Moderate subsidence (-22 ~ -8 mm/yr): bright amber -> orange-red
-            t_md = np.clip((-v[s_mod] - 8.0) / 14.0, 0.0, 1.0)
-            rgba[s_mod, 0] = (248 + 7 * t_md).astype(np.uint8)
-            rgba[s_mod, 1] = (182 - 110 * t_md).astype(np.uint8)
-            rgba[s_mod, 2] = (28 + 38 * t_md).astype(np.uint8)
-            rgba[s_mod, 3] = (195 + 38 * t_md).astype(np.uint8)
-
-            # Strong subsidence (<= -22 mm/yr): vivid crimson-magenta hotspot
-            t_str = np.clip((-v[s_strong] - 22.0) / 25.0, 0.0, 1.0)
-            rgba[s_strong, 0] = (244 + 11 * t_str).astype(np.uint8)
-            rgba[s_strong, 1] = (63 - 45 * t_str).astype(np.uint8)
-            rgba[s_strong, 2] = (94 + 48 * t_str).astype(np.uint8)
-            rgba[s_strong, 3] = (232 + 20 * t_str).astype(np.uint8)
-
-            # Uplift (+3 ~ +8 mm/yr & >= +8 mm/yr): cyan -> azure
-            t_um = np.clip((v[u_mild] - 3.0) / 5.0, 0.0, 1.0)
-            rgba[u_mild, 0] = (46 + 10 * t_um).astype(np.uint8)
-            rgba[u_mild, 1] = (196 - 12 * t_um).astype(np.uint8)
-            rgba[u_mild, 2] = (224 + 24 * t_um).astype(np.uint8)
-            rgba[u_mild, 3] = (135 + 45 * t_um).astype(np.uint8)
-
-            t_us = np.clip((v[u_strong] - 8.0) / 12.0, 0.0, 1.0)
-            rgba[u_strong, 0] = (38 - 10 * t_us).astype(np.uint8)
-            rgba[u_strong, 1] = (165 - 40 * t_us).astype(np.uint8)
-            rgba[u_strong, 2] = 248
-            rgba[u_strong, 3] = (185 + 45 * t_us).astype(np.uint8)
-
-            legend = [
-                {"label": "强沉降 (<-22 mm/yr)", "color": "#f43f5e"},
-                {"label": "中形变 (-8~-22)", "color": "#f97316"},
-                {"label": "基本稳定", "color": "#14b8a6"},
-                {"label": "抬升 (>+3 mm/yr)", "color": "#38bdf8"},
-            ]
+        # True-color 3+ band RGB raster (e.g., optical_rgb.tif)
+        if mode == "rgb" and src.count >= 3:
+            rgb_arr = src.read([1, 2, 3]).astype(np.float64)
+            valid = np.all(np.isfinite(rgb_arr), axis=0)
+            if nodata is not None and not np.isnan(nodata):
+                valid &= np.any(rgb_arr != nodata, axis=0)
+            valid &= np.any(rgb_arr > 0, axis=0)
+            for ch in range(3):
+                ch_vals = rgb_arr[ch][valid]
+                if ch_vals.size:
+                    lo = float(np.nanpercentile(ch_vals, 2))
+                    hi = float(np.nanpercentile(ch_vals, 98))
+                    if hi <= lo:
+                        lo, hi = float(np.nanmin(ch_vals)), float(np.nanmax(ch_vals))
+                    scaled = np.clip((rgb_arr[ch] - lo) / max(hi - lo, 1e-6), 0.0, 1.0) * 255.0
+                    rgba[valid, ch] = scaled[valid].astype(np.uint8)
+            rgba[valid, 3] = 255
+            legend = [{"label": "真彩色光学影像", "color": "#0284c7"}]
         else:
-            # Continuous terrain / slope ramp
-            vmin = float(np.nanpercentile(band[valid], 2)) if np.any(valid) else 0.0
-            vmax = float(np.nanpercentile(band[valid], 98)) if np.any(valid) else 1.0
-            norm = np.clip((band - vmin) / max(vmax - vmin, 1e-6), 0.0, 1.0)
-            rgba[valid, 0] = (20 + 228 * norm[valid]).astype(np.uint8)
-            rgba[valid, 1] = (184 - 90 * np.abs(norm[valid] - 0.45) * 2.0).clip(40, 220).astype(np.uint8)
-            rgba[valid, 2] = (166 - 130 * norm[valid]).clip(20, 210).astype(np.uint8)
-            rgba[valid, 3] = (95 + 95 * norm[valid]).astype(np.uint8)
-            legend = [
-                {"label": f"低值 ({vmin:.1f})", "color": "#14b8a6"},
-                {"label": f"中值 ({(vmin + vmax)/2:.1f})", "color": "#facc15"},
-                {"label": f"高值 ({vmax:.1f})", "color": "#f97316"},
-            ]
+            band = src.read(1).astype(np.float64)
+            valid = np.isfinite(band)
+            if nodata is not None and not np.isnan(nodata):
+                valid &= band != nodata
+
+            if mode == "susceptibility":
+                cls_arr = np.round(band).astype(int)
+                for code, color in SUSCEPTIBILITY_RGBA.items():
+                    mask = valid & (cls_arr == code)
+                    rgba[mask] = color
+                legend = [
+                    {"code": 1, "label": "极低易发", "color": "#10b981"},
+                    {"code": 2, "label": "低易发", "color": "#34d399"},
+                    {"code": 3, "label": "中易发", "color": "#facc15"},
+                    {"code": 4, "label": "高易发", "color": "#f97316"},
+                    {"code": 5, "label": "极高易发", "color": "#f43f5e"},
+                ]
+            elif mode == "risk":
+                cls_arr = np.round(band).astype(int)
+                for code, color in RISK_RGBA.items():
+                    mask = valid & (cls_arr == code)
+                    rgba[mask] = color
+                legend = [
+                    {"code": 1, "label": "极低风险", "color": "#0ea5e9"},
+                    {"code": 2, "label": "低风险", "color": "#22c55e"},
+                    {"code": 3, "label": "中风险", "color": "#facc15"},
+                    {"code": 4, "label": "高风险", "color": "#ea580c"},
+                    {"code": 5, "label": "极高风险", "color": "#be123c"},
+                ]
+            elif mode == "landslide_mask":
+                pos = valid & (band > 0.5)
+                # Slight 1-px dilation on large rasters so sparse landslide patches remain crisp when downsampled
+                if max(h, w) > 900 and np.any(pos):
+                    dil = pos.copy()
+                    dil[1:, :] |= pos[:-1, :]
+                    dil[:-1, :] |= pos[1:, :]
+                    dil[:, 1:] |= pos[:, :-1]
+                    dil[:, :-1] |= pos[:, 1:]
+                    halo = dil & ~pos
+                    rgba[halo] = (255, 255, 255, 210)
+                    rgba[pos] = (225, 29, 72, 248)
+                else:
+                    rgba[pos] = (225, 29, 72, 248)
+                legend = [
+                    {"code": 1, "label": "历史滑坡样本区", "color": "#e11d48"},
+                ]
+            elif mode == "categorical":
+                cls_arr = np.round(band).astype(int)
+                codes = sorted(int(c) for c in np.unique(cls_arr[valid]).tolist())[:10] if np.any(valid) else []
+                lmap = CLASS_LABEL_MAPS.get(clean_id, {})
+                legend = []
+                for idx, code in enumerate(codes):
+                    col = CATEGORICAL_RGBA_PALETTE[code % len(CATEGORICAL_RGBA_PALETTE)] if 0 <= code < len(CATEGORICAL_RGBA_PALETTE) else CATEGORICAL_RGBA_PALETTE[idx % len(CATEGORICAL_RGBA_PALETTE)]
+                    rgba[valid & (cls_arr == code)] = col
+                    lbl = lmap.get(code, f"类别 {code}")
+                    short_lbl = lbl.split("（", 1)[0]
+                    legend.append({"code": code, "label": short_lbl, "color": _rgb_hex((col[0], col[1], col[2]))})
+            elif mode == "insar":
+                v = band
+                s_strong = valid & (v <= -22.0)
+                s_mod = valid & (v > -22.0) & (v <= -8.0)
+                s_mild = valid & (v > -8.0) & (v <= -3.0)
+                stable = valid & (v > -3.0) & (v < 3.0)
+                u_mild = valid & (v >= 3.0) & (v < 8.0)
+                u_strong = valid & (v >= 8.0)
+
+                t_st = np.clip((v[stable] + 3.0) / 6.0, 0.0, 1.0)
+                rgba[stable, 0] = (20 + 18 * t_st).astype(np.uint8)
+                rgba[stable, 1] = (176 + 26 * t_st).astype(np.uint8)
+                rgba[stable, 2] = (158 + 30 * t_st).astype(np.uint8)
+                rgba[stable, 3] = 152
+
+                t_m = np.clip((-v[s_mild] - 3.0) / 5.0, 0.0, 1.0)
+                rgba[s_mild, 0] = (120 + 125 * t_m).astype(np.uint8)
+                rgba[s_mild, 1] = (212 - 22 * t_m).astype(np.uint8)
+                rgba[s_mild, 2] = (72 - 44 * t_m).astype(np.uint8)
+                rgba[s_mild, 3] = (182 + 34 * t_m).astype(np.uint8)
+
+                t_md = np.clip((-v[s_mod] - 8.0) / 14.0, 0.0, 1.0)
+                rgba[s_mod, 0] = (248 + 7 * t_md).astype(np.uint8)
+                rgba[s_mod, 1] = (182 - 110 * t_md).astype(np.uint8)
+                rgba[s_mod, 2] = (28 + 38 * t_md).astype(np.uint8)
+                rgba[s_mod, 3] = (214 + 26 * t_md).astype(np.uint8)
+
+                t_str = np.clip((-v[s_strong] - 22.0) / 25.0, 0.0, 1.0)
+                rgba[s_strong, 0] = (244 + 11 * t_str).astype(np.uint8)
+                rgba[s_strong, 1] = (63 - 45 * t_str).astype(np.uint8)
+                rgba[s_strong, 2] = (94 + 48 * t_str).astype(np.uint8)
+                rgba[s_strong, 3] = (238 + 14 * t_str).astype(np.uint8)
+
+                t_um = np.clip((v[u_mild] - 3.0) / 5.0, 0.0, 1.0)
+                rgba[u_mild, 0] = (46 + 10 * t_um).astype(np.uint8)
+                rgba[u_mild, 1] = (196 - 12 * t_um).astype(np.uint8)
+                rgba[u_mild, 2] = (224 + 24 * t_um).astype(np.uint8)
+                rgba[u_mild, 3] = (176 + 34 * t_um).astype(np.uint8)
+
+                t_us = np.clip((v[u_strong] - 8.0) / 12.0, 0.0, 1.0)
+                rgba[u_strong, 0] = (38 - 10 * t_us).astype(np.uint8)
+                rgba[u_strong, 1] = (165 - 40 * t_us).astype(np.uint8)
+                rgba[u_strong, 2] = 248
+                rgba[u_strong, 3] = (212 + 32 * t_us).astype(np.uint8)
+
+                legend = [
+                    {"label": "强沉降 (<-22 mm/yr)", "color": "#f43f5e"},
+                    {"label": "中形变 (-8~-22)", "color": "#f97316"},
+                    {"label": "基本稳定", "color": "#14b8a6"},
+                    {"label": "抬升 (>+3 mm/yr)", "color": "#38bdf8"},
+                ]
+            elif mode == "probability":
+                vmin = 0.0
+                vmax = float(np.nanpercentile(band[valid], 99)) if np.any(valid) else 1.0
+                vmax = max(vmax, 1.0) if vmax <= 1.05 else vmax
+                norm = np.clip((band - vmin) / max(vmax - vmin, 1e-6), 0.0, 1.0)
+                stops = [
+                    (0.0, (16, 185, 129)),
+                    (0.30, (132, 204, 22)),
+                    (0.55, (250, 204, 21)),
+                    (0.78, (249, 115, 22)),
+                    (1.0, (225, 29, 72)),
+                ]
+                _apply_color_ramp(rgba, valid, norm, stops, alpha=228)
+                legend = [
+                    {"label": "低概率 (0.0)", "color": "#10b981"},
+                    {"label": "中概率 (0.5)", "color": "#facc15"},
+                    {"label": f"高概率 ({vmax:.2f})", "color": "#e11d48"},
+                ]
+            else:
+                vmin = float(np.nanpercentile(band[valid], 2)) if np.any(valid) else 0.0
+                vmax = float(np.nanpercentile(band[valid], 98)) if np.any(valid) else 1.0
+                if vmax <= vmin:
+                    vmin = float(np.nanmin(band[valid])) if np.any(valid) else 0.0
+                    vmax = float(np.nanmax(band[valid])) if np.any(valid) else 1.0
+                norm = np.clip((band - vmin) / max(vmax - vmin, 1e-6), 0.0, 1.0)
+                ramps: dict[str, list[tuple[float, tuple[int, int, int]]]] = {
+                    "elevation": [
+                        (0.0, (21, 128, 61)),
+                        (0.30, (132, 204, 22)),
+                        (0.58, (234, 179, 8)),
+                        (0.82, (180, 83, 9)),
+                        (1.0, (245, 245, 244)),
+                    ],
+                    "slope": [
+                        (0.0, (16, 185, 129)),
+                        (0.38, (250, 204, 21)),
+                        (0.72, (249, 115, 22)),
+                        (1.0, (190, 18, 60)),
+                    ],
+                    "ndvi": [
+                        (0.0, (180, 130, 70)),
+                        (0.35, (190, 210, 80)),
+                        (0.70, (34, 197, 94)),
+                        (1.0, (6, 95, 70)),
+                    ],
+                    "hydrology": [
+                        (0.0, (234, 218, 178)),
+                        (0.38, (56, 189, 248)),
+                        (0.75, (2, 132, 199)),
+                        (1.0, (30, 58, 138)),
+                    ],
+                    "distance": [
+                        (0.0, (225, 29, 72)),
+                        (0.30, (249, 115, 22)),
+                        (0.65, (250, 204, 21)),
+                        (1.0, (71, 85, 105)),
+                    ],
+                    "diverging": [
+                        (0.0, (37, 99, 235)),
+                        (0.50, (241, 245, 249)),
+                        (1.0, (225, 29, 72)),
+                    ],
+                    "coherence": [
+                        (0.0, (30, 41, 59)),
+                        (0.50, (13, 148, 136)),
+                        (1.0, (153, 246, 228)),
+                    ],
+                }
+                stops = ramps.get(
+                    mode,
+                    [
+                        (0.0, (20, 184, 166)),
+                        (0.50, (250, 204, 21)),
+                        (1.0, (249, 115, 22)),
+                    ],
+                )
+                _apply_color_ramp(rgba, valid, norm, stops, alpha=220)
+                mid = (vmin + vmax) / 2.0
+                fmt = (lambda x: f"{x:.2f}") if abs(vmax - vmin) < 2.0 else (lambda x: f"{x:.0f}" if abs(vmax - vmin) > 50 else f"{x:.1f}")
+                legend = [
+                    {"label": f"低 ({fmt(vmin)})", "color": _rgb_hex(stops[0][1])},
+                    {"label": f"中 ({fmt(mid)})", "color": _rgb_hex(stops[len(stops) // 2][1])},
+                    {"label": f"高 ({fmt(vmax)})", "color": _rgb_hex(stops[-1][1])},
+                ]
 
         img = Image.fromarray(rgba, mode="RGBA")
         # Optimize web display overlay dimensions (keeps source GeoTIFF exact):
         # - Upsample coarse rasters (<480px) so previews look sharp
         # - Downsample large real rasters (>1440px) so WebP drops from ~2MB -> ~150KB with retina sharpness
-        is_discrete = mode in {"susceptibility", "risk"}
+        is_discrete = mode in {"susceptibility", "risk", "categorical", "landslide_mask"}
         max_dim = max(w, h)
         cap_dim = 1440 if is_discrete else 1200
         if max_dim < 480:
@@ -223,7 +376,7 @@ def render_raster_to_overlay_png(
             resampler = Image.Resampling.NEAREST if is_discrete else Image.Resampling.LANCZOS
             img = img.resize((nw, nh), resample=resampler)
         if is_discrete:
-            img.convert("P", palette=Image.Palette.ADAPTIVE, colors=16).save(out_png, optimize=True)
+            img.convert("P", palette=Image.Palette.ADAPTIVE, colors=32).save(out_png, optimize=True)
         else:
             img.save(out_png, optimize=True)
         out_webp = out_png.with_suffix(".webp")
@@ -231,7 +384,7 @@ def render_raster_to_overlay_png(
             if is_discrete:
                 img.save(out_webp, format="WEBP", lossless=True, method=6)
             else:
-                img.save(out_webp, format="WEBP", quality=70, method=5)
+                img.save(out_webp, format="WEBP", quality=72, method=5)
         except Exception:
             out_webp = None
         b = src.bounds
@@ -245,7 +398,7 @@ def render_raster_to_overlay_png(
         meta = {
             "name": out_png.stem,
             "mode": mode,
-            "overlay_v": 2,
+            "overlay_v": 3,
             "png_path": str(out_png),
             "webp_path": str(out_webp) if out_webp and out_webp.is_file() else None,
             "version": version_ts,

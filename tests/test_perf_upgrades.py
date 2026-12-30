@@ -56,7 +56,7 @@ def test_overlay_v2_caps_max_dimension_and_shrinks_output(tmp_path: Path) -> Non
     out_png = tmp_path / "overlays" / "slope.png"
     out_png.parent.mkdir(parents=True, exist_ok=True)
     meta = render_raster_to_overlay_png(tif, out_png, mode="continuous")
-    assert meta["overlay_v"] == 2
+    assert meta["overlay_v"] >= 3
     webp_path = Path(meta["webp_path"])
     png_path = Path(meta["png_path"])
     assert webp_path.exists() and png_path.exists()
